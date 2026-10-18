@@ -10,6 +10,7 @@
 //  Assim as respostas saem na ordem das requisicoes, que e o que o HTTP/1.1 exige.
 
 #include "http_conexao.h"
+#include "../server_type.h"
 #include "http_parser.h"
 #include "http_resposta.h"
 #include "http_ws.h"
@@ -59,7 +60,6 @@ static void roda_longa(void* arg)
     if (c->IsConnected) c->Server->Despachar(l->M);
     message_release(l->M);
     memop_free_raw(l);
-    net_ocupar(c->Net, -1);
     // A fila anda na pista normal: as proximas requisicoes costumam ser curtas.
     if (!net_submeter(c->Net, continua, c)) continua(c);
 }
@@ -73,15 +73,31 @@ static void continua(void* arg)
     {
         thread_mutex_lock_inline(&c->Lock);
         Message* m = fila_tira(c);
-        if (!m) c->Ocupada = false;
+        HttpStatusCode erro = HTTP_STATUS_NONE;
+        if (!m)
+        {
+            c->Ocupada = false;
+            erro = c->ErroParserPendente;
+            c->ErroParserPendente = HTTP_STATUS_NONE;
+        }
         thread_mutex_unlock_inline(&c->Lock);
-        if (!m) { net_retomar_leitura(net); break; }
+        if (!m)
+        {
+            // A recusa ocupa a posicao da requisicao invalida, depois de todas as anteriores.
+            // Nunca retomar a leitura de um parser que ja recusou o enquadramento.
+            if (erro != HTTP_STATUS_NONE) appclient_reject(c, erro);
+            else net_retomar_leitura(net);
+            break;
+        }
         if (!c->IsConnected) { message_release(m); continue; }
         // aqui ja e uma tarefa do pool: so a LONGA sai para a pista dela
         if (c->Server->Classificar && c->Server->Classificar(m) == ROTA_LONGA) { despacha(c, m); break; }
         c->Server->Despachar(m);
         message_release(m);
     }
+    // A conexao permanece ocupada tambem durante a continuacao: um half-close do cliente
+    // nao pode fechar o socket entre a resposta da longa e a fila (ou recusa) pendente.
+    net_ocupar(net, -1);
     net_soltar(net);   // a referencia tomada quando a longa comecou
 }
 
@@ -142,7 +158,13 @@ static void ao_mensagem(void* ctx, Message* msg)
 
 static void ao_erro(void* ctx, HttpStatusCode st)
 {
-    appclient_reject((AppClientInfo*)ctx, st);
+    AppClientInfo* c = (AppClientInfo*)ctx;
+    net_pausar_leitura(c->Net);
+    thread_mutex_lock_inline(&c->Lock);
+    bool espera = c->Ocupada || c->NFila > 0;
+    if (espera && c->ErroParserPendente == HTTP_STATUS_NONE) c->ErroParserPendente = st;
+    thread_mutex_unlock_inline(&c->Lock);
+    if (!espera) appclient_reject(c, st);
 }
 
 // ---- NetProtocolo -------------------------------------------------------------------------

@@ -1,0 +1,23 @@
+# Convencao de arquivos (RELEASE.html, item 2.3.3; CONVENCOES.md):
+# texto em UTF-8 sem BOM e LF no repositorio. O git decide o que e texto; os scripts de cada
+# sistema ficam com o fim de linha que o interpretador exige.
+* text=auto
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sln text eol=crlf
+*.vcxproj text eol=crlf
+*.filters text eol=crlf
+*.sh text eol=lf
+
+# binarios que o text=auto poderia errar
+*.mp4 binary
+*.webm binary
+*.mkv binary
+*.ts binary
+*.m4s binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.lib binary
+*.dll binary
+*.exe binary

@@ -81,6 +81,8 @@ typedef struct
 
     // audio
     int SampleRate, Channels;
+    // AAC: tipo de objeto de audio (2 = AAC-LC, 5 = HE-AAC, que e AAC-LC com SBR); 0 = AAC-LC.
+    int AudioProfile;
 } MediaEncoderParams;
 
 // ---- Encoder: interface (vtable) que CADA codec implementa -----------------
@@ -105,6 +107,13 @@ struct MediaEncoder
     int  (*ReceivePacket)(MediaEncoder* e, MediaPacket* out);
 
     void (*Close)(MediaEncoder* e);
+
+    // Configuracao do codec que vai FORA do fluxo, no init do segmento (AAC: AudioSpecificConfig).
+    // Vale enquanto o encoder estiver aberto. NULL = nao ha.
+    const uint8_t* Extra; int ExtraLen;
+    // Audio: amostras por canal de cada pacote (AAC-LC 1024, HE-AAC 2048) e atraso do encoder,
+    // na taxa de entrada. Os pacotes ja saem com o atraso descontado no Pts. 0 = nao se aplica.
+    int FrameSamples, DelaySamples;
 };
 
 // ---- Decoder: interface (vtable) - pacote comprimido -> MediaFrame ----------

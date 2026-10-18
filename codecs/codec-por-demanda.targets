@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Codecs PROPRIOS por demanda (RELEASE.html, itens 2.4.1 e 2.3.6).
+     So o MediaGateway importa este alvo: um disparo antes dos consumidores,
+     inclusive no build paralelo. Terceiros nunca sao construidos aqui.
+     O carimbo evita avaliar os oito projetos em todo build. Ele so e gravado
+     depois de todos passarem; uma saida ausente invalida o carimbo mesmo que
+     codec_core.lib esteja atualizada. Fontes, projetos e libs de terceiros
+     alterados tambem invalidam a conferencia. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <RaizDoCodec>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</RaizDoCodec>
+    <CarimboDoCodec>$(RaizDoCodec)codecs\$(Platform)\$(Configuration)\codecs-conferidos.stamp</CarimboDoCodec>
+  </PropertyGroup>
+  <ItemGroup>
+    <FonteDeCodec Include="$(RaizDoCodec)codecs\media\**\*.c;$(RaizDoCodec)codecs\media\**\*.h" />
+    <FonteDeCodec Include="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)terceiros.targets" />
+    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_core.vcxproj" />
+    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_hw.vcxproj" />
+    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_h264_plugin.vcxproj" />
+    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_h265_plugin.vcxproj" />
+    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_vp9_plugin.vcxproj" />
+    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_av1_plugin.vcxproj" />
+    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_opus_plugin.vcxproj" />
+    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_aac_plugin.vcxproj" />
+    <SaidaDeCodec Include="$(RaizDoCodec)codecs\$(Platform)\$(Configuration)\codec_core.lib" />
+    <SaidaDeCodec Include="$(RaizDoCodec)codecs\$(Platform)\$(Configuration)\codec_hw.lib" />
+    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_h264_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_h264_plugin.dll" />
+    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_h265_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_h265_plugin.dll" />
+    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_vp9_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_vp9_plugin.dll" />
+    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_av1_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_av1_plugin.dll" />
+    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_opus_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_opus_plugin.dll" />
+    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_aac_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_aac_plugin.dll" />
+    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\licencas\fdk-aac-NOTICE.txt" />
+  </ItemGroup>
+  <Target Name="ConfereSaidasDeCodec">
+    <ItemGroup>
+      <SaidaDeCodecAusente Include="@(SaidaDeCodec)" Condition="!Exists('%(Identity)')" />
+    </ItemGroup>
+    <Delete Files="$(CarimboDoCodec)" Condition="'@(SaidaDeCodecAusente)' != ''" />
+  </Target>
+  <Target Name="ConstroiCodecSeMudou" BeforeTargets="Build"
+          DependsOnTargets="VerificaBibliotecasDeTerceiros;ConfereSaidasDeCodec"
+          Inputs="@(FonteDeCodec);@(ProjetoDeCodec);@(BibliotecaDeTerceiro)"
+          Outputs="$(CarimboDoCodec)">
+    <Message Importance="high" Text="Conferindo os projetos de codec proprios ($(Configuration)); terceiros ja preparados..." />
+    <MSBuild Projects="@(ProjetoDeCodec)" Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(RaizDoCodec)"
+             BuildInParallel="true" />
+    <Error Condition="!Exists('%(SaidaDeCodec.Identity)')" Text="O build de codec nao gerou %(SaidaDeCodec.Identity)." />
+    <Touch Files="$(CarimboDoCodec)" AlwaysCreate="true" />
+  </Target>
+</Project>

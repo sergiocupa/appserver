@@ -67,8 +67,9 @@ void teste_sse_pistas_dois_publicadores(TestResult* r);
 void teste_estatico_range(TestResult* r);
 void teste_estatico_condicional(TestResult* r);
 
-// ---- servidor: fronteiras entre camadas (le os fontes) ----------------------
+// ---- fronteiras entre camadas (le os fontes): servidor e midia --------------
 void teste_fronteiras_entre_camadas(TestResult* r);
+void teste_camadas_de_midia(TestResult* r);
 
 // ---- pool de tarefas --------------------------------------------------------
 void teste_pool_executa_tarefas(TestResult* r);
@@ -106,6 +107,15 @@ void teste_video_cortado_linha_do_tempo_toda(TestResult* r);
 void teste_video_hls_h265_segmentos_seguem_o_alvo(TestResult* r);
 void teste_video_hls_cortado_h265_quadros_b_emenda_inteira(TestResult* r);
 
+// ---- orquestracao do processamento (MediaGateway/fragmenter) ---------------
+void teste_orq_escada_cabe_na_fonte(TestResult* r);
+void teste_orq_plano_da_fonte(TestResult* r);
+void teste_orq_hls_registra_resultado_na_sessao(TestResult* r);
+void teste_orq_cancelamento_nao_publica(TestResult* r);
+void teste_orq_um_por_sessao_e_fonte_ausente(TestResult* r);
+void teste_orq_arquivo_unico(TestResult* r);
+void teste_orq_pasta_pronta_para_fonte_nova(TestResult* r);
+
 // ---- dependem de hardware (pulam sozinhos onde nao houver) ------------------
 void teste_encoder_hardware_h264(TestResult* r);
 void teste_decode_do_que_o_encoder_produziu(TestResult* r);
@@ -136,6 +146,7 @@ void teste_plugin_e_carregado(TestResult* r);
 void teste_plugin_usa_o_pool_do_host(TestResult* r);
 void teste_plugin_nao_sai_em_uso(TestResult* r);
 void teste_plugin_descarrega_e_volta(TestResult* r);
+void teste_plugin_aac_vem_do_registro(TestResult* r);
 
 // ---- medicao com video real (pula se o arquivo nao estiver na maquina) -----
 void teste_bench_h264_threads(TestResult* r);
@@ -143,5 +154,59 @@ void teste_bench_h264_threads(TestResult* r);
 void teste_bench_todos_codecs(TestResult* r);
 
 void teste_bench_varredura(TestResult* r);
+
+// ---- entrada ruim: MP4 truncado ou corrompido (test_mp4_ruim.c) ------------
+void teste_mp4ruim_truncado(TestResult* r);
+void teste_mp4ruim_corrompido(TestResult* r);
+void teste_mp4ruim_leitura_que_falha_vira_erro(TestResult* r);
+void teste_memoria_dash_vp9_nao_guarda_a_fonte_inteira(TestResult* r);
+void teste_gravacao_disco_cheio_nao_publica(TestResult* r);
+void teste_gravacao_limite_real_de_arquivo(TestResult* r);
+void teste_saida_pista_sem_encoder_nao_publica(TestResult* r);
+void teste_sse_json_texto_com_aspas_e_controles(TestResult* r);
+void teste_sse_json_texto_longo_nao_derruba(TestResult* r);
+void teste_orq_apagar_espera_o_job(TestResult* r);
+void teste_sessao_edicoes_simultaneas_nao_perdem_campo(TestResult* r);
+void teste_sessao_leitura_durante_gravacao_ve_arquivo_inteiro(TestResult* r);
+void teste_sessao_interrompida_na_queda_volta_como_erro(TestResult* r);
+void teste_orq_encerrar_cancela_e_espera_os_jobs(TestResult* r);
+void teste_saida_largura_de_banda_cobre_o_pico(TestResult* r);
+void teste_saida_largura_de_banda_dash_cobre_o_pico(TestResult* r);
+void teste_grande_mp4_acima_de_4gb(TestResult* r);
+void teste_escada_pelo_bitrate_da_fonte(TestResult* r);
+void teste_escada_resolucoes_padrao_e_original(TestResult* r);
+void teste_escada_fonte_4k(TestResult* r);
+void teste_escada_fator_por_codec(TestResult* r);
+void teste_escada_video_em_pe(TestResult* r);
+void teste_memoria_dash_vp9_acima_1080p_nao_guarda_segmentos(TestResult* r);
+void teste_aac_ida_e_volta_lc(TestResult* r);
+void teste_aac_ida_e_volta_he(TestResult* r);
+void teste_audio_duas_faixas_na_escada_hls(TestResult* r);
+void teste_audio_em_sincronia_com_o_video(TestResult* r);
+void teste_audio_copia_quando_cabe(TestResult* r);
+void teste_audio_duas_faixas_no_dash(TestResult* r);
+void teste_audio_fonte_com_outro_audio_avisa(TestResult* r);
+
+// Regressao do protocolo e ciclo de vida (17/10/2026).
+void teste_parser_headers_sem_distinguir_caixa(TestResult* r);
+void teste_parser_query_com_barra(TestResult* r);
+void teste_parser_content_length_estrito(TestResult* r);
+void teste_parser_content_length_duplicado(TestResult* r);
+void teste_parser_recusa_transfer_encoding(TestResult* r);
+void teste_parser_linha_inicial_e_headers_invalidos(TestResult* r);
+void teste_http_headers_minusculos_e_query(TestResult* r);
+void teste_http_recusa_framing_sem_handler(TestResult* r);
+void teste_http_erro_de_parser_respeita_pipeline(TestResult* r);
+void teste_http_head_e_options_sem_handler(TestResult* r);
+void teste_http_metodo_e_versao_recusados(TestResult* r);
+void teste_lifecycle_destroy_e_reinicio(TestResult* r);
+
+void teste_sessao_inicio_exige_estado_persistido(TestResult* r);
+void teste_sessao_fim_atomico_e_falha_sem_resultado_parcial(TestResult* r);
+void teste_sessao_journal_recupera_sem_inventar_sucesso(TestResult* r);
+void teste_sessao_clone_falha_nao_publica_sessao_incompleta(TestResult* r);
+void teste_sessao_adocao_falha_preserva_ambos_os_videos(TestResult* r);
+void teste_sessao_troca_final_falha_recupera_journal(TestResult* r);
+void teste_orq_falha_metadados_finais_nao_envia_done(TestResult* r);
 
 #endif

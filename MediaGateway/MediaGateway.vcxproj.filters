@@ -1,0 +1,230 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="fragmenter">
+      <UniqueIdentifier>{acd7f3ad-1b8b-5804-aae8-2dcfcf6704da}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="media">
+      <UniqueIdentifier>{5d4bbc37-d07c-5cb8-9b86-ab93ca5b2abd}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="media\base">
+      <UniqueIdentifier>{4a40eb04-2874-543e-b8bc-25e03995d814}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="media\entrada">
+      <UniqueIdentifier>{3917b4b8-8fec-5356-b9da-991c3d6c9664}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="media\processo">
+      <UniqueIdentifier>{3a05f855-38d1-5983-82ca-64ccbe81fc58}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="media\saida">
+      <UniqueIdentifier>{428da4cc-1f43-58b3-87d6-6fccfe6253b9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="mp4">
+      <UniqueIdentifier>{f4b173d8-18bd-5d8d-ac52-12b1ec02658c}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="fragmenter/frag_session.c">
+      <Filter>fragmenter</Filter>
+    </ClCompile>
+    <ClCompile Include="fragmenter/frag_process.c">
+      <Filter>fragmenter</Filter>
+    </ClCompile>
+    <ClCompile Include="media/base/gw_path.c">
+      <Filter>media\base</Filter>
+    </ClCompile>
+    <ClCompile Include="media/entrada/source_file.c">
+      <Filter>media\entrada</Filter>
+    </ClCompile>
+    <ClCompile Include="media/entrada/source_mp4.c">
+      <Filter>media\entrada</Filter>
+    </ClCompile>
+    <ClCompile Include="media/entrada/source_camera.c">
+      <Filter>media\entrada</Filter>
+    </ClCompile>
+    <ClCompile Include="media/entrada/demux_webm.c">
+      <Filter>media\entrada</Filter>
+    </ClCompile>
+    <ClCompile Include="media/entrada/device_enum.c">
+      <Filter>media\entrada</Filter>
+    </ClCompile>
+    <ClCompile Include="media/entrada/audio_aac.c">
+      <Filter>media\entrada</Filter>
+    </ClCompile>
+    <ClCompile Include="media/entrada/mp4_timing.c">
+      <Filter>media\entrada</Filter>
+    </ClCompile>
+    <ClCompile Include="media/processo/sync_gateway.c">
+      <Filter>media\processo</Filter>
+    </ClCompile>
+    <ClCompile Include="media/processo/gw_decode.c">
+      <Filter>media\processo</Filter>
+    </ClCompile>
+    <ClCompile Include="media/processo/gw_audio.c">
+      <Filter>media\processo</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/media_sink.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/sink_mp4.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/sink_hls.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/sink_dash.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/sink_live.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/live_store.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/mux_webm.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/mux_mp4.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/aud_fmp4.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="media/saida/h26x_util.c">
+      <Filter>media\saida</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/BufferUtil.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/FileUtil.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/H264Builder.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/H265Builder.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/H26xBuilder.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/Mp4Builder.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/Mp4Diag.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/Mp4H265MetadataUtil.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/Mp4MetadataUtil.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+    <ClCompile Include="mp4/Mp4Types.c">
+      <Filter>mp4</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="fragmenter/frag_session.h">
+      <Filter>fragmenter</Filter>
+    </ClInclude>
+    <ClInclude Include="fragmenter/frag_process.h">
+      <Filter>fragmenter</Filter>
+    </ClInclude>
+    <ClInclude Include="fragmenter/yason_build.h">
+      <Filter>fragmenter</Filter>
+    </ClInclude>
+    <ClInclude Include="media/base/gw_base.h">
+      <Filter>media\base</Filter>
+    </ClInclude>
+    <ClInclude Include="media/base/gw_types.h">
+      <Filter>media\base</Filter>
+    </ClInclude>
+    <ClInclude Include="media/base/media_time.h">
+      <Filter>media\base</Filter>
+    </ClInclude>
+    <ClInclude Include="media/base/gw_path.h">
+      <Filter>media\base</Filter>
+    </ClInclude>
+    <ClInclude Include="media/entrada/media_source.h">
+      <Filter>media\entrada</Filter>
+    </ClInclude>
+    <ClInclude Include="media/entrada/device_enum.h">
+      <Filter>media\entrada</Filter>
+    </ClInclude>
+    <ClInclude Include="media/entrada/audio_aac.h">
+      <Filter>media\entrada</Filter>
+    </ClInclude>
+    <ClInclude Include="media/entrada/mp4_timing.h">
+      <Filter>media\entrada</Filter>
+    </ClInclude>
+    <ClInclude Include="media/entrada/mp4_caixa.h">
+      <Filter>media\entrada</Filter>
+    </ClInclude>
+    <ClInclude Include="media/processo/sync_gateway.h">
+      <Filter>media\processo</Filter>
+    </ClInclude>
+    <ClInclude Include="media/processo/gw_decode.h">
+      <Filter>media\processo</Filter>
+    </ClInclude>
+    <ClInclude Include="media/processo/gw_audio.h">
+      <Filter>media\processo</Filter>
+    </ClInclude>
+    <ClInclude Include="media/saida/media_sink.h">
+      <Filter>media\saida</Filter>
+    </ClInclude>
+    <ClInclude Include="media/saida/live_store.h">
+      <Filter>media\saida</Filter>
+    </ClInclude>
+    <ClInclude Include="media/saida/mux_webm.h">
+      <Filter>media\saida</Filter>
+    </ClInclude>
+    <ClInclude Include="media/saida/mux_mp4.h">
+      <Filter>media\saida</Filter>
+    </ClInclude>
+    <ClInclude Include="media/saida/aud_fmp4.h">
+      <Filter>media\saida</Filter>
+    </ClInclude>
+    <ClInclude Include="media/saida/h26x_util.h">
+      <Filter>media\saida</Filter>
+    </ClInclude>
+    <ClInclude Include="media/saida/aac_silence.h">
+      <Filter>media\saida</Filter>
+    </ClInclude>
+    <ClInclude Include="media/saida/mpd_util.h">
+      <Filter>media\saida</Filter>
+    </ClInclude>
+    <ClInclude Include="mp4/BufferUtil.h">
+      <Filter>mp4</Filter>
+    </ClInclude>
+    <ClInclude Include="mp4/FileUtil.h">
+      <Filter>mp4</Filter>
+    </ClInclude>
+    <ClInclude Include="mp4/H264Builder.h">
+      <Filter>mp4</Filter>
+    </ClInclude>
+    <ClInclude Include="mp4/H265Builder.h">
+      <Filter>mp4</Filter>
+    </ClInclude>
+    <ClInclude Include="mp4/Mp4Demux.h">
+      <Filter>mp4</Filter>
+    </ClInclude>
+    <ClInclude Include="mp4/Mp4Diag.h">
+      <Filter>mp4</Filter>
+    </ClInclude>
+    <ClInclude Include="mp4/Mp4MetadataUtil.h">
+      <Filter>mp4</Filter>
+    </ClInclude>
+    <ClInclude Include="mp4/Mp4Types.h">
+      <Filter>mp4</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="media/saida/dash_output.c"><Filter>media\saida</Filter></ClCompile>
+    <ClInclude Include="media/saida/dash_output.h"><Filter>media\saida</Filter></ClInclude>
+    <ClCompile Include="media/saida/dash_manifest.c"><Filter>media\saida</Filter></ClCompile>
+    <ClInclude Include="media/saida/dash_manifest.h"><Filter>media\saida</Filter></ClInclude>
+  </ItemGroup>
+</Project>

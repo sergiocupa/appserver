@@ -24,6 +24,8 @@ extern "C" {
     typedef struct Pista Pista;
 
     Pista* pista_criar(int max_threads);
+    // Reject new submissions, finish accepted work, join workers and release the queue.
+    void   pista_destruir(Pista* p);
     bool   pista_submeter(Pista* p, void (*fn)(void*), void* arg);   // false = sem memoria/sem thread
 
     // Diagnostico

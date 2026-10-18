@@ -1,4 +1,4 @@
-//  MIT License – Modified for Mandatory Attribution
+//  MIT License â€“ Modified for Mandatory Attribution
 //  
 //  Copyright(c) 2025 Sergio Paludo
 //
@@ -7,8 +7,8 @@
 //  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, 
 //  to use, copy, modify, merge, publish, distribute, and sublicense the software, including for commercial purposes, provided that:
 //  
-//     01. The original author’s credit is retained in all copies of the source code;
-//     02. The original author’s credit is included in any code generated, derived, or distributed from this software, including templates, libraries, or code - generating scripts.
+//     01. The original authorâ€™s credit is retained in all copies of the source code;
+//     02. The original authorâ€™s credit is included in any code generated, derived, or distributed from this software, including templates, libraries, or code - generating scripts.
 //  
 //  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
 
@@ -45,7 +45,7 @@ static void* memo_map(size_t size)
 //}
 static MessageEmitterCalback create_trampoline_win_x64(ThunkArgs* args)
 {
-    // Aloca memória executável para o trampolim
+    // Aloca memÃ³ria executÃ¡vel para o trampolim
     void* code = memo_map(4096);
     if (!code) 
     {
@@ -55,37 +55,37 @@ static MessageEmitterCalback create_trampoline_win_x64(ThunkArgs* args)
     unsigned char* ptr = (unsigned char*)code;
     int i = 0;
 
-    // Prologo: Salva os registradores não voláteis que usaremos (rbx, rsi e rdi)
+    // Prologo: Salva os registradores nÃ£o volÃ¡teis que usaremos (rbx, rsi e rdi)
     ptr[i++] = 0x53;              // push rbx
     ptr[i++] = 0x56;              // push rsi
     ptr[i++] = 0x57;              // push rdi
 
-    // Salva os parâmetros originais:
-    //  - data está em RCX: salva em RBX
-    //  - callback está em RDX: salva em RSI
+    // Salva os parÃ¢metros originais:
+    //  - data estÃ¡ em RCX: salva em RBX
+    //  - callback estÃ¡ em RDX: salva em RSI
     ptr[i++] = 0x48; ptr[i++] = 0x89; ptr[i++] = 0xCB;  // mov rbx, rcx
     ptr[i++] = 0x48; ptr[i++] = 0x89; ptr[i++] = 0xD6;  // mov rsi, rdx
 
-    // Carrega o endereço de ThunkArgs em RDI
+    // Carrega o endereÃ§o de ThunkArgs em RDI
     ptr[i++] = 0x48; ptr[i++] = 0xBF;                  // mov rdi, imm64
-    *(ThunkArgs**)(ptr + i) = args;                     // insere o endereço real de args
+    *(ThunkArgs**)(ptr + i) = args;                     // insere o endereÃ§o real de args
     i += 8;
 
     // Carrega args->Sender em RAX
     ptr[i++] = 0x48; ptr[i++] = 0x8B; ptr[i++] = 0x07;  // mov rax, [rdi]
 
-    // Prepara os parâmetros para a chamada de Sender:
+    // Prepara os parÃ¢metros para a chamada de Sender:
     // Restaura 'data' para RCX (valor salvo em RBX)
     ptr[i++] = 0x48; ptr[i++] = 0x89; ptr[i++] = 0xD9;  // mov rcx, rbx
     // Restaura 'callback' para RDX (valor salvo em RSI)
     ptr[i++] = 0x48; ptr[i++] = 0x89; ptr[i++] = 0xD2;  // mov rdx, rsi
-    // Carrega o client (args->Client) em R8 a partir do endereço em RDI (args)
+    // Carrega o client (args->Client) em R8 a partir do endereÃ§o em RDI (args)
     ptr[i++] = 0x4C; ptr[i++] = 0x8B; ptr[i++] = 0x47; ptr[i++] = 0x08;  // mov r8, [rdi+8]
 
-    // Chama args->Sender (endereço armazenado em RAX)
+    // Chama args->Sender (endereÃ§o armazenado em RAX)
     ptr[i++] = 0xFF; ptr[i++] = 0xD0;                  // call rax
 
-    // Epilogo: Restaura os registradores não voláteis (na ordem inversa)
+    // Epilogo: Restaura os registradores nÃ£o volÃ¡teis (na ordem inversa)
     ptr[i++] = 0x5F;              // pop rdi
     ptr[i++] = 0x5E;              // pop rsi
     ptr[i++] = 0x5B;              // pop rbx
@@ -138,7 +138,7 @@ MessageEmitterCalback create_trampoline_linux_arm64(ThunkArgs* args)
     uint32_t* instr = (uint32_t*)code;
     int i = 0;
 
-    // LDR x3, =args         ; constante args no final do código
+    // LDR x3, =args         ; constante args no final do cÃ³digo
     instr[i++] = 0x58000063; // LDR x3, #offset (literal)
 
     // LDR x2, [x3, #8]      ; client = args->Client
@@ -156,7 +156,7 @@ MessageEmitterCalback create_trampoline_linux_arm64(ThunkArgs* args)
     // RET
     instr[i++] = 0xD65F03C0;
 
-    // Constante args literal (após 7 instruções)
+    // Constante args literal (apÃ³s 7 instruÃ§Ãµes)
     uintptr_t* literal = (uintptr_t*)&instr[i];
     *literal = (uintptr_t)args;
 

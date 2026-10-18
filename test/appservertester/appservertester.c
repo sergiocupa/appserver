@@ -14,13 +14,13 @@
 
 
 #include "appserver.h"
-#include "MediaFragmenter.h"
 #include <string.h>
-#include "hls_controller.h"
+#include "video_controller.h"
 #include "session_controller.h"
 #include "device_controller.h"
 #include "live_controller.h"
 #include "frag_session.h"
+#include "frag_process.h"     // modo de arquivo cortado padrao e prefixo publico das sessoes
 #include "mem_leak_watch.h"   // monitor de alcancabilidade da xplatbase
 #include "yason.h"            // appservertester.json
 #include "yason_build.h"      // yb_free
@@ -39,7 +39,8 @@ Element* app_login(Message* message)
 
         if (user && pass)
         {
-			if (string_equals_c(&user->Value, "admin") && string_equals_c(&pass->Value, "admin"))
+			if (user->Value.Length == 5 && pass->Value.Length == 5 &&
+                memcmp(user->Value.Content, "admin", 5) == 0 && memcmp(pass->Value.Content, "admin", 5) == 0)
 			{
                 message->Response = message_response_create_text(HTTP_STATUS_OK, "0123456789...");
 			}
@@ -51,36 +52,6 @@ Element* app_login(Message* message)
     }
     return 0;
 }
-
-Element* app_root(Message* message)
-{
-
-    return 0;
-}
-
-Element* video_list(Message* message)
-{
-
-    return 0;
-}
-
-Element* video_select_stream(Message* message)
-{
-    // documentar modo WebAPI, como criar session de Objetos
-
-    // Criar gerenciador de stream
-	//   Repassar metodo que envia dados do stream. Tem que ser tipo MessageEmitterCalback
-    
-
-    // Cria sessao de stream
-	//    Retorna metadados da sessao. Se client retornar ACK, inicia stream
-	//    Apos ACK, iniciar envio de dados do stream, se encontrar fonte de video por exemplo, fragmentar e enviar
-	//    Na instancia da sessao, controla fluxo, buffer, sequenciamento de pacotes. Se client requerar pacote, entao reenviar
-
-    return 0;
-}
-
-
 
 MessageEmitterCalback Notification;
 void Notification_Result(ResourceBuffer* object)
@@ -136,7 +107,7 @@ static void config_carregar(void)
     if (corte2 > corte) corte = corte2;
     if (corte) *corte = '\0';   // pasta do executavel
 
-    char arq[MAX_PATH];
+    char arq[MAX_PATH + 32];   // a pasta do executavel ja pode ter MAX_PATH: folga para o nome do arquivo
     snprintf(arq, sizeof(arq), "%s" CFG_SEP "appservertester.json", exe);
     char web[MAX_PATH] = { 0 };
     int achou = 0;
@@ -153,7 +124,7 @@ static void config_carregar(void)
             Element* p = yason_find_element(raiz, "port");
             if (p && p->Value.Length > 0 && atoi(p->Value.Content) > 0) g_porta = atoi(p->Value.Content);
             Element* c = yason_find_element(raiz, "cutFiles");
-            if (c && c->Value.Length > 0 && !hls_set_cortado(c->Value.Content))
+            if (c && c->Value.Length > 0 && !frag_set_default_cut_mode(c->Value.Content))
                 printf("AVISO: cutFiles=\"%s\" desconhecido (use recode, smart ou copy); fica recode\n", c->Value.Content);
             yb_free(raiz);
         }
@@ -174,6 +145,33 @@ static void config_carregar(void)
     fflush(stdout);   // saida redirecionada (servico/journal): sem isto a linha ficava presa no buffer
 }
 
+// ---- encerramento (RELEASE.html, item 2.1.9) -------------------------------------------------
+// Ctrl+C, fechar a janela, desligar a maquina (Windows) ou SIGINT/SIGTERM (Linux, servico): o
+// servidor para o ao vivo, cancela os preparos em andamento e espera eles sairem -- cada sessao
+// fica "cancelled", sem saida publicada -- e so entao sai. Antes o processo morria na hora: a
+// sessao ficava "running" e a pasta com a saida pela metade.
+static volatile int g_parar = 0, g_encerrado = 0;
+#ifdef _WIN32
+static BOOL WINAPI ao_parar(DWORD tipo)
+{
+    g_parar = 1;
+    // Fechar a janela, logoff e desligamento matam o processo assim que este handler volta:
+    // segura ate o main terminar o encerramento (o Windows da alguns segundos).
+    if (tipo == CTRL_CLOSE_EVENT || tipo == CTRL_LOGOFF_EVENT || tipo == CTRL_SHUTDOWN_EVENT)
+        for (int i = 0; i < 100 && !g_encerrado; i++) Sleep(100);
+    return TRUE;
+}
+static void prepara_parada(void) { SetConsoleCtrlHandler(ao_parar, TRUE); }
+#else
+#include <signal.h>
+static void ao_sinal(int s) { (void)s; g_parar = 1; }
+static void prepara_parada(void)
+{
+    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = ao_sinal; sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, 0); sigaction(SIGTERM, &sa, 0);
+}
+#endif
+
 //int main(int argc, char* argv[])
 int main()
 {
@@ -182,8 +180,8 @@ int main()
     {
         char hls[MAX_PATH + 8];
         snprintf(hls, sizeof(hls), "%s\\hls", g_web);
-        frag_session_init(hls);   // raiz das sessoes de fragmentacao (uma subpasta por sessao)
-        hls_set_raiz(hls);        // onde o upload e a fragmentacao gravam
+        frag_session_init(hls);          // raiz das sessoes de fragmentacao (uma subpasta por sessao)
+        frag_set_public_prefix("/hls");  // como essa raiz aparece nas URLs: <web>/hls e servida em /hls
     }
 
     // Monitor de vazamento da xplatbase. ATENCAO: o platform_init() acima JA chama
@@ -214,9 +212,6 @@ int main()
 
 
     FunctionBindList* bind = bind_list_create();
-    //app_add_receiver(bind, "service/videoplayer", video_player, true);
-    app_add_web_resource(bind, "service/videolist", video_list);
-    app_add_receiver(bind, "index", app_root, true);
     app_add_receiver(bind, "service/login", app_login, true);
     // Longas: rodam na pista longa, fora dos workers que atendem as rotas curtas.
     //   video/prepare  : grava o upload e analisa o MP4 antes de responder
@@ -243,13 +238,24 @@ int main()
     // Aparelho com bateria: pool em economia; os jobs de video pedem performance enquanto rodam.
     cfg.PerfilPool          = POOL_PERFIL_ECONOMIA;
     AppServerInfo* server = appserver_create(&cfg, bind);
-
+    (void)server;
+    prepara_parada();
 
     //int data = 12344;
 
     //Notification(&data, Notification_Result);
 
-	while (true)
-		Sleep(1000);
-	return 0;
+    while (!g_parar)
+        Sleep(200);
+
+    printf("[servidor] encerrando: parando o ao vivo e cancelando os preparos em andamento...\n"); fflush(stdout);
+    live_shutdown_all();
+    {
+        int restam = frag_session_cancel_all(30000);   // cada sessao em preparo fica "cancelled"
+        if (restam) printf("[servidor] %d preparo(s) nao sairam em 30 s\n", restam);
+    }
+    appserver_shutdown();
+    printf("[servidor] encerrado\n"); fflush(stdout);
+    g_encerrado = 1;
+    return 0;
 }                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           

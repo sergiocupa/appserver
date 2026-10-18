@@ -5,6 +5,7 @@
 
 #include "testes.h"
 #include "../../appserver/src/http/http_parser.h"
+#include "../../appserver/src/utils/xpb_compat.h"
 #include "../../appserver/include/appserver.h"
 #include <stdio.h>
 #include <string.h>
@@ -266,4 +267,128 @@ void teste_parser_destruir_no_meio_apaga_temporario(TestResult* r)
     T_ASSERT(r, tamanho_arquivo(tmp) >= 0, "temporario nao existe: %s", tmp);
     http_parser_destruir(p);
     T_ASSERT(r, tamanho_arquivo(tmp) < 0, "conexao caiu e o temporario ficou para tras: %s", tmp);
+}
+
+// Cabecalhos padrao sao insensiveis a caixa; os valores crus preservam base64 e parametros.
+void teste_parser_headers_sem_distinguir_caixa(TestResult* r)
+{
+    t_start(r);
+    Coleta c; HttpParser* p = novo(&c, 64 * 1024, 1 << 20, 1 << 20);
+    const char* req = "POST /api/eco HTTP/1.1\r\nhost: exemplo\r\ncontent-length: 7\r\nCoNtEnT-TyPe: Application/JSON; charset=utf-8\r\nconnection: keep-alive, CLOSE\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n{\"a\":1}"
+                      "GET /api/depois HTTP/1.1\r\n\r\n";
+    T_ASSERT(r, http_parser_alimentar(p, (const byte*)req, (int)strlen(req)), "recusou cabecalhos validos");
+    T_ASSERT(r, c.N == 2 && c.NErros == 0, "framing perdeu a requisicao seguinte (%d mensagens)", c.N);
+    Message* m = c.Msg[0];
+    T_ASSERT(r, m->ContentLength == 7 && m->Content.Length == 7 && !memcmp(m->Content.Content, "{\"a\":1}", 7), "corpo perdido");
+    T_ASSERT(r, m->ContentType == APPLICATION_JSON && string_equals_c(&m->Host, "exemplo"), "tipo ou Host perdido");
+    T_ASSERT(r, m->ConnectionOption == CONNECTION_CLOSE, "token close nao reconhecido");
+    T_ASSERT(r, m->SecWebsocketKey && string_equals_c(m->SecWebsocketKey, "dGhlIHNhbXBsZSBub25jZQ=="), "base64 foi alterado");
+    T_ASSERT(r, rota_eh(c.Msg[1], 1, "depois"), "proxima rota errada");
+    coleta_libera(&c); http_parser_destruir(p);
+}
+
+void teste_parser_query_com_barra(TestResult* r)
+{
+    t_start(r);
+    const char* targets[] = { "/api/eco?path=a/b?c&encoded=a%2Fb&space=ola+mundo&flag", "/api/eco/?path=a/b?c&encoded=a%2Fb&space=ola+mundo&flag" };
+    for (int i = 0; i < 2; i++)
+    {
+        Coleta c; HttpParser* p = novo(&c, 64 * 1024, 1 << 20, 1 << 20);
+        char req[512]; int n = snprintf(req, sizeof(req), "GET %s HTTP/1.1\r\nHost: teste\r\n\r\n", targets[i]);
+        T_ASSERT(r, http_parser_alimentar(p, (const byte*)req, n) && c.N == 1, "query recusada");
+        Message* m = c.Msg[0];
+        T_ASSERT(r, m->Route.Count == 2 && rota_eh(m, 0, "api") && rota_eh(m, 1, "eco"), "query virou caminho");
+        MessageFieldParam* q = m->Param;
+        T_ASSERT(r, q && string_equals_c(&q->Name, "path") && string_equals_c(&q->Value, "a/b?c"), "barra ou '?' perdido no valor");
+        q = q->Next; T_ASSERT(r, q && string_equals_c(&q->Value, "a/b"), "percent-encoding errado");
+        q = q->Next; T_ASSERT(r, q && string_equals_c(&q->Value, "ola mundo"), "'+' nao decodificado");
+        q = q->Next; T_ASSERT(r, q && string_equals_c(&q->Name, "flag") && q->Value.Length == 0 && !q->Next, "parametro sem '=' errado");
+        coleta_libera(&c); http_parser_destruir(p);
+    }
+}
+
+void teste_parser_content_length_estrito(TestResult* r)
+{
+    t_start(r);
+    const char* invalidos[] = { "", "-1", "+4", "4 lixo", "4;bad=1", "4,4", "4=5", "4\t5", "9223372036854775808" };
+    for (size_t i = 0; i < sizeof(invalidos) / sizeof(invalidos[0]); i++)
+    {
+        Coleta c; HttpParser* p = novo(&c, 64 * 1024, 1 << 20, 1 << 20);
+        char req[512]; int n = snprintf(req, sizeof(req), "POST /api/eco HTTP/1.1\r\nContent-Length: %s\r\n\r\ntestGET /api/depois HTTP/1.1\r\n\r\n", invalidos[i]);
+        T_ASSERT(r, !http_parser_alimentar(p, (const byte*)req, n), "Content-Length '%s' aceito", invalidos[i]);
+        T_ASSERT(r, c.N == 0 && c.NErros == 1 && c.Erro == HTTP_STATUS_BAD_REQUEST, "CL invalido chegou ao handler");
+        T_ASSERT(r, !http_parser_alimentar(p, (const byte*)"GET / HTTP/1.1\r\n\r\n", 18) && c.NErros == 1, "parser retomou depois do erro");
+        http_parser_destruir(p);
+    }
+    Coleta c; HttpParser* p = novo(&c, 64 * 1024, 1 << 20, 1 << 20);
+    const char* ok = "POST /api/eco HTTP/1.1\r\nContent-Length: \t4 \t\r\n\r\ntest";
+    T_ASSERT(r, http_parser_alimentar(p, (const byte*)ok, (int)strlen(ok)) && c.N == 1 && c.Msg[0]->ContentLength == 4, "OWS permitido recusado");
+    coleta_libera(&c); http_parser_destruir(p);
+}
+
+void teste_parser_content_length_duplicado(TestResult* r)
+{
+    t_start(r);
+    const char* headers[] = {
+        "Content-Length: 4\r\ncontent-length: 04\r\n",
+        "Content-Length: 4\r\nContent-Length: 5\r\n",
+        "content-length: \r\nContent-Length: 4\r\n",
+        "Content-Length: 4 lixo\r\nContent-Length: 4\r\n",
+        "Content-Length: 4\r\nContent-Length: 5\r\nContent-Length: 4\r\n"
+    };
+    for (int i = 0; i < 5; i++)
+    {
+        Coleta c; HttpParser* p = novo(&c, 64 * 1024, 1 << 20, 1 << 20);
+        char req[512]; int n = snprintf(req, sizeof(req), "POST /api/eco HTTP/1.1\r\n%s\r\ntest", headers[i]);
+        bool ok = http_parser_alimentar(p, (const byte*)req, n);
+        if (i == 0) T_ASSERT(r, ok && c.N == 1 && c.Msg[0]->Content.Length == 4, "duplicatas identicas foram recusadas");
+        else T_ASSERT(r, !ok && c.N == 0 && c.Erro == HTTP_STATUS_BAD_REQUEST, "CL conflitante foi aceito (caso %d)", i);
+        coleta_libera(&c); http_parser_destruir(p);
+    }
+}
+
+void teste_parser_recusa_transfer_encoding(TestResult* r)
+{
+    t_start(r);
+    const char* headers[] = {
+        "Transfer-Encoding: chunked\r\n", "transfer-encoding: ChUnKeD\r\n",
+        "Transfer-Encoding: gzip\r\n", "Transfer-Encoding: identity\r\n",
+        "Transfer-Encoding: \r\n", "Transfer-Encoding: chunked\r\nContent-Length: 4\r\n"
+    };
+    for (int i = 0; i < 6; i++)
+    {
+        Coleta c; HttpParser* p = novo(&c, 64 * 1024, 1 << 20, 1 << 20);
+        char req[512]; int n = snprintf(req, sizeof(req), "POST /api/eco HTTP/1.1\r\n%s\r\n4\r\ntest\r\n0\r\n\r\nGET /api/depois HTTP/1.1\r\n\r\n", headers[i]);
+        T_ASSERT(r, !http_parser_alimentar(p, (const byte*)req, n), "TE nao suportado aceito (%d)", i);
+        T_ASSERT(r, c.N == 0 && c.NErros == 1 && c.Erro == (i == 5 ? HTTP_STATUS_BAD_REQUEST : HTTP_STATUS_NOT_IMPLEMENTED), "TE executou handler ou status errado (%d)", i);
+        http_parser_destruir(p);
+    }
+}
+
+void teste_parser_linha_inicial_e_headers_invalidos(TestResult* r)
+{
+    t_start(r);
+    const struct { const char* Req; HttpStatusCode Erro; } casos[] = {
+        { "GE(T /api/eco HTTP/1.1\r\n\r\n", HTTP_STATUS_BAD_REQUEST },
+        { "GET  /api/eco HTTP/1.1\r\n\r\n", HTTP_STATUS_BAD_REQUEST },
+        { "GET /api/eco HTTP/1.x\r\n\r\n", HTTP_STATUS_BAD_REQUEST },
+        { "GET /api/eco HTTP/1.1 extra\r\n\r\n", HTTP_STATUS_BAD_REQUEST },
+        { "GET HTTP/1.1\r\n\r\n", HTTP_STATUS_BAD_REQUEST },
+        { "GET /api/eco HTTP/2.0\r\n\r\n", HTTP_STATUS_VERSION_NOT_SUPPORTED },
+        { "BREW /api/eco HTTP/1.1\r\n\r\n", HTTP_STATUS_NOT_IMPLEMENTED },
+        { "GET /api/eco HTTP/1.1\r\nCabecalho sem dois pontos\r\n\r\n", HTTP_STATUS_BAD_REQUEST },
+        { "GET /api/eco HTTP/1.1\r\nContent-Length : 0\r\n\r\n", HTTP_STATUS_BAD_REQUEST }
+    };
+    for (size_t i = 0; i < sizeof(casos) / sizeof(casos[0]); i++)
+    {
+        Coleta c; HttpParser* p = novo(&c, 64 * 1024, 1 << 20, 1 << 20);
+        T_ASSERT(r, !http_parser_alimentar(p, (const byte*)casos[i].Req, (int)strlen(casos[i].Req)), "entrada invalida aceita (%d)", (int)i);
+        T_ASSERT(r, c.N == 0 && c.NErros == 1 && c.Erro == casos[i].Erro, "status errado para caso %d (%d)", (int)i, (int)c.Erro);
+        http_parser_destruir(p);
+    }
+    Coleta c; HttpParser* p = novo(&c, 64 * 1024, 1 << 20, 1 << 20);
+    const char* validos = "OPTIONS * HTTP/1.1\r\n\r\nHEAD /api/eco HTTP/1.0\r\n\r\n" AOTP_HEADER_SIGN "\r\nCmd: ACTION\r\n\r\n";
+    T_ASSERT(r, http_parser_alimentar(p, (const byte*)validos, (int)strlen(validos)) && c.N == 3, "HTTP/1.0, OPTIONS * ou AOTP regrediu");
+    T_ASSERT(r, c.Msg[0]->Cmd == CMD_OPTIONS && c.Msg[1]->Cmd == CMD_HEAD && c.Msg[2]->Protocol == AOTP && c.Msg[2]->Cmd == CMD_ACTION, "comando/protocolo errado");
+    coleta_libera(&c); http_parser_destruir(p);
 }

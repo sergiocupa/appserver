@@ -19,6 +19,7 @@
 //      chegar atrasado (ex.: reconectou logo depois do "done").
 
 #include "../include/appserver.h"
+#include "server_type.h"
 #include "http/http_canal.h"
 #include "http/http_conexao.h"
 #include "atomics.h"
@@ -403,7 +404,7 @@ static void job_roda(void* arg)
 
 bool app_job_iniciar(AppServerInfo* s, const char* chave, AppJobFn fn, void* arg, void (*liberar)(void*))
 {
-    if (!s || !chave || !fn) { if (liberar) liberar(arg); return false; }
+    if (!s || !chave || !fn || atomic_get_inline(&s->Encerrando)) { if (liberar) liberar(arg); return false; }
     thread_mutex_lock_inline(&s->TopicosLock);
     Topico* t = acha(s, chave, true);
     if (!t || t->JobRodando)
@@ -422,4 +423,19 @@ bool app_job_iniciar(AppServerInfo* s, const char* chave, AppJobFn fn, void* arg
     j->Srv = s; j->Chave = copia_str(chave); j->Fn = fn; j->Arg = arg; j->Liberar = liberar;
     if (!http_pista_longa(s, job_roda, j)) job_roda(j);
     return true;
+}
+
+// Only after the long queue has drained and the reactor has stopped: no publisher or
+// subscriber can race these lists. Channels still retain closed network connections.
+void app_topicos_liberar(AppServerInfo* s)
+{
+    Topico* t = (Topico*)s->Topicos;
+    s->Topicos = 0;
+    while (t)
+    {
+        Topico* next = t->Prox;
+        fecha_assinantes(t); retido_limpa(t);
+        memop_free_raw(t->Ass); memop_free_raw(t->Nome); memop_free_raw(t);
+        t = next;
+    }
 }

@@ -41,7 +41,7 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <PreprocessorDefinitions>XPLATBASE_USE_SHARED;_CRT_SECURE_NO_WARNINGS;WIN32;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)codecs\media;$(SolutionDir)MediaGateway\media;$(SolutionDir)MediaFragmenter\include;$(SolutionDir)MediaFragmenter\src;$(SolutionDir)appserver\submodules\yason\yason\include;$(SolutionDir)appserver\submodules\yason\yason\src;$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\include;$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SolutionDir)test\appservertester;$(SolutionDir)codecs\media;$(SolutionDir)MediaGateway\media\base;$(SolutionDir)MediaGateway\media\entrada;$(SolutionDir)MediaGateway\media\processo;$(SolutionDir)MediaGateway\media\saida;$(SolutionDir)MediaGateway\fragmenter;$(SolutionDir)MediaGateway\mp4;$(SolutionDir)appserver\submodules\yason\yason\include;$(SolutionDir)appserver\submodules\yason\yason\src;$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\include;$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <ConformanceMode>true</ConformanceMode>
@@ -52,7 +52,7 @@
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalLibraryDirectories>$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\$(Platform)\$(Configuration)\dll;$(SolutionDir)codecs\$(Platform)\$(Configuration);$(SolutionDir)MediaGateway\$(Platform)\$(Configuration);$(SolutionDir)$(Platform)\$(Configuration);$(SolutionDir)codecs\svtav1\Bin\$(Configuration);$(SolutionDir)codecs\x265\_vsbuild\$(Configuration);$(SolutionDir)codecs\openh264;$(SolutionDir)codecs\libyuv\$(Platform)\$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>MediaGateway.lib;codec_core.lib;codec_hw.lib;MediaFragmenter.lib;libyuv.lib;mfplat.lib;mf.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;Xplatbase.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>MediaGateway.lib;codec_core.lib;codec_hw.lib;libyuv.lib;mfplat.lib;mf.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;Xplatbase.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -95,12 +95,49 @@
     <ClCompile Include="test_ws_topicos.c">
       <CompileAs>CompileAsC</CompileAs>
     </ClCompile>
+    <ClCompile Include="..\appservertester\sse_json.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
     <ClCompile Include="test_fronteiras.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_audio.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_aac.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_escada.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_grande.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_sessao.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_sse_json.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_gravacao.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="fonte_sintetica.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_memoria.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
+    <ClCompile Include="test_mp4_ruim.c">
       <CompileAs>CompileAsC</CompileAs>
     </ClCompile>
     <ClCompile Include="test_servidor.c">
       <CompileAs>CompileAsC</CompileAs>
     </ClCompile>
+    <ClCompile Include="test_http_regressoes.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_lifecycle.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="compile_public_api.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="compile_net_api.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
     <ClCompile Include="registro.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -135,48 +172,17 @@
       <Project>{e0016450-f4ac-4b31-b44a-d2f9b794e442}</Project>
       <LinkLibraryDependencies>false</LinkLibraryDependencies>
     </ProjectReference>
+    <!-- O MediaGateway reconstroi os codecs quando um fonte deles muda: com a referencia, isso
+         acontece antes do link tambem quando este projeto e compilado sozinho. A lib ja esta
+         em AdditionalDependencies, por isso LinkLibraryDependencies=false. -->
+    <ProjectReference Include="..\..\MediaGateway\MediaGateway.vcxproj">
+      <Project>{6a7e0a00-0000-4000-8000-00000000a7e0}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <!-- ====================================================================
-       Codec por demanda.
-
-       Os projetos da pasta Codecs ficam FORA do build geral (ActiveCfg sem
-       Build.0), para que um "Rebuild Solution" nao recompile 400 arquivos de
-       terceiros. Mas o NOSSO codigo de codec sao 12 arquivos, e deixa-lo de
-       fora traz o risco que ja custou caro aqui duas vezes: linkar .lib
-       velha em silencio.
-
-       Este alvo resolve os dois lados. O par Inputs/Outputs faz o MSBuild
-       PULAR o alvo quando todo fonte de codec e mais antigo que a lib, entao
-       no dia a dia ele nem executa. Quando algum fonte muda, ele constroi os
-       sete projetos nossos, e cada um deles ainda e incremental: so recompila
-       o arquivo que mudou.
-
-       As libs de TERCEIROS (libopus, libvpx, libdav1d, x265, SvtAv1Enc,
-       libyuv) continuam manuais, por codecs\build-codecs.bat: sao a parte
-       pesada e mudam so quando voce troca de versao, de proposito.
-       ==================================================================== -->
-  <ItemGroup>
-    <FonteDeCodec Include="$(SolutionDir)codecs\media\**\*.c" />
-    <FonteDeCodec Include="$(SolutionDir)codecs\media\**\*.h" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjetoDeCodec Include="$(SolutionDir)codecs\codec_core.vcxproj" />
-    <ProjetoDeCodec Include="$(SolutionDir)codecs\codec_hw.vcxproj" />
-    <ProjetoDeCodec Include="$(SolutionDir)codecs\codec_h264_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(SolutionDir)codecs\codec_h265_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(SolutionDir)codecs\codec_vp9_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(SolutionDir)codecs\codec_av1_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(SolutionDir)codecs\codec_opus_plugin.vcxproj" />
-  </ItemGroup>
-  <Target Name="ConstroiCodecSeMudou" BeforeTargets="Build"
-          Inputs="@(FonteDeCodec)"
-          Outputs="$(SolutionDir)codecs\$(Platform)\$(Configuration)\codec_core.lib">
-    <Message Importance="high" Text="Fonte de codec alterado: reconstruindo os projetos de codec ($(Configuration))..." />
-    <MSBuild Projects="@(ProjetoDeCodec)"
-             Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(SolutionDir)"
-             BuildInParallel="true" />
-  </Target>
+  <!-- Os codecs nossos sao reconstruidos pelo MediaGateway, do qual este projeto depende
+       (codecs\codec-por-demanda.targets; RELEASE.html, item 2.4.1). -->
 
   <Target Name="CopiaXplatbaseDll" AfterTargets="Build">
     <!-- O executor de testes carrega esta DLL de dentro da pasta de saida; a Xplatbase.dll

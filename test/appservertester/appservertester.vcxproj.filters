@@ -66,6 +66,39 @@
     <None Include="web\components\ui\player\video-player.js">
       <Filter>web\components\ui\player</Filter>
     </None>
+    <None Include="web\components\ui\player\player-opcoes.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-transporte.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-ao-vivo.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-entrada.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-sessoes.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-biblioteca.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-barra.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-volume.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-tela-cheia.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-faixas.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
+    <None Include="web\components\ui\player\player-recuperacao.js">
+      <Filter>web\components\ui\player</Filter>
+    </None>
     <None Include="web\components\ui\player\resources\images\back-step.svg">
       <Filter>web\components\ui\player\resources\images</Filter>
     </None>

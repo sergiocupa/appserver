@@ -217,4 +217,5 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <ItemGroup><ClInclude Include="include\appserver_types.h" /></ItemGroup>
 </Project>

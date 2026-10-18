@@ -26,7 +26,7 @@ static int string_endsoff_token(StringX* a, int a_start, int a_leng, StringX* to
 {
     int ia  = a_start;
     int it  = token_start;
-    int val = token->Length - token_start;
+    int val = (int)token->Length - token_start;
 
     while (ia < a->Length && it < token->Length)
     {
@@ -46,7 +46,7 @@ static int string_ends_off_s(StringX* route, StringX* extension)
     {
         if (route->Length > 0 && route->Length == extension->Length)
         {
-            int ir = route->Length; int ie = extension->Length;
+            int ir = (int)route->Length; int ie = (int)extension->Length;
             while (ir > 0 && ie > 0)
             {
                 ir--; ie--;
@@ -87,7 +87,7 @@ bool _file_exists(const char* path)
 
 static ContentTypeOption get_type_file(StringX* path)
 {
-    int ix = path->Length;
+    int ix = (int)path->Length;
     while (ix > 0)
     {
         ix--;
@@ -98,7 +98,7 @@ static ContentTypeOption get_type_file(StringX* path)
     }
     if (ix + 1 < path->Length)
     {
-        int cnt = path->Length - ix;
+        int cnt = (int)path->Length - ix;
         if (string_equals_range(path, ix, cnt, ".html"))
         {
             return TEXT_HTML;
@@ -224,7 +224,7 @@ void binder_append_route(StringX* content, ListX* route, int route_start, bool a
     {
         if (append_backslash) string_append_char(content, '/');
 
-        int CNT = route->Count - 1;
+        int CNT = (int)route->Count - 1;
         int im = route_start;
         while (im < CNT)
         {
@@ -275,7 +275,7 @@ bool binder_prefix_exist(ListX* prefix, ListX* route, int* ix)
 // (string_ends_off_s): lia campos de um tipo como se fossem de outro. Nunca explodiu so
 // porque ninguem a chamava -- o registro por extensao existia na API publica, mas o
 // despacho nunca consultava. O prefixo nao entra aqui: extensao identifica arquivo em
-// qualquer caminho (era o uso do DashServerTest, com ".mpd" e ".m4s").
+// qualquer caminho (por exemplo ".mpd" e ".m4s").
 FunctionBind* binder_extension_exist(FunctionBindList* binders, ListX* prefix, StringX* last_segment)
 {
     (void)prefix;
@@ -355,10 +355,10 @@ FunctionBind* binder_route_exist(FunctionBindList* binders, ListX* prefix, ListX
                     if (route->Count > 0) 
                     {
                         StringX* tk = route->Items[route->Count - 1];
-                        int tp = tk->Length - bind->Extension.Length;
+                        int tp = (int)tk->Length - (int)bind->Extension.Length;
                         if (tp < 0) tp = 0;
 
-                        if (string_endsoff_token(&bind->Extension, 0, bind->Extension.Length, tk, tp, bind->Extension.Length) == 1)
+                        if (string_endsoff_token(&bind->Extension, 0, (int)bind->Extension.Length, tk, tp, (int)bind->Extension.Length) == 1)
                         {
                             return bind;
                         }

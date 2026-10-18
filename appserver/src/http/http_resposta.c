@@ -32,6 +32,7 @@ const char* http_status_texto(HttpStatusCode st)
 	case HTTP_STATUS_HEADERS_TOO_LARGE:   return "Request Header Fields Too Large";
 	case HTTP_STATUS_INTERNAL_ERROR:      return "Internal Server Error";
 	case HTTP_STATUS_NOT_IMPLEMENTED:     return "Not Implemented";
+	case HTTP_STATUS_VERSION_NOT_SUPPORTED: return "HTTP Version Not Supported";
 	case HTTP_STATUS_SERVICE_UNAVAILABLE: return "Service Unavailable";
 	case HTTP_STATUS_SWITCHING_PROTOCOLS: return "Switching Protocols";
 	}

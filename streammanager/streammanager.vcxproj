@@ -24,11 +24,6 @@
   <ItemGroup>
     <ClCompile Include="src\stream_manager.c" />
   </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\dashstream\dashstream.vcxproj">
-      <Project>{66db4aac-bf59-47fa-89e5-6a2ce15b9626}</Project>
-    </ProjectReference>
-  </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>

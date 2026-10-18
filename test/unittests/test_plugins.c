@@ -166,3 +166,91 @@ void teste_plugin_descarrega_e_volta(TestResult* r)
         e->Close(e);
     }
 }
+
+// ---- 5) o AAC tambem e plugin ------------------------------------------------
+//
+//  O decoder de AAC era o unico codec chamado pelo nome (aac_dec_open), de dentro do gateway.
+//  Agora vem do registro como os outros: pedir o codec traz o modulo codec_aac, e o que o
+//  modulo diz de si (compilado ou nao) e o que o nucleo responde.
+//
+//  A biblioteca fdk-aac nao esta no repositorio, entao o estado normal aqui e "modulo
+//  presente, decoder nao compilado". O teste cobre os dois estados: sem a biblioteca confere
+//  que nada abre e que o motivo e dito; com ela, que o decoder abre, aceita a configuracao e
+//  segura o modulo enquanto esta aberto.
+
+#include "enc_select.h"   // media_decoder_list / media_encoder_list
+
+#define MODULO_AAC "codec_aac"
+
+static int indice_aac_agora(void)
+{
+    for (int i = 0, n = codec_plugins_count(); i < n; i++)
+        if (strcmp(codec_plugin_module_name(i), MODULO_AAC) == 0) return i;
+    return -1;
+}
+
+void teste_plugin_aac_vem_do_registro(TestResult* r)
+{
+    EncBackendInfo bi[4];
+    MediaDecoder* d;
+    int n, i, disp, rc;
+
+    t_start(r);
+
+    // Ninguem carregou nada a mao: perguntar pelo decoder de AAC e o que traz o modulo. Se
+    // isto falhar, o .dll/.so nao foi gerado ao lado do binario.
+    disp = media_decoder_available(MEDIA_CODEC_AAC);
+    i = indice_aac_agora();
+    T_ASSERT(r, i >= 0, "o modulo '%s' nao foi carregado ao pedir o decoder de AAC (%d modulo(s) na lista)",
+             MODULO_AAC, codec_plugins_count());
+
+    // O registro lista o backend de AAC, e so no papel de decode.
+    memset(bi, 0, sizeof(bi));
+    n = media_decoder_list(MEDIA_CODEC_AAC, bi, 4);
+    T_ASSERT(r, n == 1 && bi[0].Codec == MEDIA_CODEC_AAC && bi[0].Name && strcmp(bi[0].Name, "fdk-aac") == 0,
+             "esperava 1 decoder de AAC ('fdk-aac') no registro; vieram %d, o primeiro '%s'",
+             n, (n > 0 && bi[0].Name) ? bi[0].Name : "");
+    // O mesmo modulo traz o encoder (escada de audio do HLS/DASH, RELEASE.html item 2.2.3).
+    n = media_encoder_list(MEDIA_CODEC_AAC, bi + 1, 3);
+    T_ASSERT(r, n == 1 && bi[1].Name && strcmp(bi[1].Name, "fdk-aac") == 0 && media_codec_available(MEDIA_CODEC_AAC) == disp,
+             "esperava 1 encoder de AAC ('fdk-aac'), disponivel junto com o decoder (%d); vieram %d, o primeiro '%s', disponivel=%d",
+             disp, n, (n > 0 && bi[1].Name) ? bi[1].Name : "", media_codec_available(MEDIA_CODEC_AAC));
+
+    d = media_decoder_open(MEDIA_CODEC_AAC);
+    if (!disp)
+    {
+        // Sem a biblioteca: o modulo se anuncia como nao compilado, o motivo e dito e nada abre.
+        T_ASSERT(r, bi[0].Available == 0 && bi[0].Why && strstr(bi[0].Why, "nao compilado") != 0,
+                 "sem a biblioteca o decoder devia aparecer indisponivel com o motivo 'nao compilado'; aparece disponivel=%d, motivo '%s'",
+                 bi[0].Available, bi[0].Why ? bi[0].Why : "");
+        T_ASSERT(r, d == 0, "sem decoder compilado, media_decoder_open(AAC) devia devolver NULL");
+        T_ASSERT(r, codec_plugin_module_uses(i) == 0, "nada foi aberto, mas o modulo conta %d uso(s)", codec_plugin_module_uses(i));
+    }
+    else
+    {
+        static const unsigned char ASC[2] = { 0x12, 0x10 };   // AAC-LC, 44,1 kHz, 2 canais
+        MediaPacket cfg;
+        int usos, recusa;
+
+        T_ASSERT(r, bi[0].Available == 1, "o decoder esta compilado mas a lista o da como indisponivel ('%s')", bi[0].Why ? bi[0].Why : "");
+        T_ASSERT(r, d != 0, "o decoder de AAC esta disponivel mas nao abriu");
+
+        usos = codec_plugin_module_uses(indice_aac_agora());
+        recusa = codec_plugin_unload(MODULO_AAC);
+        memset(&cfg, 0, sizeof(cfg)); cfg.Data = (uint8_t*)ASC; cfg.Size = (int)sizeof(ASC);
+        rc = (recusa == 1) ? -1 : d->SendPacket(d, &cfg);   // se o modulo saiu, o decoder ja nao existe
+        if (recusa != 1) d->Close(d);
+
+        T_ASSERT(r, usos > 0, "o decoder aberto nao foi contado como uso do modulo");
+        T_ASSERT(r, recusa == -1, "descarregar com decoder aberto devolveu %d, esperado -1 (em uso)", recusa);
+        T_ASSERT(r, rc == 0, "o decoder recusou um AudioSpecificConfig valido (AAC-LC, 44,1 kHz, estereo)");
+        T_ASSERT(r, codec_plugin_module_uses(indice_aac_agora()) == 0, "depois do Close o modulo continua contando uso");
+    }
+
+    // Ocioso, o modulo sai; e volta sozinho quando pedem o codec de novo.
+    rc = codec_plugin_unload(MODULO_AAC);
+    T_ASSERT(r, rc == 1, "nao foi possivel descarregar o modulo ocioso (codigo %d)", rc);
+    T_ASSERT(r, indice_aac_agora() < 0, "depois do unload o modulo continuou na lista de carregados");
+    (void)media_decoder_available(MEDIA_CODEC_AAC);
+    T_ASSERT(r, indice_aac_agora() >= 0, "pedir o decoder de AAC de novo nao trouxe o modulo de volta");
+}

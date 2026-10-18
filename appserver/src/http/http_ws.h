@@ -14,7 +14,7 @@
 #ifndef APPSERVER_HTTP_WS_H
 #define APPSERVER_HTTP_WS_H
 
-#include "../server_type.h"
+#include "../../include/appserver_types.h"
 
 #ifdef __cplusplus
 extern "C" {

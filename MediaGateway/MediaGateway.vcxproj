@@ -12,6 +12,7 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>StaticLibrary</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>MultiByte</CharacterSet></PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="..\codecs\terceiros.targets" />
   <PropertyGroup>
     <!-- Saida deterministica: sempre MediaGateway\x64\<Config>. O appservertester procura MediaGateway.lib aqui. -->
     <OutDir>$(ProjectDir)x64\$(Configuration)\</OutDir>
@@ -19,62 +20,130 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
-      <WarningLevel>TurnOffAllWarnings</WarningLevel><Optimization>Disabled</Optimization>
+      <WarningLevel>Level3</WarningLevel><Optimization>Disabled</Optimization>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <PreprocessorDefinitions>XPLATBASE_USE_SHARED;_DEBUG;WIN32;_CRT_SECURE_NO_WARNINGS;HAVE_LIBYUV;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)media;$(ProjectDir)../codecs/media;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/include;$(ProjectDir)../codecs/vpx/third_party/libyuv/include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)fragmenter;$(ProjectDir)media/base;$(ProjectDir)media/entrada;$(ProjectDir)media/processo;$(ProjectDir)media/saida;$(ProjectDir)mp4;$(ProjectDir)../codecs/media;$(ProjectDir)../appserver/submodules/yason/yason/include;$(ProjectDir)../appserver/submodules/yason/yason/src;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/include;$(ProjectDir)../codecs/vpx/third_party/libyuv/include</AdditionalIncludeDirectories>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <WarningLevel>TurnOffAllWarnings</WarningLevel><Optimization>MaxSpeed</Optimization>
+      <WarningLevel>Level3</WarningLevel><Optimization>MaxSpeed</Optimization>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <PreprocessorDefinitions>XPLATBASE_USE_SHARED;NDEBUG;WIN32;_CRT_SECURE_NO_WARNINGS;HAVE_LIBYUV;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)media;$(ProjectDir)../codecs/media;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/include;$(ProjectDir)../codecs/vpx/third_party/libyuv/include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)fragmenter;$(ProjectDir)media/base;$(ProjectDir)media/entrada;$(ProjectDir)media/processo;$(ProjectDir)media/saida;$(ProjectDir)mp4;$(ProjectDir)../codecs/media;$(ProjectDir)../appserver/submodules/yason/yason/include;$(ProjectDir)../appserver/submodules/yason/yason/src;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/include;$(ProjectDir)../codecs/vpx/third_party/libyuv/include</AdditionalIncludeDirectories>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
     </ClCompile>
     <!-- StaticLibrary: sem Link/.def. libyuv/SvtAv1Enc/x265-static/codecs sao linkados
          pelo CONSUMIDOR final (appservertester), nao embutidos aqui. -->
   </ItemDefinitionGroup>
-  <!-- Nucleo de conversao: source -> decode/encode/scale -> sink (MP4/HLS/DASH). -->
+  <!-- UM projeto para toda a midia. Quem usa sem servidor chama fragmenter/ (sessoes e processamento
+       de arquivo) ou, quando nao ha fragmentacao a orquestrar, media/processo direto (gateway_run).
+       As pastas do projeto sao as do disco, e a dependencia entre elas tem mao unica:
+         fragmenter -> media/processo -> media/entrada e media/saida -> media/base
+       com mp4/ (leitura de MP4) abaixo da entrada, e tudo sobre os codecs.
+       Ninguem inclui o que esta acima, e entrada e saida nao se conhecem
+       (teste Arquitetura.CamadasDeMidia). -->
+  <!-- fragmenter/: orquestracao da fragmentacao (era o projeto MediaFragmenter): sessoes, jobs, biblioteca, escada, plano, perfil, execucao e registro do resultado. So esta pasta usa o yason. -->
   <ItemGroup>
-    <ClCompile Include="media/sync_gateway.c" />
-    <ClCompile Include="media/media_sink.c" />
-    <ClCompile Include="media/sink_mp4.c" />
-    <ClCompile Include="media/sink_hls.c" />
-    <ClCompile Include="media/aud_fmp4.c" />
-    <ClCompile Include="media/sink_dash.c" />
-    <ClCompile Include="media/sink_live.c" />
-    <ClCompile Include="media/live_store.c" />
-    <ClCompile Include="media/mux_webm.c" />
-    <ClCompile Include="media/mux_mp4.c" />
-    <ClCompile Include="media/audio_aac.c" />
-    <ClCompile Include="media/mp4_timing.c" />
-    <ClCompile Include="media/h26x_util.c" />
-    <ClCompile Include="media/gw_path.c" />
-    <ClCompile Include="media/device_enum.c" />
-    <ClCompile Include="media/source_camera.c" />
-    <ClCompile Include="media/gw_decode.c" />
-    <ClCompile Include="media/demux_webm.c" />
-    <ClCompile Include="media/source_file.c" />
+    <ClCompile Include="fragmenter/frag_session.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="fragmenter/frag_process.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClInclude Include="fragmenter/frag_session.h" />
+    <ClInclude Include="fragmenter/frag_process.h" />
+    <ClInclude Include="fragmenter/yason_build.h" />
+  </ItemGroup>
+  <!-- media/base/: alocacao, eventos, tipos, tempo e caminhos. Nao conhece entrada, processo nem saida. -->
+  <ItemGroup>
+    <ClCompile Include="media/base/gw_path.c" />
+    <ClInclude Include="media/base/gw_base.h" />
+    <ClInclude Include="media/base/gw_types.h" />
+    <ClInclude Include="media/base/media_time.h" />
+    <ClInclude Include="media/base/gw_path.h" />
+  </ItemGroup>
+  <!-- media/entrada/: ENTRADA: fontes (arquivo MP4/WebM, camera), dispositivos, faixa AAC e tempos do MP4. -->
+  <ItemGroup>
+    <ClCompile Include="media/entrada/source_file.c" />
+    <ClCompile Include="media/entrada/source_mp4.c" />
+    <ClCompile Include="media/entrada/source_camera.c" />
+    <ClCompile Include="media/entrada/demux_webm.c" />
+    <!-- C4003: este arquivo define um FCC(a,b,c,d) proprio antes do mfapi.h, que usa FCC(ch4).
+         Sem INITGUID o DEFINE_GUID do mfapi.h descarta esse argumento, entao nao muda nada no
+         programa; o certo e renomear a macro (camera: fica para o dono; RELEASE.html, item 2.4.2). -->
+    <ClCompile Include="media/entrada/device_enum.c"><DisableSpecificWarnings>4003;%(DisableSpecificWarnings)</DisableSpecificWarnings></ClCompile>
+    <ClCompile Include="media/entrada/audio_aac.c" />
+    <ClCompile Include="media/entrada/mp4_timing.c" />
+    <ClInclude Include="media/entrada/media_source.h" />
+    <ClInclude Include="media/entrada/device_enum.h" />
+    <ClInclude Include="media/entrada/audio_aac.h" />
+    <ClInclude Include="media/entrada/mp4_timing.h" />
+    <ClInclude Include="media/entrada/mp4_caixa.h" />
+  </ItemGroup>
+  <!-- media/processo/: PROCESSO: nucleo de sincronismo (gateway_run), decode unificado e o pipeline antigo. Liga a entrada a saida. -->
+  <ItemGroup>
+    <ClCompile Include="media/processo/sync_gateway.c" />
+    <ClCompile Include="media/processo/gw_decode.c" />
+    <ClCompile Include="media/processo/gw_audio.c" />
+    <ClInclude Include="media/processo/sync_gateway.h" />
+    <ClInclude Include="media/processo/gw_decode.h" />
+    <ClInclude Include="media/processo/gw_audio.h" />
+  </ItemGroup>
+  <!-- media/saida/: SAIDA: sinks (HLS, DASH, MP4, ao vivo), muxers e empacotamento. -->
+  <ItemGroup>
+    <ClCompile Include="media/saida/media_sink.c" />
+    <ClCompile Include="media/saida/sink_mp4.c" />
+    <ClCompile Include="media/saida/sink_hls.c" />
+    <ClCompile Include="media/saida/sink_dash.c" />
+    <ClCompile Include="media/saida/dash_manifest.c" />
+    <ClCompile Include="media/saida/dash_output.c" />
+    <ClCompile Include="media/saida/sink_live.c" />
+    <ClCompile Include="media/saida/live_store.c" />
+    <ClCompile Include="media/saida/mux_webm.c" />
+    <ClCompile Include="media/saida/mux_mp4.c" />
+    <ClCompile Include="media/saida/aud_fmp4.c" />
+    <ClCompile Include="media/saida/h26x_util.c" />
+    <ClInclude Include="media/saida/media_sink.h" />
+    <ClInclude Include="media/saida/dash_manifest.h" />
+    <ClInclude Include="media/saida/dash_output.h" />
+    <ClInclude Include="media/saida/live_store.h" />
+    <ClInclude Include="media/saida/mux_webm.h" />
+    <ClInclude Include="media/saida/mux_mp4.h" />
+    <ClInclude Include="media/saida/aud_fmp4.h" />
+    <ClInclude Include="media/saida/h26x_util.h" />
+    <ClInclude Include="media/saida/aac_silence.h" />
+    <ClInclude Include="media/saida/mpd_util.h" />
+  </ItemGroup>
+  <!-- mp4/: leitura e montagem de MP4 (indice de quadros, metadados, Annex-B, MP4/DASH antigos). -->
+  <ItemGroup>
+    <ClCompile Include="mp4/BufferUtil.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/FileUtil.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/H264Builder.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/H265Builder.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/H26xBuilder.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/Mp4Builder.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/Mp4Diag.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/Mp4H265MetadataUtil.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/Mp4MetadataUtil.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClCompile Include="mp4/Mp4Types.c"><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck></ClCompile>
+    <ClInclude Include="mp4/BufferUtil.h" />
+    <ClInclude Include="mp4/FileUtil.h" />
+    <ClInclude Include="mp4/H264Builder.h" />
+    <ClInclude Include="mp4/H265Builder.h" />
+    <ClInclude Include="mp4/Mp4Demux.h" />
+    <ClInclude Include="mp4/Mp4Diag.h" />
+    <ClInclude Include="mp4/Mp4MetadataUtil.h" />
+    <ClInclude Include="mp4/Mp4Types.h" />
+    <!-- fora do build: codigo de teste antigo que chama funcoes que nao existem -->
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="media/sync_gateway.h" />
-    <ClInclude Include="media/media_sink.h" />
-    <ClInclude Include="media/media_source.h" />
-    <ClInclude Include="media/mux_webm.h" />
-    <ClInclude Include="media/mux_mp4.h" />
-    <ClInclude Include="media/audio_aac.h" />
-    <ClInclude Include="media/mp4_timing.h" />
-    <ClInclude Include="media/h26x_util.h" />
-    <ClInclude Include="media/gw_path.h" />
-    <ClInclude Include="media/gw_decode.h" />
-    <ClInclude Include="media/device_enum.h" />
-    <ClInclude Include="media/gw_types.h" />
-    <ClInclude Include="media/gw_base.h" />
-    <ClInclude Include="media/media_time.h" />
-    <ClInclude Include="media/pipeline.h" />
+    <!-- SetConfiguration: a DLL do xplatbase, SEMPRE. Neste projeto a configuracao Debug/Release do Xplatbase.vcxproj e BIBLIOTECA ESTATICA; a DLL e "Debug DLL"/"Release DLL", e so a solution fazia esse mapeamento. Compilando um projeto avulso (msbuild no .vcxproj) a referencia caia na estatica, o executavel saia com uma copia do xplatbase dentro, e ao carregar um plugin de codec surgia a segunda instancia: em Debug o detector chama abort() e o processo congelava. Aconteceu de verdade no appservertester.
+         Esta referencia estava no projeto MediaFragmenter, e e por ela que quem referencia o MediaGateway (o appservertester) recebe a biblioteca de importacao do xplatbase no link. -->
+    <ProjectReference Include="..\appserver\submodules\xplatbase\Xplatbase\Xplatbase\Xplatbase.vcxproj">
+      <Project>{f217b4d5-f6bc-4fce-af5e-beef9fe1f3e8}</Project>
+      <SetConfiguration>Configuration=$(Configuration) DLL</SetConfiguration>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Reconstroi os codecs nossos quando um fonte deles muda (RELEASE.html, item 2.4.1). -->
+  <Import Project="..\codecs\codec-por-demanda.targets" />
 </Project>

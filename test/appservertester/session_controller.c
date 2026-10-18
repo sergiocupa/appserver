@@ -17,7 +17,7 @@ static void route_at(Message* message, int idx, char* out, size_t out_size)
     if (out_size > 0) out[0] = '\0';
     if (idx < 0 || idx >= message->Route.Count) return;
     StringX* s = (StringX*)message->Route.Items[idx];
-    int n = s->Length < (int)out_size - 1 ? s->Length : (int)out_size - 1;
+    int n = (int)(s->Length < (int)out_size - 1 ? s->Length : (int)out_size - 1);
     memcpy(out, s->Content, n);
     out[n] = '\0';
 }
@@ -27,7 +27,7 @@ static void respond_element(Message* message, Element* root, int status)
     StringX* s = yb_render(root);
     if (s)
     {
-        message->Response = message_response_create_content(status, APPLICATION_JSON, s->Content, s->Length);
+        message->Response = message_response_create_content(status, APPLICATION_JSON, s->Content, (int)s->Length);
         yb_free_render(s);
     }
     else message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "render falhou");

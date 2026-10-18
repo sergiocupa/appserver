@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#include "MediaFragmenterType.h"
+#include "Mp4Types.h"
 
 #ifdef _WIN32
 #define SDL_MAIN_HANDLED

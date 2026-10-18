@@ -1826,3 +1826,530 @@ void teste_video_hls_h265_segmentos_seguem_o_alvo(TestResult* r)
         T_ASSERT(r, tipo == 19 || tipo == 20, "o segmento %d comeca num NAL de tipo %d; devia ser IDR (19 ou 20)", k, tipo);
     }
 }
+
+// =================================================================================================
+//  ORQUESTRACAO (MediaGateway/fragmenter/frag_process): o que o servidor pede, sem montar perfil nem
+//  chamar o gateway. Estava dentro das rotas HTTP do servidor de teste, onde nao dava para
+//  testar sem subir o servidor. Aqui cada caso roda o processamento como o servidor roda.
+// =================================================================================================
+
+#include "frag_process.h"
+
+// 2 s a 25 fps, com audio, sem quadros B: o que interessa aqui e a orquestracao, nao os tempos.
+static const Receita ARQ_ORQ = { MEDIA_CODEC_H264, 50, 25, 1, 0, 0, 1, 0, 25 };
+
+typedef struct EvOrq
+{
+    int    n, ordem[64];
+    int    start, pistas_ini, pistas_fim, done, erro, cancelado;
+    char   msg[200];
+    char   url[400], dash[400], codec[32], sessao[80];
+    double elapsed, duracao; int seg_ms, saida;
+    const char*   cancelar;   // no START: cancela esta sessao
+    const char*   reentrar;   // no START: pede OUTRO processamento desta sessao...
+    struct EvOrq* interno;    // ...que reporta aqui
+    int    rc_interno;
+}
+EvOrq;
+
+static void ao_evento_orq(void* user, const FragRun* run, const GwEvent* e)
+{
+    EvOrq* g = (EvOrq*)user;
+    if (g->n < 64) g->ordem[g->n] = (int)e->Kind;
+    g->n++;
+    g->saida = (int)run->Output;
+    snprintf(g->sessao, sizeof(g->sessao), "%s", run->SessionId ? run->SessionId : "");
+    switch (e->Kind)
+    {
+        case GW_EV_START:
+            g->start++; g->duracao = run->Duration; g->seg_ms = run->SegmentMs;
+            if (g->cancelar) { frag_session_cancel(g->cancelar); g->cancelar = 0; }
+            if (g->reentrar)
+            {
+                const char* id = g->reentrar; g->reentrar = 0;
+                g->rc_interno = frag_process_hls(id, ao_evento_orq, g->interno);
+            }
+            break;
+        case GW_EV_TRACK_START: g->pistas_ini++; break;
+        case GW_EV_TRACK_DONE:  g->pistas_fim++; break;
+        case GW_EV_DONE:
+            g->done++; g->elapsed = run->Elapsed;
+            snprintf(g->url, sizeof(g->url), "%s", run->Url ? run->Url : "");
+            snprintf(g->dash, sizeof(g->dash), "%s", run->DashUrl ? run->DashUrl : "");
+            snprintf(g->codec, sizeof(g->codec), "%s", run->Codec ? run->Codec : "");
+            break;
+        case GW_EV_ERROR:     g->erro++;      snprintf(g->msg, sizeof(g->msg), "%s", e->Message ? e->Message : ""); break;
+        case GW_EV_CANCELLED: g->cancelado++; snprintf(g->msg, sizeof(g->msg), "%s", e->Message ? e->Message : ""); break;
+        default: break;
+    }
+}
+
+static int posicao(const EvOrq* g, int tipo)
+{
+    int i;
+    for (i = 0; i < g->n && i < 64; i++) if (g->ordem[i] == tipo) return i;
+    return -1;
+}
+
+// Sessao nova, numa raiz so deste teste, com a fonte gerada dentro dela. 1 = ok.
+static int sessao_com_fonte(const char* nome_raiz, const Receita* rc, char* id, int id_tam, char* dir, int dir_tam)
+{
+    char raiz[512], fonte[900];
+    Tempos tp;
+    caminho(raiz, sizeof(raiz), nome_raiz);
+    gw_rmtree(raiz);
+    if (frag_session_init(raiz) != 1) return 0;
+    if (frag_session_create("orq", id, (size_t)id_tam) != 1) return 0;
+    if (frag_session_dir(id, dir, (size_t)dir_tam) != 1) return 0;
+    if (!rc) return 1;
+    if (frag_session_source_path(id, fonte, sizeof(fonte)) != 1) return 0;
+    return gera_mp4(fonte, rc, &tp) == 0;
+}
+
+static int sessao_json_tem(const char* dir, const char* trecho)
+{
+    char arq[900]; char* txt; long n; int tem;
+    gw_path_join(arq, sizeof(arq), dir, "session.json");
+    txt = (char*)le_arquivo(arq, &n);
+    if (!txt) return 0;
+    tem = strstr(txt, trecho) != 0;
+    free(txt);
+    return tem;
+}
+
+static int existe_em(const char* dir, const char* nome)
+{
+    char arq[900];
+    gw_path_join(arq, sizeof(arq), dir, nome);
+    return gw_file_exists(arq);
+}
+
+// ---- escada ---------------------------------------------------------------------------------
+
+void teste_orq_escada_cabe_na_fonte(TestResult* r)
+{
+    FragTrack t[FRAG_MAX_TRACKS];
+    int n, i;
+
+    t_start(r);
+    n = frag_ladder(1920, 1080, t, FRAG_MAX_TRACKS);
+    T_ASSERT(r, n == 6, "1080p devia dar 6 pistas, deu %d", n);
+    T_ASSERT(r, t[0].Width == 1920 && t[0].Height == 1080 && t[0].Bandwidth == 5000000 && strcmp(t[0].Name, "1080p") == 0,
+             "primeira pista de 1080p errada: %dx%d %d bps '%s'", t[0].Width, t[0].Height, t[0].Bandwidth, t[0].Name);
+    T_ASSERT(r, t[5].Width == 256 && t[5].Height == 144 && strcmp(t[5].Name, "144p") == 0, "ultima pista devia ser 256x144 '144p', veio %dx%d '%s'", t[5].Width, t[5].Height, t[5].Name);
+    for (i = 0; i < n; i++)
+    {
+        T_ASSERT(r, (t[i].Width & 1) == 0 && (t[i].Height & 1) == 0, "pista %d com dimensao impar: %dx%d", i, t[i].Width, t[i].Height);
+        T_ASSERT(r, i == 0 || (t[i].Height < t[i - 1].Height && t[i].Bandwidth < t[i - 1].Bandwidth), "a escada devia descer: pista %d (%dp, %d bps) depois de %dp", i, t[i].Height, t[i].Bandwidth, t[i - 1].Height);
+    }
+
+    // ninguem amplia: so entram as pistas que cabem na fonte
+    n = frag_ladder(640, 360, t, FRAG_MAX_TRACKS);
+    T_ASSERT(r, n == 3 && t[0].Width == 640 && t[0].Height == 360 && t[2].Height == 144, "fonte 640x360 devia dar 360p, 240p e 144p; deu %d pistas, a primeira %dx%d", n, t[0].Width, t[0].Height);
+
+    // proporcao diferente de 16:9: a largura acompanha a fonte
+    n = frag_ladder(1440, 1080, t, FRAG_MAX_TRACKS);
+    T_ASSERT(r, n == 6 && t[0].Width == 1440 && t[2].Width == 640 && t[2].Height == 480, "fonte 4:3 devia manter a proporcao (480p com 640 de largura); veio %dx%d", t[2].Width, t[2].Height);
+
+    // fonte menor que a menor pista: uma pista so, na propria resolucao (par)
+    n = frag_ladder(101, 99, t, FRAG_MAX_TRACKS);
+    T_ASSERT(r, n == 1 && strcmp(t[0].Name, "source") == 0 && t[0].Width == 100 && t[0].Height == 98, "fonte minuscula devia virar uma pista 'source' 100x98; deu %d pista(s), '%s' %dx%d", n, t[0].Name, t[0].Width, t[0].Height);
+
+    // respeita o tamanho do vetor de quem chama, e entrada sem sentido nao gera pista
+    T_ASSERT(r, frag_ladder(1920, 1080, t, 2) == 2, "com espaco para 2 pistas devia preencher 2");
+    T_ASSERT(r, frag_ladder(0, 0, t, FRAG_MAX_TRACKS) == 0 && frag_ladder(1920, 1080, 0, 6) == 0, "entrada invalida devia dar 0 pistas");
+}
+
+// ---- plano ----------------------------------------------------------------------------------
+
+void teste_orq_plano_da_fonte(TestResult* r)
+{
+    char arq[512];
+    Tempos tp;
+    FragPlan p;
+
+    t_start(r);
+    PRECISA_ENCODER(r, MEDIA_CODEC_H264);
+
+    caminho(arq, sizeof(arq), "orq_plano.mp4");
+    T_ASSERT(r, gera_mp4(arq, &ARQ_ORQ, &tp) == 0, "nao gerou a entrada");
+    T_ASSERT(r, frag_plan(arq, &p) == 1, "frag_plan recusou um MP4 valido");
+    T_ASSERT(r, p.Width == LARG && p.Height == ALT, "plano com %dx%d, a fonte tem %dx%d", p.Width, p.Height, LARG, ALT);
+    T_ASSERT(r, p.Duration > 1.9 && p.Duration < 2.2, "duracao de %.3f s para uma fonte de 2 s", p.Duration);
+    T_ASSERT(r, p.Fps > 24.5 && p.Fps < 25.5, "taxa de %.3f para uma fonte de 25 fps", p.Fps);
+    T_ASSERT(r, strcmp(p.VideoCodec, "h264") == 0, "codec de video '%s', esperava 'h264'", p.VideoCodec);
+    T_ASSERT(r, strcmp(p.AudioCodec, "aac") == 0 && p.AudioSampleRate == AUD_TAXA && p.AudioChannels == 2, "audio '%s' %d Hz %d canais; esperava aac %d Hz 2 canais", p.AudioCodec, p.AudioSampleRate, p.AudioChannels, AUD_TAXA);
+    T_ASSERT(r, p.HiddenSeconds == 0.0 && p.HiddenFrames == 0, "arquivo comum nao esconde nada, o plano diz %.3f s / %d quadros", p.HiddenSeconds, p.HiddenFrames);
+    T_ASSERT(r, p.SegmentSeconds == FRAG_HLS_SEGMENT_SECONDS, "segmento alvo de %d s, esperava %d", p.SegmentSeconds, FRAG_HLS_SEGMENT_SECONDS);
+    // A escada tem teto no bitrate da fonte (item 2.2.2): esta fonte sintetica comprime muito, entao
+    // a 240p fica com a banda da fonte e a 144p com no maximo 85% dela.
+    T_ASSERT(r, p.VideoBitrate > 0, "o plano devia medir o bitrate de video da fonte");
+    T_ASSERT(r, p.TrackCount == 2 && p.Tracks[0].Height == 240 && p.Tracks[0].Width == LARG && p.Tracks[1].Height == 144,
+             "fonte %dx%d devia dar as pistas 240p e 144p; deu %d, a primeira %dx%d", LARG, ALT, p.TrackCount, p.Tracks[0].Width, p.Tracks[0].Height);
+    T_ASSERT(r, p.Tracks[0].Bandwidth <= p.VideoBitrate && p.Tracks[1].Bandwidth <= p.Tracks[0].Bandwidth * 85 / 100,
+             "fonte de %d bps: 240p pede %d e 144p pede %d", p.VideoBitrate, p.Tracks[0].Bandwidth, p.Tracks[1].Bandwidth);
+    printf("Orquestracao.PlanoDaFonte: fonte de %d bps; 240p com %d, 144p com %d\n", p.VideoBitrate, p.Tracks[0].Bandwidth, p.Tracks[1].Bandwidth);
+
+    // arquivo cortado sem recodificar: o plano diz quanto a lista de edicao esconde
+    caminho(arq, sizeof(arq), "orq_plano_cortado.mp4");
+    T_ASSERT(r, gera_mp4(arq, &ARQ_CORTADO, &tp) == 0, "nao gerou a entrada cortada");
+    T_ASSERT(r, frag_plan(arq, &p) == 1, "frag_plan recusou o arquivo cortado");
+    T_ASSERT(r, p.HiddenFrames == ARQ_CORTADO.escondidos, "o plano diz %d quadros escondidos, o arquivo tem %d", p.HiddenFrames, ARQ_CORTADO.escondidos);
+    T_ASSERT(r, p.HiddenSeconds > 0.39 && p.HiddenSeconds < 0.41, "o plano diz %.3f s escondidos; 10 quadros a 25 fps sao 0,400 s", p.HiddenSeconds);
+
+    // o que nao e video: recusado, e o plano sai zerado
+    caminho(arq, sizeof(arq), "orq_nao_existe.mp4");
+    T_ASSERT(r, frag_plan(arq, &p) == 0 && p.TrackCount == 0, "arquivo inexistente devia ser recusado");
+    T_ASSERT(r, frag_plan(0, &p) == 0 && frag_plan(arq, 0) == 0, "argumento nulo devia ser recusado");
+}
+
+// ---- HLS pela sessao --------------------------------------------------------------------------
+
+void teste_orq_hls_registra_resultado_na_sessao(TestResult* r)
+{
+    char id[80], dir[600], espera[400];
+    EvOrq ev;
+    int rc, p_start, p_pista, p_done;
+
+    t_start(r);
+    PRECISA_ENCODER(r, MEDIA_CODEC_H264);
+    PRECISA_DECODER(r, MEDIA_CODEC_H264);
+    T_ASSERT(r, sessao_com_fonte("orq_hls", &ARQ_ORQ, id, sizeof(id), dir, sizeof(dir)), "nao montou a sessao com a fonte");
+
+    // o prefixo publico e de quem serve os arquivos: as URLs tem de sair com ele
+    frag_set_public_prefix("/midia/");
+    memset(&ev, 0, sizeof(ev));
+    rc = frag_process_hls(id, ao_evento_orq, &ev);
+    frag_set_public_prefix("/hls");
+
+    T_ASSERT(r, rc == 0 && ev.erro == 0 && ev.cancelado == 0, "o processamento falhou (rc=%d, erro='%s')", rc, ev.msg);
+    T_ASSERT(r, ev.start == 1 && ev.done == 1, "esperava 1 inicio e 1 fim; vieram %d e %d", ev.start, ev.done);
+    // As pistas geradas sao as do plano da mesma fonte (o que a pagina mostra antes de preparar).
+    // A escada tem teto no bitrate da fonte (item 2.2.2), entao quantas sao depende dela.
+    {
+        char fonte[900]; FragPlan pl; memset(&pl, 0, sizeof(pl));
+        T_ASSERT(r, frag_session_source_path(id, fonte, sizeof(fonte)) && frag_plan(fonte, &pl) == 1, "nao montou o plano da fonte da sessao");
+        T_ASSERT(r, ev.pistas_ini == pl.TrackCount && ev.pistas_fim == pl.TrackCount, "fonte de %dx%d: o plano tem %d pista(s); vieram %d iniciadas e %d prontas",
+                 LARG, ALT, pl.TrackCount, ev.pistas_ini, ev.pistas_fim);
+        // Uma pista so, do tamanho e no codec da fonte: o gateway copia sem recodificar (BYPASS), e
+        // a pista sai com o nome "source". E o caso desta fonte, de bitrate muito baixo.
+        int copia = pl.TrackCount == 1;
+        snprintf(espera, sizeof(espera), "%s.m3u8", copia ? "source" : pl.Tracks[0].Name);
+        T_ASSERT(r, existe_em(dir, espera), "falta a playlist da pista de cima (%s) em %s", espera, dir);
+        snprintf(espera, sizeof(espera), "init-%s.mp4", copia ? "source" : pl.Tracks[pl.TrackCount - 1].Name);
+        T_ASSERT(r, existe_em(dir, espera), "falta o init da pista de baixo (%s) em %s", espera, dir);
+    }
+    p_start = posicao(&ev, GW_EV_START); p_pista = posicao(&ev, GW_EV_TRACK_START); p_done = posicao(&ev, GW_EV_DONE);
+    T_ASSERT(r, p_start == 0 && p_pista > p_start && p_done > p_pista, "ordem dos eventos errada: inicio em %d, primeira pista em %d, fim em %d", p_start, p_pista, p_done);
+    T_ASSERT(r, ev.saida == FRAG_OUT_HLS && strcmp(ev.sessao, id) == 0, "o contexto do evento devia dizer HLS e a sessao '%s'; diz %d e '%s'", id, ev.saida, ev.sessao);
+    T_ASSERT(r, ev.duracao > 1.9 && ev.duracao < 2.2 && ev.seg_ms == FRAG_HLS_SEGMENT_SECONDS * 1000, "contexto com duracao %.3f s e segmento de %d ms", ev.duracao, ev.seg_ms);
+    T_ASSERT(r, ev.elapsed >= 0.0 && ev.elapsed < 600.0, "tempo decorrido sem sentido: %.1f s", ev.elapsed);
+
+    snprintf(espera, sizeof(espera), "/midia/%s/master.m3u8", id);
+    T_ASSERT(r, strcmp(ev.url, espera) == 0, "URL do manifesto '%s', esperava '%s'", ev.url, espera);
+    snprintf(espera, sizeof(espera), "/midia/%s/master.mpd", id);
+    T_ASSERT(r, strcmp(ev.dash, espera) == 0, "URL do DASH sobre os mesmos segmentos '%s', esperava '%s'", ev.dash, espera);
+
+    // a saida existe e o resultado ficou gravado na sessao (e por ele que a biblioteca abre o video)
+    T_ASSERT(r, existe_em(dir, "master.m3u8") && existe_em(dir, "master.mpd"), "faltam os manifestos da saida em %s", dir);
+    T_ASSERT(r, sessao_json_tem(dir, "\"state\":\"done\""), "a sessao devia terminar em 'done'");
+    T_ASSERT(r, sessao_json_tem(dir, "\"protocol\":\"hls\"") && sessao_json_tem(dir, ev.url), "a sessao devia guardar o protocolo e a URL do manifesto");
+    T_ASSERT(r, sessao_json_tem(dir, "\"formats\"") && sessao_json_tem(dir, ev.dash), "a sessao devia guardar os formatos hls e dash");
+    T_ASSERT(r, frag_session_running(id) == 0, "o job devia ter saido do registro");
+    T_ASSERT(r, frag_session_delete(id) == 1, "nao apagou a sessao de teste");
+}
+
+// ---- cancelamento -----------------------------------------------------------------------------
+
+void teste_orq_cancelamento_nao_publica(TestResult* r)
+{
+    char id[80], dir[600];
+    EvOrq ev;
+    int rc;
+
+    t_start(r);
+    PRECISA_ENCODER(r, MEDIA_CODEC_H264);
+    PRECISA_DECODER(r, MEDIA_CODEC_H264);
+    T_ASSERT(r, sessao_com_fonte("orq_cancela", &ARQ_ORQ, id, sizeof(id), dir, sizeof(dir)), "nao montou a sessao com a fonte");
+
+    // o pedido de cancelamento chega logo no inicio, como o da tela chegaria no meio
+    memset(&ev, 0, sizeof(ev));
+    ev.cancelar = id;
+    rc = frag_process_hls(id, ao_evento_orq, &ev);
+
+    T_ASSERT(r, rc != 0, "processamento cancelado devia devolver erro, devolveu 0");
+    T_ASSERT(r, ev.start == 1 && ev.cancelado == 1 && ev.done == 0, "esperava inicio, cancelamento e nenhum fim; vieram %d, %d e %d", ev.start, ev.cancelado, ev.done);
+    T_ASSERT(r, !existe_em(dir, "master.m3u8") && !existe_em(dir, "master.mpd"), "saida cancelada nao pode publicar manifesto");
+    T_ASSERT(r, sessao_json_tem(dir, "\"state\":\"cancelled\""), "a sessao devia ficar como 'cancelled'");
+    T_ASSERT(r, !sessao_json_tem(dir, "master.m3u8"), "a sessao cancelada nao pode guardar URL de manifesto");
+    T_ASSERT(r, frag_session_running(id) == 0, "o job cancelado devia ter saido do registro");
+
+    // e a sessao continua utilizavel: o mesmo pedido, sem cancelar, termina
+    memset(&ev, 0, sizeof(ev));
+    rc = frag_process_hls(id, ao_evento_orq, &ev);
+    T_ASSERT(r, rc == 0 && ev.done == 1 && existe_em(dir, "master.m3u8"), "depois de um cancelamento a sessao devia processar normalmente (rc=%d, erro='%s')", rc, ev.msg);
+    T_ASSERT(r, frag_session_delete(id) == 1, "nao apagou a sessao de teste");
+}
+
+// ---- um por sessao, e fonte que nao existe --------------------------------------------------------
+
+void teste_orq_um_por_sessao_e_fonte_ausente(TestResult* r)
+{
+    char id[80], dir[600], vazia[80];
+    EvOrq ev, dentro;
+    int rc;
+
+    t_start(r);
+    PRECISA_ENCODER(r, MEDIA_CODEC_H264);
+    PRECISA_DECODER(r, MEDIA_CODEC_H264);
+    T_ASSERT(r, sessao_com_fonte("orq_um", &ARQ_ORQ, id, sizeof(id), dir, sizeof(dir)), "nao montou a sessao com a fonte");
+
+    // com um processamento em andamento, o segundo pedido da MESMA sessao e recusado: os dois
+    // gravariam na mesma pasta. (O navegador refaz o pedido sozinho quando a conexao cai.)
+    memset(&ev, 0, sizeof(ev)); memset(&dentro, 0, sizeof(dentro));
+    ev.reentrar = id; ev.interno = &dentro; ev.rc_interno = 12345;
+    rc = frag_process_hls(id, ao_evento_orq, &ev);
+    T_ASSERT(r, ev.rc_interno != 12345, "o segundo pedido nem chegou a ser feito");
+    T_ASSERT(r, ev.rc_interno < 0 && dentro.erro == 1 && dentro.start == 0 && dentro.done == 0,
+             "o segundo pedido devia ser recusado com erro (rc=%d, erros=%d, inicios=%d, fins=%d)", ev.rc_interno, dentro.erro, dentro.start, dentro.done);
+    T_ASSERT(r, strstr(dentro.msg, "em andamento") != 0, "o motivo devia dizer que ja ha um em andamento; diz '%s'", dentro.msg);
+    T_ASSERT(r, rc == 0 && ev.done == 1 && ev.erro == 0, "o primeiro pedido nao podia ser afetado pelo segundo (rc=%d, erro='%s')", rc, ev.msg);
+
+    // sessao sem fonte: erro dito por evento, nada iniciado, nos tres tipos de saida
+    T_ASSERT(r, frag_session_create("vazia", vazia, sizeof(vazia)) == 1, "nao criou a sessao vazia");
+    memset(&ev, 0, sizeof(ev));
+    rc = frag_process_hls(vazia, ao_evento_orq, &ev);
+    T_ASSERT(r, rc < 0 && ev.erro == 1 && ev.start == 0 && strstr(ev.msg, "Fonte nao encontrada") != 0, "HLS sem fonte: rc=%d, erros=%d, inicios=%d, motivo '%s'", rc, ev.erro, ev.start, ev.msg);
+    memset(&ev, 0, sizeof(ev));
+    rc = frag_process_dash(vazia, 0, ao_evento_orq, &ev);
+    T_ASSERT(r, rc < 0 && ev.erro == 1 && ev.start == 0 && ev.saida == FRAG_OUT_DASH, "DASH sem fonte: rc=%d, erros=%d, inicios=%d", rc, ev.erro, ev.start);
+    memset(&ev, 0, sizeof(ev));
+    rc = frag_process_file(vazia, "h264", ao_evento_orq, &ev);
+    T_ASSERT(r, rc < 0 && ev.erro == 1 && ev.start == 0 && ev.saida == FRAG_OUT_FILE, "arquivo unico sem fonte: rc=%d, erros=%d, inicios=%d", rc, ev.erro, ev.start);
+    T_ASSERT(r, frag_session_running(vazia) == 0, "pedido recusado nao pode deixar job no registro");
+
+    // nome que nao serve de pasta nao sai da raiz das sessoes: recusado antes de tocar em disco
+    memset(&ev, 0, sizeof(ev));
+    rc = frag_process_hls("../fora", ao_evento_orq, &ev);
+    T_ASSERT(r, rc < 0 && ev.erro == 1 && ev.start == 0, "nome de sessao com '..' devia ser recusado (rc=%d, erros=%d)", rc, ev.erro);
+
+    T_ASSERT(r, frag_session_delete(id) == 1 && frag_session_delete(vazia) == 1, "nao apagou as sessoes de teste");
+}
+
+// ---- arquivo unico ----------------------------------------------------------------------------
+
+void teste_orq_arquivo_unico(TestResult* r)
+{
+    char id[80], dir[600], espera[400];
+    const char* nome;
+    EvOrq ev;
+    int rc;
+
+    t_start(r);
+    PRECISA_ENCODER(r, MEDIA_CODEC_H264);
+    T_ASSERT(r, sessao_com_fonte("orq_arquivo", &ARQ_ORQ, id, sizeof(id), dir, sizeof(dir)), "nao montou a sessao com a fonte");
+    frag_set_public_prefix("/hls");
+
+    // codec que nao existe: erro por evento, sem iniciar nada
+    memset(&ev, 0, sizeof(ev));
+    rc = frag_process_file(id, "xyz", ao_evento_orq, &ev);
+    T_ASSERT(r, rc < 0 && ev.erro == 1 && ev.start == 0 && strstr(ev.msg, "Codec desconhecido") != 0, "codec inexistente: rc=%d, erros=%d, inicios=%d, motivo '%s'", rc, ev.erro, ev.start, ev.msg);
+    T_ASSERT(r, frag_session_running(id) == 0, "pedido recusado nao pode deixar job no registro");
+
+    // mesmo codec e mesma resolucao da fonte: copia para um MP4 unico
+    memset(&ev, 0, sizeof(ev));
+    rc = frag_process_file(id, "h264", ao_evento_orq, &ev);
+    T_ASSERT(r, rc == 0 && ev.done == 1 && ev.erro == 0, "arquivo unico falhou (rc=%d, erro='%s')", rc, ev.msg);
+    T_ASSERT(r, ev.saida == FRAG_OUT_FILE && strcmp(ev.codec, "h264") == 0, "o contexto devia dizer arquivo unico em h264; diz %d e '%s'", ev.saida, ev.codec);
+    snprintf(espera, sizeof(espera), "/hls/%s/", id);
+    T_ASSERT(r, strncmp(ev.url, espera, strlen(espera)) == 0 && strstr(ev.url, ".mp4") != 0, "URL do arquivo '%s', esperava comecar com '%s' e ser .mp4", ev.url, espera);
+    nome = ev.url + strlen(espera);
+    T_ASSERT(r, existe_em(dir, nome), "o arquivo '%s' nao esta na pasta da sessao", nome);
+    T_ASSERT(r, ev.dash[0] == 0, "arquivo unico nao tem manifesto DASH, veio '%s'", ev.dash);
+    T_ASSERT(r, sessao_json_tem(dir, "\"protocol\":\"mp4\"") && sessao_json_tem(dir, ev.url), "a sessao devia guardar protocolo 'mp4' e a URL do arquivo");
+    T_ASSERT(r, frag_session_delete(id) == 1, "nao apagou a sessao de teste");
+}
+
+// ---- pasta pronta para uma fonte nova ---------------------------------------------------------
+
+void teste_orq_pasta_pronta_para_fonte_nova(TestResult* r)
+{
+    char id[80], dir[600], avulsa[600], arq[900], raiz[512];
+    FILE* f;
+
+    t_start(r);
+    T_ASSERT(r, sessao_com_fonte("orq_pasta", 0, id, sizeof(id), dir, sizeof(dir)), "nao montou a sessao");
+
+    // numa sessao: o que foi gerado sai, o session.json fica
+    gw_path_join(arq, sizeof(arq), dir, "master.m3u8");
+    f = fopen(arq, "wb"); T_ASSERT(r, f != 0, "nao gravou o arquivo de teste"); fputs("x", f); fclose(f);
+    T_ASSERT(r, frag_session_prepare_dir(id) == FRAG_DIR_OK, "prepare_dir numa sessao devia dar certo");
+    T_ASSERT(r, !existe_em(dir, "master.m3u8") && existe_em(dir, "session.json"), "numa sessao sai a saida antiga e fica o session.json");
+
+    // pasta avulsa (sem sessao): sai tudo e a pasta fica criada, vazia
+    caminho(raiz, sizeof(raiz), "orq_pasta");
+    gw_path_join(avulsa, sizeof(avulsa), raiz, "avulsa");
+    gw_mkdir_p(avulsa);
+    gw_path_join(arq, sizeof(arq), avulsa, "resto.m4s");
+    f = fopen(arq, "wb"); T_ASSERT(r, f != 0, "nao gravou o arquivo de teste"); fputs("x", f); fclose(f);
+    T_ASSERT(r, frag_session_prepare_dir("avulsa") == FRAG_DIR_OK, "prepare_dir numa pasta avulsa devia dar certo");
+    T_ASSERT(r, gw_dir_exists(avulsa) && !existe_em(avulsa, "resto.m4s"), "a pasta avulsa devia ficar criada e vazia");
+
+    // pasta que ainda nao existe: e criada
+    T_ASSERT(r, frag_session_prepare_dir("nova") == FRAG_DIR_OK, "prepare_dir devia criar a pasta que falta");
+    gw_path_join(arq, sizeof(arq), raiz, "nova");
+    T_ASSERT(r, gw_dir_exists(arq), "a pasta 'nova' devia existir");
+
+    // nome que nao serve de pasta: recusado, nada fora da raiz e tocado
+    T_ASSERT(r, frag_session_prepare_dir("../fora") == FRAG_DIR_SEM_PASTA && frag_session_prepare_dir("") == FRAG_DIR_SEM_PASTA, "nome invalido devia ser recusado");
+    T_ASSERT(r, frag_session_source_path("../fora", arq, sizeof(arq)) == 0, "caminho da fonte de um nome invalido devia ser recusado");
+    T_ASSERT(r, frag_session_source_path(id, arq, sizeof(arq)) == 1 && strstr(arq, "source.mp4") != 0, "caminho da fonte errado: %s", arq);
+    T_ASSERT(r, frag_session_delete(id) == 1, "nao apagou a sessao de teste");
+}
+
+// ---- apagar a sessao com o job rodando (RELEASE.html, item 2.1.7) -----------------------------
+// Apagar cancela o job e tem de ESPERAR ele sair antes de remover a pasta: o encoder grava
+// segmentos ali ate perceber o cancelamento. Antes a espera eram 200 voltas de "cede a vez" (quase
+// nada): a pasta era removida com o job ainda vivo -- no Windows a remocao falhava nos arquivos
+// abertos, e o job seguia gravando numa pasta que ja nao era sessao.
+
+#ifdef _WIN32
+#include <windows.h>
+static DWORD WINAPI hls_em_fio(LPVOID arg) { frag_process_hls((const char*)arg, 0, 0); return 0; }
+static void dorme_1ms(void) { Sleep(1); }
+#else
+#include <pthread.h>
+#include <unistd.h>
+static void* hls_em_fio(void* arg) { frag_process_hls((const char*)arg, 0, 0); return 0; }
+static void dorme_1ms(void) { usleep(1000); }
+#endif
+
+static const Receita ARQ_LONGO = { MEDIA_CODEC_H264, 250, 25, 1, 0, 0, 1, 0, 25 };   // 10 s: o job dura o bastante para ser apagado no meio
+
+void teste_orq_apagar_espera_o_job(TestResult* r)
+{
+    char id[80], dir[600];
+    int i, rc, ainda_rodando;
+#ifdef _WIN32
+    HANDLE fio;
+#else
+    pthread_t fio;
+#endif
+
+    t_start(r);
+    PRECISA_ENCODER(r, MEDIA_CODEC_H264);
+    PRECISA_DECODER(r, MEDIA_CODEC_H264);
+    T_ASSERT(r, sessao_com_fonte("orq_apagar", &ARQ_LONGO, id, sizeof(id), dir, sizeof(dir)), "nao montou a sessao com a fonte");
+
+#ifdef _WIN32
+    fio = CreateThread(0, 0, hls_em_fio, id, 0, 0);
+#else
+    pthread_create(&fio, 0, hls_em_fio, id);
+#endif
+    for (i = 0; i < 5000 && !frag_session_running(id); i++) dorme_1ms();   // espera o job comecar
+    T_ASSERT(r, frag_session_running(id), "o job nao comecou em 5 s");
+
+    rc = frag_session_delete(id);
+    ainda_rodando = frag_session_running(id);
+
+#ifdef _WIN32
+    WaitForSingleObject(fio, INFINITE); CloseHandle(fio);
+#else
+    pthread_join(fio, 0);
+#endif
+    T_ASSERT(r, !ainda_rodando, "apagar voltou com o job ainda rodando: a pasta foi removida debaixo do encoder");
+    T_ASSERT(r, rc == 1, "apagar a sessao com o job rodando falhou (a pasta tinha arquivos abertos pelo job)");
+    T_ASSERT(r, !gw_dir_exists(dir), "a pasta da sessao continua no disco depois de apagar");
+}
+
+// ---- encerrar o processo com preparo em andamento (RELEASE.html, item 2.1.9) -------------------
+// O servidor parando (Ctrl+C, SIGTERM) chama frag_session_cancel_all: todo job em voo e cancelado
+// e o encerramento espera ele sair. A sessao fica "cancelled", sem manifesto, e nao "running" com a
+// saida pela metade, que e como ficava quando o processo simplesmente morria.
+void teste_orq_encerrar_cancela_e_espera_os_jobs(TestResult* r)
+{
+    char id[80], dir[600];
+    int i, restam;
+#ifdef _WIN32
+    HANDLE fio;
+#else
+    pthread_t fio;
+#endif
+
+    t_start(r);
+    PRECISA_ENCODER(r, MEDIA_CODEC_H264);
+    PRECISA_DECODER(r, MEDIA_CODEC_H264);
+    T_ASSERT(r, sessao_com_fonte("orq_encerrar", &ARQ_LONGO, id, sizeof(id), dir, sizeof(dir)), "nao montou a sessao com a fonte");
+#ifdef _WIN32
+    fio = CreateThread(0, 0, hls_em_fio, id, 0, 0);
+#else
+    pthread_create(&fio, 0, hls_em_fio, id);
+#endif
+    for (i = 0; i < 5000 && !frag_session_running(id); i++) dorme_1ms();
+    T_ASSERT(r, frag_session_running(id), "o job nao comecou em 5 s");
+
+    restam = frag_session_cancel_all(30000);
+
+    T_ASSERT(r, restam == 0 && !frag_session_running(id), "o encerramento voltou com %d job(s) ainda rodando", restam);
+#ifdef _WIN32
+    WaitForSingleObject(fio, INFINITE); CloseHandle(fio);
+#else
+    pthread_join(fio, 0);
+#endif
+    T_ASSERT(r, sessao_json_tem(dir, "\"state\":\"cancelled\""), "a sessao interrompida pelo encerramento devia ficar como 'cancelled'");
+    T_ASSERT(r, !existe_em(dir, "master.m3u8"), "o preparo interrompido pelo encerramento publicou manifesto");
+    T_ASSERT(r, frag_session_cancel_all(1000) == 0, "sem job em voo, o encerramento devia voltar na hora com 0");
+    T_ASSERT(r, frag_session_delete(id) == 1, "nao apagou a sessao de teste");
+}
+
+// ---- Metadados finais: DONE so depois do commit ---------------------------------------------
+typedef struct
+{
+    EvOrq ev;
+    const char* dir;
+    int bloquear, bloqueou, confirmado_no_done;
+} EvPersistencia;
+
+static void ao_evento_persistencia(void* user, const FragRun* run, const GwEvent* e)
+{
+    EvPersistencia* p = (EvPersistencia*)user;
+    if (p->bloquear && !p->bloqueou && e->Kind == GW_EV_TRACK_DONE)
+    {
+        // O video/segmento ja terminou; este nome pertence SO ao commit de session.json.
+        // Bloqueia a escrita dos metadados finais sem simular erro nos arquivos de midia.
+        char arq[900]; gw_path_join(arq, sizeof(arq), p->dir, "session.final.json");
+        p->bloqueou = gw_mkdir_p(arq);
+    }
+    if (e->Kind == GW_EV_DONE)
+        p->confirmado_no_done = !frag_session_running(run->SessionId)
+            && run->Url && *run->Url && run->DashUrl && *run->DashUrl
+            && sessao_json_tem(p->dir, "\"formats\"")
+            && sessao_json_tem(p->dir, "\"state\":\"done\"")
+            && sessao_json_tem(p->dir, run->Url) && sessao_json_tem(p->dir, run->DashUrl);
+    ao_evento_orq(&p->ev, run, e);
+}
+
+void teste_orq_falha_metadados_finais_nao_envia_done(TestResult* r)
+{
+    char id[80], dir[600], bloco[900], raiz[512]; EvPersistencia ev; int rc, pronto, preservou, confirmado;
+    t_start(r);
+    PRECISA_ENCODER(r, MEDIA_CODEC_H264);
+    PRECISA_DECODER(r, MEDIA_CODEC_H264);
+    T_ASSERT(r, sessao_com_fonte("orq_metadados", &ARQ_ORQ, id, sizeof(id), dir, sizeof(dir)), "nao montou a sessao");
+    memset(&ev, 0, sizeof(ev)); ev.dir = dir; ev.bloquear = 1;
+    rc = frag_process_hls(id, ao_evento_persistencia, &ev);
+    pronto = ev.ev.done;
+    preservou = existe_em(dir, "source.mp4") && existe_em(dir, "master.m3u8") && existe_em(dir, "master.mpd");
+    int erro = ev.ev.erro, bloqueou = ev.bloqueou, terminou = !frag_session_running(id);
+    gw_path_join(bloco, sizeof(bloco), dir, "session.final.json"); gw_rmtree(bloco);
+    caminho(raiz, sizeof(raiz), "orq_metadados"); frag_session_init(raiz);
+    preservou = preservou && existe_em(dir, "source.mp4") && existe_em(dir, "master.m3u8");
+    memset(&ev, 0, sizeof(ev)); ev.dir = dir;
+    int rc_depois = frag_process_hls(id, ao_evento_persistencia, &ev);
+    confirmado = rc_depois == 0 && ev.ev.done == 1 && !ev.ev.erro && ev.confirmado_no_done;
+    frag_session_delete(id);
+    T_ASSERT(r, bloqueou, "o teste nao chegou ao ponto da falha de metadados finais");
+    T_ASSERT(r, rc < 0 && erro && !pronto && terminou, "falha ao salvar o estado final terminou como sucesso (rc=%d, done=%d, erro=%d, fora=%d)", rc, pronto, erro, terminou);
+    T_ASSERT(r, preservou, "falha de metadados apagou fonte ou saida completa, inclusive no reinicio");
+    T_ASSERT(r, confirmado, "DONE chegou antes do commit final ou a tentativa seguinte nao funcionou");
+}

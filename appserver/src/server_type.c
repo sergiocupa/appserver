@@ -389,13 +389,13 @@ FunctionBind* bind_create(const char* route)
 {
     FunctionBind* ar = (FunctionBind*)memop_calloc_raw(1,sizeof(FunctionBind));
     string_array_init(&ar->Route);
-    string_split_param(route, strlen(route), "/", 1, true, &ar->Route);
+    string_split_param(route, (int)strlen(route), "/", 1, true, &ar->Route);
     return ar;
 }
 FunctionBind* bind_create_to_extension(const char* extension)
 {
     FunctionBind* ar = (FunctionBind*)memop_calloc_raw(1, sizeof(FunctionBind));
-    int leng = strlen(extension);
+    int leng = (int)strlen(extension);
     string_init_copy(&ar->Extension, extension, leng);
     return ar;
 }
@@ -405,6 +405,9 @@ FunctionBind* bind_release(FunctionBind* _this)
     if (_this)
     {
         string_array_release(&_this->Route, true);   // Route e lista, nao string
+        string_release_data(&_this->Extension);
+        string_release_data(&_this->AbsPathWebContent);
+        memop_free_raw(_this->Thung.Client);
         memop_free_raw(_this);
     }
     return 0;
@@ -543,7 +546,7 @@ void resource_buffer_append_string(ResourceBuffer* buffer, const char* data)
 {
     if (buffer)
     {
-        int length = strlen(data);
+        int length = (int)strlen(data);
 
         if ((buffer->Length + length) >= buffer->MaxLength)
         {
@@ -747,7 +750,7 @@ MessageResponseInfo* message_response_create_text(int status, char* content)
     ar->Content.Type = TEXT_PLAIN;
     ar->Status = status;
 
-    int size = strlen(content);
+    int size = (int)strlen(content);
     resource_buffer_append(&ar->Content, content, size);
     return ar;
 }

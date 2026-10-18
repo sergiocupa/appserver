@@ -84,8 +84,12 @@
     <ProjectReference Include="..\..\appserver\submodules\yason\yason\yason.vcxproj">
       <Project>{1adf34c7-64e8-4af8-866d-c9b882bf7ba7}</Project>
     </ProjectReference>
+    <!-- SetConfiguration: a DLL do xplatbase, como no unittests. Compilado sozinho (msbuild no
+         .vcxproj), sem isto a referencia caia na biblioteca estatica, enquanto o appserver.lib
+         importa da DLL (LNK4286, 11 simbolos); so a solution fazia o mapeamento. -->
     <ProjectReference Include="..\..\appserver\submodules\xplatbase\Xplatbase\Xplatbase\Xplatbase.vcxproj">
       <Project>{f217b4d5-f6bc-4fce-af5e-beef9fe1f3e8}</Project>
+      <SetConfiguration>Configuration=$(Configuration) DLL</SetConfiguration>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

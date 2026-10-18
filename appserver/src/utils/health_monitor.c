@@ -46,7 +46,7 @@ static int g_cores = 1;
  * Amostras de blocos vivos com o instante de cada uma. A conta compara o PISO (minimo) da
  * metade mais nova com o da metade mais velha: subir de piso e memoria que entrou e nao
  * voltou. Comparar medias ou a inclinacao acusaria qualquer job de conversao, que sobe e
- * desce de propósito.
+ * desce de propÃ³sito.
  *
  * A amostragem acontece a cada chamada de health_monitor_sample, ou seja, no ritmo de quem
  * consulta /api/health -- 1 Hz com o painel aberto. Com o painel fechado ninguem amostra e
@@ -438,7 +438,7 @@ static void leak_registra(int64 vivos, HealthSample* out)
     int64 span  = t - t_ini;
     out->LeakWindowSec = (int)(span / 1000);
 
-    /* Só vale a pena decidir com a janela razoavelmente cheia. Antes disso o piso da
+    /* SÃ³ vale a pena decidir com a janela razoavelmente cheia. Antes disso o piso da
      * metade velha ainda e o proprio inicio do processo, e qualquer aquecimento normal
      * passaria por vazamento. */
     if (span < (int64)LEAK_JANELA_SEG * 1000 / 2) return;

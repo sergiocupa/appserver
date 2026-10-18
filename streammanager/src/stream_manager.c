@@ -26,7 +26,7 @@ void streamm_initialize()
 
 
 // fonte pode ser arquivo, camera, ou outro stream
-//    normalmente s„o registrados recursos disponiveis na inicializacao
+//    normalmente s√£o registrados recursos disponiveis na inicializacao
 //    fonte pode ser outro stream, aceita somente frame a frame
 //    grupo 
 void streamm_create_resource(ResourceType type, char* address, StreamBufferCalback callback)
@@ -43,7 +43,7 @@ void streamm_create_resource(ResourceType type, char* address, StreamBufferCalba
 
 
 // obter lista de recursos de stream
-//    retorna lista de recursos disponiveis, normalmente È uma consulta que um client faz.
+//    retorna lista de recursos disponiveis, normalmente √© uma consulta que um client faz.
 List* streamm_get_resources()
 {
 	return &Resources;
@@ -54,21 +54,21 @@ List* streamm_get_resources()
 //    cria uma sessao de stream para um usuario
 //       inicia buffer de stream com posicao zero, se for um stream de video finito
 //           aceita comandos de controle de fluxo, normalmente play, pause, stop
-//       se for um stream infinito, inicia buffer e comeÁa a enviar dados assim que o client confirmar recebimento
+//       se for um stream infinito, inicia buffer e come√ßa a enviar dados assim que o client confirmar recebimento
 
 // para cada sessao de stream, acessa cabecalho da stream e envia ela primeiro, apos isso, envia proximos frames
 //    controla fluxo de cada pacote, tambem fluxo de frames, alem do timestamp de cada frame.
-// para versao 1.0 ,o controle de fluxo È simples, envia o proximo frame a cada requisicao do client
+// para versao 1.0 ,o controle de fluxo √© simples, envia o proximo frame a cada requisicao do client
 //    para versao posteriores, implementar buffer de envio, fragmentar frames, para pacotes pequenos, apropriados para UDP.
 
-// existe um controle de idletime, se o client nao requisitar dados por um tempo, a sessao È encerrada
+// existe um controle de idletime, se o client nao requisitar dados por um tempo, a sessao √© encerrada
 // comando para encerrar sessao de stream manualmente
 
 // Parametros
 //    UID               -> client forneca para controlar fonte e saber o destino
 //    selected_resource -> recurso selecionado, pode ser arquivo, camera, outro stream
 //    setting           -> parametros de configuracao do stream, como bitrate, fps, resolucao, codec, se envia frame completo ou fragmentado
-//    Callback          -> envia dados do stream. tem o frame, se for fragmento a posiÁ„o, o timestamp do frame, se È continuo, etc...
+//    Callback          -> envia dados do stream. tem o frame, se for fragmento a posi√ß√£o, o timestamp do frame, se √© continuo, etc...
 //                         envia cabecallho do H.264 ou H.265; apos isso, envia frames, ou fragmentos de frames, se requerido por setting.         
 void streamm_create_session(char* uid, StreamBufferCalback dispatch_callback)
 {

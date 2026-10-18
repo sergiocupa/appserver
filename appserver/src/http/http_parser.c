@@ -18,6 +18,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #include "http_parser.h"
+#include "../utils/xpb_compat.h"
 #include "../../include/appserver.h"   // app_corpo_* (API publica implementada aqui)
 #include "../utils/net_compat.h"   // getpid/_getpid via process.h / unistd.h
 #include "atomics.h"
@@ -92,70 +93,75 @@ const MessageCommand message_command_enum(StringX* cmd)
 
 
 
-int message_parser_field(byte* data, int length, MessageFieldList* fields, int* position)
+static int http_token_char(unsigned char c)
 {
-	int result = 0;
-	int p = *position;
-	int m = 0;
-	int end = 0;
-
-	while (p < length)
-	{
-		end = string_index_of(data, length, "\r\n", 2, p);
-		if (end >= p)
-		{
-			int r = string_index_first_string(data, length, p, (const char* []) { ":", "\r\n" }, (int[]) { 1, 2 }, 2, &m);
-
-			if (r == 0)
-			{ 
-				MessageField* field = message_field_create(true);
-				string_sub(data, length, p, m - p, false, &field->Name);
-
-				// Valor CRU: os parametros abaixo quebram o valor em nome=valor; cabecalhos como
-				// Sec-WebSocket-Key (base64, com "=" de padding) precisam dele intacto.
-				{
-					int vb = m + 1, ve = end;
-					while (vb < ve && (data[vb] == ' ' || data[vb] == '\t')) vb++;
-					while (ve > vb && (data[ve - 1] == ' ' || data[ve - 1] == '\t')) ve--;
-					string_sub(data, length, vb, ve - vb, false, &field->Raw);
-				}
-
-				message_field_param_add(data, (m + 1), end, true, false, &field->Param);
-
-				message_field_list_add(fields, field);
-				result = 1;
-				p = end + 2;
-			}
-			else if(r == 1)
-			{
-				if (fields->Count > 0)
-				{
-					result = 1;
-				}
-				p = m +2;
-				break;// fim cabecalho
-			}
-			else
-			{
-				/// erro
-				result = -1;
-			}
-		}
-		else
-		{
-			break;
-		}
-	}
-
-	(*position) = p;
-	return result;
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+           (c >= 'a' && c <= 'z') || strchr("!#$%&'*+-.^_\x60|~", c) != 0;
 }
 
+static unsigned char ascii_lower(unsigned char c)
+{
+    return c >= 'A' && c <= 'Z' ? (unsigned char)(c + ('a' - 'A')) : c;
+}
 
+static bool ascii_equal(const char* a, uint64 n, const char* b)
+{
+    if (!a || n != (uint64)strlen(b)) return false;
+    for (uint64 i = 0; i < n; i++)
+        if (ascii_lower((unsigned char)a[i]) != ascii_lower((unsigned char)b[i])) return false;
+    return true;
+}
 
+static bool header_is(const MessageField* f, const char* name)
+{
+    return ascii_equal(f->Name.Content, f->Name.Length, name);
+}
 
+static bool header_has_token(const StringX* value, const char* token)
+{
+    if (!value->Content) return false;
+    uint64 start = 0;
+    for (uint64 i = 0; i <= value->Length; i++)
+    {
+        if (i != value->Length && value->Content[i] != ',') continue;
+        uint64 a = start, b = i;
+        while (a < b && (value->Content[a] == ' ' || value->Content[a] == '\t')) a++;
+        while (b > a && (value->Content[b - 1] == ' ' || value->Content[b - 1] == '\t')) b--;
+        if (ascii_equal(value->Content + a, b - a, token)) return true;
+        start = i + 1;
+    }
+    return false;
+}
 
+int message_parser_field(byte* data, int length, MessageFieldList* fields, int* position)
+{
+    int p = *position;
+    while (p < length)
+    {
+        int end = string_index_of(data, length, "\r\n", 2, p);
+        if (end < p) return 0;
+        if (end == p) { *position = end + 2; return 1; }
+        int colon = p;
+        while (colon < end && data[colon] != ':') colon++;
+        if (colon == p || colon == end) return -1;
+        for (int i = p; i < colon; i++) if (!data[i] || !http_token_char(data[i])) return -1;
+        for (int i = colon + 1; i < end; i++)
+            if ((data[i] < 0x20 && data[i] != '\t') || data[i] == 0x7f) return -1;
 
+        MessageField* field = message_field_create(true);
+        if (!field) return -2;
+        string_sub(data, length, p, colon - p, false, &field->Name);
+        int vb = colon + 1, ve = end;
+        while (vb < ve && (data[vb] == ' ' || data[vb] == '\t')) vb++;
+        while (ve > vb && (data[ve - 1] == ' ' || data[ve - 1] == '\t')) ve--;
+        string_sub(data, length, vb, ve - vb, false, &field->Raw);
+        message_field_param_add(data, colon + 1, end, true, false, &field->Param);
+        message_field_list_add(fields, field);
+        p = end + 2;
+    }
+    *position = p;
+    return 0;
+}
 
 
 // Decodifica [ini, fim) de 'src' (percent-encoding e '+') para dentro de 'dst'.
@@ -169,107 +175,74 @@ static void query_decode_into(const char* src, int ini, int fim, StringX* dst)
 	dst->Active  = true;
 }
 
-// Separa "rota?a=1&b=2" em rota ("rota") e parametros em message->Param, na ordem.
-// Antes a query era cortada e JOGADA FORA: nenhum handler recebia parametro nenhum.
-void message_parser_method_param(Message* message)
+// A query e separada ANTES dos segmentos do caminho: '/' e '?' pertencem ao valor.
+static void message_parser_query(const char* c, int total, Message* message)
 {
-	if (message->Route.Count <= 0) return;
-
-	StringX* ultimo = message->Route.Items[message->Route.Count - 1];
-	int q = string_index_of_char(ultimo->Content, (int)ultimo->Length, '?', 0, (int)ultimo->Length);
-	if (q < 0) return;
-
-	const char* c = ultimo->Content;
-	int total = (int)ultimo->Length;
-	MessageFieldParam** fim_lista = &message->Param;
-
-	int i = q + 1;
-	while (i < total)
-	{
-		int amp = string_index_of_char(c, total, '&', i, total);
-		int fp  = amp >= 0 ? amp : total;
-		if (fp > i)   // ignora "&&" e "&" final
-		{
-			int eq = string_index_of_char(c, total, '=', i, fp);
-			if (eq < 0 || eq > fp) eq = -1;
-
-			MessageFieldParam* p = (MessageFieldParam*)memop_calloc_raw(1, sizeof(MessageFieldParam));
-			if (!p) break;
-			query_decode_into(c, i, eq >= 0 ? eq : fp, &p->Name);
-			if (eq >= 0) query_decode_into(c, eq + 1, fp, &p->Value);
-			p->IsEndParam = (amp < 0);
-			*fim_lista = p;
-			fim_lista = &p->Next;
-		}
-		if (amp < 0) break;
-		i = amp + 1;
-	}
-
-	// a rota em si nao carrega a query
-	ultimo->Content[q] = '\0';
-	ultimo->Length     = (uint64)q;
-
-	// "/api/x/?a=1": o ultimo segmento era so a query e ficou vazio
-	if (ultimo->Length == 0 && message->Route.Count > 0)
-	{
-		string_release_data(ultimo);
-		memop_free_raw(ultimo);
-		message->Route.Count--;
-	}
+    MessageFieldParam** tail = &message->Param;
+    for (int i = 0; i < total; )
+    {
+        int end = i;
+        while (end < total && c[end] != '&') end++;
+        if (end > i)
+        {
+            int eq = i;
+            while (eq < end && c[eq] != '=') eq++;
+            MessageFieldParam* p = (MessageFieldParam*)memop_calloc_raw(1, sizeof(MessageFieldParam));
+            if (!p) return;
+            query_decode_into(c, i, eq, &p->Name);
+            if (eq < end) query_decode_into(c, eq + 1, end, &p->Value);
+            p->IsEndParam = end == total;
+            *tail = p;
+            tail = &p->Next;
+        }
+        i = end + 1;
+    }
 }
-
 
 MessageProtocol message_parser_start_line(byte* data, int length, int* position, Message* message)
 {
-	MessageProtocol protocol = HTTP;
-	int p = *position;
-	int o = string_index_of(data, length, "\r\n", 2, p);
-	if (o >= p)
-	{
-		ListX* parts = string_split_cstr((data + p), (o - p), (char)0x20);
-		if (parts->Count >= 3)
-		{
-			StringX* s0 = parts->Items[0]; StringX* s1 = parts->Items[1]; StringX* s2 = parts->Items[2];
+    int p = *position;
+    int end = string_index_of(data, length, "\r\n", 2, p);
+    if (end <= p) return PROTOCOL_NONE;
+    int sign_length = (int)strlen(AOTP_HEADER_SIGN);
+    if (end - p == sign_length && !memcmp(data + p, AOTP_HEADER_SIGN, (size_t)sign_length))
+    {
+        *position = end + 2;
+        message->Protocol = AOTP;
+        return AOTP;
+    }
 
-			message->Cmd = message_command_enum(s0);
+    int method_end = p;
+    while (method_end < end && data[method_end] != ' ')
+    {
+        if (!data[method_end] || !http_token_char(data[method_end])) return PROTOCOL_NONE;
+        method_end++;
+    }
+    if (method_end == p || method_end == end) return PROTOCOL_NONE;
+    int target = method_end + 1, target_end = target;
+    while (target_end < end && data[target_end] != ' ')
+    {
+        if (data[target_end] <= 0x20 || data[target_end] == 0x7f) return PROTOCOL_NONE;
+        target_end++;
+    }
+    if (target_end == target || target_end == end) return PROTOCOL_NONE;
+    int version = target_end + 1;
+    if (end - version != 8 || memcmp(data + version, "HTTP/", 5) ||
+        data[version + 5] < '0' || data[version + 5] > '9' || data[version + 6] != '.' ||
+        data[version + 7] < '0' || data[version + 7] > '9') return PROTOCOL_NONE;
+    if (data[target] != '/' && !(target_end - target == 1 && data[target] == '*')) return PROTOCOL_NONE;
 
-			string_split_param(s1->Content, s1->Length, "/", 1, true, &message->Route);
-
-			message_parser_method_param(message);
-
-			string_append_sub(&message->Version, s2->Content, s2->Length, 0, s2->Length);
-
-			*position = o + 2;
-			protocol = HTTP;
-			message->Protocol = protocol;
-		}
-		else if (parts->Count == 2)
-		{
-			// HTTP sem rota
-			StringX* s0 = parts->Items[0]; StringX* s1 = parts->Items[1];
-
-			message->Cmd = message_command_enum(s0);
-
-			string_append_sub(&message->Version, s1->Content, s1->Length, 0, s1->Length);
-			
-			*position = o + 2;
-			protocol = HTTP;
-			message->Protocol = protocol;
-		}
-		else if (parts->Count == 1)
-		{
-			StringX* s0 = parts->Items[0];
-
-			if (string_equals_c(s0, AOTP_HEADER_SIGN))
-			{
-				protocol = AOTP;
-				message->Protocol = protocol;
-			}
-			*position = o + 2;
-		}
-		string_array_release(parts,false);
-	}
-	return protocol;
+    StringX method; memset(&method, 0, sizeof(method));
+    method.Content = (char*)data + p; method.Length = (uint64)(method_end - p);
+    message->Cmd = message_command_enum(&method);
+    int query = target;
+    while (query < target_end && data[query] != '?') query++;
+    string_split_param((char*)data + target, query - target, "/", 1, true, &message->Route);
+    if (query < target_end) message_parser_query((char*)data + query + 1, target_end - query - 1, message);
+    string_append_sub(&message->Version, (char*)data + version, 8, 0, 8);
+    *position = end + 2;
+    message->Protocol = HTTP;
+    return HTTP;
 }
 
 
@@ -283,192 +256,101 @@ static void message_set_string(StringX** field, char* data, int length)
     if (*field) string_init_copy(*field, data, length);
 }
 
-static int64 parse_content_length(const StringX* v)
+static int64 parse_content_length(const StringX* value)
 {
-	if (!v || !v->Content || v->Length == 0) return -1;
-	int64 n = 0;
-	uint64 i = 0;
-	while (i < v->Length && (v->Content[i] == ' ' || v->Content[i] == '\t')) i++;
-	if (i >= v->Length) return -1;
-	for (; i < v->Length; i++)
-	{
-		char ch = v->Content[i];
-		if (ch == ' ' || ch == '\t' || ch == '\r') break;
-		if (ch < '0' || ch > '9') return -1;
-		if (n > (INT64_MAX - 9) / 10) return -1;   // estouro
-		n = n * 10 + (ch - '0');
-	}
-	return n;
+    // Raw ja removeu apenas OWS nas pontas. Nenhum outro caractere e permitido.
+    if (!value || !value->Content || !value->Length) return -1;
+    int64 n = 0;
+    for (uint64 i = 0; i < value->Length; i++)
+    {
+        unsigned char ch = (unsigned char)value->Content[i];
+        if (ch < '0' || ch > '9' || n > (INT64_MAX - (ch - '0')) / 10) return -1;
+        n = n * 10 + (ch - '0');
+    }
+    return n;
 }
 
+static ContentTypeOption parse_content_type(const StringX* value)
+{
+    static const struct { const char* Name; ContentTypeOption Type; } types[] = {
+        { "text/html", TEXT_HTML }, { "text/css", TEXT_CSS },
+        { "text/javascript", TEXT_JAVASCRIPT }, { "text/plain", TEXT_PLAIN },
+        { "application/javascript", APPLICATION_JAVASCRIPT }, { "application/json", APPLICATION_JSON },
+        { "application/xml", APPLICATION_XML }, { "application/pdf", APPLICATION_PDF },
+        { "application/gzip", APPLICATION_GZIP }, { "application/zip", APPLICATION_ZIP },
+        { "application/octet-stream", APPLICATION_OCTET_STREAM }, { "image/jpeg", IMAGE_JPEG },
+        { "image/png", IMAGE_PNG }, { "image/gif", IMAGE_GIF }, { "image/svg+xml", IMAGE_SVG },
+        { "audio/mpeg", AUDIO_MPEG }, { "audio/ogg", AUDIO_OGG }, { "video/mp4", VIDEO_MP4 },
+        { "video/webm", VIDEO_WEBM }, { "multipart/form-data", MULTIPART_FORMDATA }
+    };
+    uint64 n = 0;
+    while (n < value->Length && value->Content[n] != ';') n++;
+    while (n > 0 && (value->Content[n - 1] == ' ' || value->Content[n - 1] == '\t')) n--;
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
+        if (ascii_equal(value->Content, n, types[i].Name)) return types[i].Type;
+    return CONTENT_TYPE_NONE;
+}
 
 void message_get_standard_header(Message* message)
 {
-	int ix = 0;
-
-	while (ix < message->Fields.Count)
-	{
-		MessageField* field = message->Fields.Items[ix];
-
-		// Sec-WebSocket-Key/Accept pelo valor CRU e ANTES do teste de Param.Value: a quebra em
-		// parametros deixava so o "=" final da chave base64 (e uma chave sem "=" nem entraria).
-		if (field->Raw.Length > 0 && field->Name.Length > 4 && string_equals_range_s2leng(&field->Name, 0, 4, "Sec-", 4))
-		{
-			if (string_equals_range_s2leng(&field->Name, 4, 13, "WebSocket-Key", 13))
-				message_set_string(&message->SecWebsocketKey, field->Raw.Content, (int)field->Raw.Length);
-			else if (string_equals_range_s2leng(&field->Name, 4, 16, "WebSocket-Accept", 16))
-				message_set_string(&message->SecWebsocketAccept, field->Raw.Content, (int)field->Raw.Length);
-		}
-
-		if (field->Name.Length > 0 && field->Param.Value.Length > 0)
-		{
-			if (string_equals_range_s2leng(&field->Name, 0, 8, "Host", 8))
-			{
-				string_init_copy(&message->Host, field->Param.Value.Content, field->Param.Value.Length);
-			}
-			else if (string_equals_range_s2leng(&field->Name, 0, 10, "User-Agent", 10))
-			{
-				string_init_copy(&message->UserAgent, field->Param.Value.Content, field->Param.Value.Length);
-			}
-			else if (string_equals_range_s2leng(&field->Name, 0, 10, "Connection", 10))
-			{
-				if (string_equals_c(&field->Param.Value, "keep-alive"))
-				{
-					message->ConnectionOption = CONNECTION_KEEP_ALIVE;
-				}
-				else if (string_equals_c(&field->Param.Value, "close"))
-				{
-					message->ConnectionOption = CONNECTION_CLOSE;
-				}
-			}
-			else if (string_equals_range_s2leng(&field->Name,  0, 8, "Content-", 8))
-			{
-				if (string_equals_range_s2leng(&field->Name, 8, 6, "Length", 6))
-				{
-					// 64 bits e so digitos. Sinal, lixo ou estouro viram -1, que o buildup
-					// devolve como 400 -- antes o valor invalido era simplesmente ignorado e a
-					// requisicao seguia como se nao tivesse corpo.
-					message->ContentLength = parse_content_length(&field->Param.Value);
-				}
-				else if (string_equals_range_s2leng(&field->Name, 8, 4, "Type", 4))
-				{
-					if (string_equals_range_s2leng(&field->Param.Value, 0, 5, "text/", 5))
-					{
-						if (string_equals_range_s2leng(&field->Param.Value, 5, 4, "html", 4))
-						{
-							message->ContentType = TEXT_HTML;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 5, 3, "css",3))
-						{
-							message->ContentType = TEXT_CSS;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 5, 10, "javascript",10))
-						{
-							message->ContentType = TEXT_JAVASCRIPT;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 5, 5, "plain", 5))
-						{
-							message->ContentType = TEXT_PLAIN;
-						}
-					}
-					else if (string_equals_range_s2leng(&field->Param.Value, 0, 12, "application/", 12))
-					{
-						if (string_equals_range_s2leng(&field->Param.Value, 12, 10, "javascript", 10))
-						{
-							message->ContentType = APPLICATION_JAVASCRIPT;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 12, 4, "json", 4))
-						{
-							message->ContentType = APPLICATION_JSON;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 12, 3, "xml", 3))
-						{
-							message->ContentType = APPLICATION_XML;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 12, 3, "pdf", 3))
-						{
-							message->ContentType = APPLICATION_PDF;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 12, 4, "gzip", 4))
-						{
-							message->ContentType = APPLICATION_GZIP;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 12, 3, "zip", 3))
-						{
-							message->ContentType = APPLICATION_ZIP;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 12, 12, "octet-stream", 12))
-						{
-							message->ContentType = APPLICATION_OCTET_STREAM;
-						}
-					}
-					else if (string_equals_range_s2leng(&field->Param.Value, 0, 6, "image/", 6))
-					{
-						if (string_equals_range_s2leng(&field->Param.Value, 6, 4, "jpeg", 4))
-						{
-							message->ContentType = IMAGE_JPEG;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 6, 3, "png", 3))
-						{
-							message->ContentType = IMAGE_PNG;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 6, 3, "gif", 3))
-						{
-							message->ContentType = IMAGE_GIF;
-						}
-					}
-					else if (string_equals_range_s2leng(&field->Param.Value, 0, 6,"audio/", 6))
-					{
-						if (string_equals_range_s2leng(&field->Param.Value, 6, 4, "mpeg", 4))
-						{
-							message->ContentType = AUDIO_MPEG;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 6, 3, "ogg", 3))
-						{
-							message->ContentType = AUDIO_OGG;
-						}
-					}
-					else if (string_equals_range_s2leng(&field->Param.Value, 0, 6, "video/", 6))
-					{
-						if (string_equals_range_s2leng(&field->Param.Value, 6, 3, "mp4", 3))
-						{
-							message->ContentType = VIDEO_MP4;
-						}
-						else if (string_equals_range_s2leng(&field->Param.Value, 6, 4, "webm", 4))
-						{
-							message->ContentType = VIDEO_WEBM;
-						}
-					}
-					else if (string_equals_range_s2leng(&field->Param.Value, 0, 10, "multipart/", 10))
-					{
-						if (string_equals_range_s2leng(&field->Param.Value, 10, 9, "form-data", 9))
-						{
-							message->ContentType = MULTIPART_FORMDATA;
-						}
-					}
-				}
-			}
-			else if (string_equals_range_s2leng(&field->Name, 0, 3, "Cmd", 3))
-			{
-				message->Cmd = message_command_enum(&field->Param.Value);
-		    }
-			else if (string_equals_range_s2leng(&field->Name, 0, 7, "Upgrade", 7))
-			{
-				message_set_string(&message->Upgrade, field->Param.Value.Content, (int)field->Param.Value.Length);
-	        }
-		}
-		ix++;
-	}
+    bool has_length = false;
+    for (int i = 0; i < message->Fields.Count; i++)
+    {
+        MessageField* f = message->Fields.Items[i];
+        StringX* value = &f->Raw;
+        if (header_is(f, "Content-Length"))
+        {
+            int64 n = parse_content_length(value);
+            // Duplicatas so sao inequivocas quando todas tem o mesmo comprimento valido.
+            if (n < 0 || (has_length && message->ContentLength != n)) message->ContentLength = -1;
+            else if (!has_length) message->ContentLength = n;
+            has_length = true;
+        }
+        else if (header_is(f, "Content-Type")) message->ContentType = parse_content_type(value);
+        else if (header_is(f, "Host")) string_init_copy(&message->Host, value->Content, (int)value->Length);
+        else if (header_is(f, "User-Agent")) string_init_copy(&message->UserAgent, value->Content, (int)value->Length);
+        else if (header_is(f, "Connection"))
+        {
+            if (header_has_token(value, "close")) message->ConnectionOption = CONNECTION_CLOSE;
+            else if (header_has_token(value, "keep-alive") && message->ConnectionOption != CONNECTION_CLOSE)
+                message->ConnectionOption = CONNECTION_KEEP_ALIVE;
+        }
+        else if (header_is(f, "Sec-WebSocket-Key"))
+            message_set_string(&message->SecWebsocketKey, value->Content, (int)value->Length);
+        else if (header_is(f, "Sec-WebSocket-Accept"))
+            message_set_string(&message->SecWebsocketAccept, value->Content, (int)value->Length);
+        else if (header_is(f, "Upgrade")) message_set_string(&message->Upgrade, value->Content, (int)value->Length);
+        else if (message->Protocol == AOTP && header_is(f, "Cmd")) message->Cmd = message_command_enum(value);
+    }
 }
 
-
-
-
-
-
-
-
-
+static HttpStatusCode validate_request_headers(const Message* message)
+{
+    bool transfer_encoding = false, content_length = false;
+    for (int i = 0; i < message->Fields.Count; i++)
+    {
+        MessageField* f = message->Fields.Items[i];
+        if (header_is(f, "Transfer-Encoding")) transfer_encoding = true;
+        if (header_is(f, "Content-Length")) content_length = true;
+    }
+    // Nunca executar o handler com um corpo cuja delimitacao nao foi interpretada.
+    if (transfer_encoding && content_length) return HTTP_STATUS_BAD_REQUEST;
+    if (transfer_encoding) return HTTP_STATUS_NOT_IMPLEMENTED;
+    if (message->ContentLength < 0) return HTTP_STATUS_BAD_REQUEST;
+    if (message->Protocol == HTTP)
+    {
+        if (message->Version.Length != 8 ||
+            (memcmp(message->Version.Content, "HTTP/1.0", 8) && memcmp(message->Version.Content, "HTTP/1.1", 8)))
+            return HTTP_STATUS_VERSION_NOT_SUPPORTED;
+        switch (message->Cmd)
+        {
+        case CMD_GET: case CMD_POST: case CMD_OPTIONS: case CMD_HEAD:
+        case CMD_PUT: case CMD_DELETE: case CMD_PATCH: break;
+        default: return HTTP_STATUS_NOT_IMPLEMENTED;
+        }
+    }
+    return HTTP_STATUS_NONE;
+}
 
 
 // =========================================================================================
@@ -680,25 +562,32 @@ bool http_parser_alimentar(HttpParser* p, const byte* dados, int n)
 		if ((int64)hlen > p->Lim.MaxHeaderBytes) { falha(p, HTTP_STATUS_HEADERS_TOO_LARGE); return false; }
 
 		Message* msg = message_create();
+		if (!msg) { falha(p, HTTP_STATUS_INTERNAL_ERROR); return false; }
 		int pos = 0;
-		message_parser_start_line((byte*)buf->Content, hlen, &pos, msg);
-		if (pos > 0) message_parser_field((byte*)buf->Content, hlen, &msg->Fields, &pos);
-		message_get_standard_header(msg);
-		string_resize_forward(buf, hlen);   /* consome o bloco de cabecalhos */
-
-		if (pos == 0)
+		MessageProtocol protocol = message_parser_start_line((byte*)buf->Content, hlen, &pos, msg);
+		int fields = protocol != PROTOCOL_NONE
+		           ? message_parser_field((byte*)buf->Content, hlen, &msg->Fields, &pos) : -1;
+		if (protocol == PROTOCOL_NONE || fields <= 0)
 		{
 			message_release(msg);
-			falha(p, HTTP_STATUS_BAD_REQUEST);
+			falha(p, fields == -2 ? HTTP_STATUS_INTERNAL_ERROR : HTTP_STATUS_BAD_REQUEST);
 			return false;
 		}
-
-		int64 cl = msg->ContentLength;
-		// sem o cabecalho, ContentLength fica 0 (message_create zera); so -1 e invalido
-		if (cl < 0 || cl > p->Lim.MaxBodyBytes)
+		message_get_standard_header(msg);
+		HttpStatusCode invalid = validate_request_headers(msg);
+		if (invalid != HTTP_STATUS_NONE)
 		{
 			message_release(msg);
-			falha(p, cl < 0 ? HTTP_STATUS_BAD_REQUEST : HTTP_STATUS_PAYLOAD_TOO_LARGE);
+			falha(p, invalid);
+			return false;
+		}
+		string_resize_forward(buf, hlen);   /* consome o bloco de cabecalhos */
+
+		int64 cl = msg->ContentLength;
+		if (cl > p->Lim.MaxBodyBytes)
+		{
+			message_release(msg);
+			falha(p, HTTP_STATUS_PAYLOAD_TOO_LARGE);
 			return false;
 		}
 

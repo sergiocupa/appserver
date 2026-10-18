@@ -4,6 +4,7 @@
 //  WebSocket incremental. Ver http_ws.h.
 
 #include "http_ws.h"
+#include "../utils/xpb_compat.h"
 #include <string.h>
 
 struct HttpWs

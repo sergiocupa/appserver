@@ -122,6 +122,14 @@ MediaEncoder* vp9_encoder_open(const MediaEncoderParams* p)
     cfg.rc_dropframe_thresh = 0;
     cfg.g_pass             = VPX_RC_ONE_PASS;
     cfg.g_lag_in_frames    = 0;   // realtime: sem lookahead
+    // Quadro-chave a cada 2 s, cadencia fixa, como no H.264, no H.265 e no AV1: o gateway so corta
+    // segmento em quadro-chave da primeira pista. O padrao do libvpx (ate 128 quadros, mais os de
+    // troca de cena) deixava o DASH por-frame com 4 s num segmento so, e cada pista pondo quadro-
+    // chave onde quisesse (RELEASE.html, item 2.2.2). No segment-parallel cada segmento abre um
+    // encoder novo, entao ele ja comecava em quadro-chave; ali nada muda.
+    cfg.kf_mode            = VPX_KF_AUTO;
+    cfg.kf_max_dist        = (unsigned)(c->fps * 2);
+    cfg.kf_min_dist        = cfg.kf_max_dist;
     // Regra do VP9: 2 x nucleos fisicos (= 1 x logicos). Medido -- com ROW_MT a curva
     // so satura em 16 numa maquina de 8 fisicos / 16 logicos, e acima disso oscila
     // dentro do ruido. O trabalho por linha e fino e regular, que e o caso em que o

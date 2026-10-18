@@ -1,0 +1,58 @@
+{
+ "maquina": {
+  "sistema": "Windows-10-10.0.19045-SP0",
+  "cpu": "Intel64 Family 6 Model 63 Stepping 2, GenuineIntel",
+  "nucleos_logicos": 16,
+  "ram_gb": 15.9,
+  "ram_livre_gb": 4.3
+ },
+ "repete": 1,
+ "resultados": [
+  {
+   "fonte": "E:\\git\\appserver\\test\\appservertester\\web\\hls\\98652b380317f30a\\source.mp4",
+   "formato": "hls",
+   "largura": 3840,
+   "altura": 2160,
+   "duracao_s": 20.487,
+   "fonte_video_kbps": 11252,
+   "pistas": 8,
+   "rc": 0,
+   "pronto": 1,
+   "tempo_s": 31.51,
+   "cpu_s": 63.359,
+   "nucleos": 2.01,
+   "pico_mb": 478.3,
+   "saida_mb": 73.5,
+   "arquivos": 58,
+   "encoder": "mf-hw [hardware] NVIDIA H.264 Encoder MFT | decode: Microsoft H264 Video Decoder MFT via DXVA (NVIDIA GeForce GTX 750)",
+   "erro": "",
+   "escada": "2160p 3840x2160 11252, 1440p 2560x1440 8000, 1080p 1920x1080 5000, 720p 1280x720 3000, 480p 854x480 1400, 360p 640x360 800, 240p 428x240 500, 144p 256x144 300",
+   "rotulo": "4K 20 s",
+   "rodada": 1,
+   "fonte_bytes": 28825293
+  },
+  {
+   "fonte": "E:\\git\\appserver\\test\\appservertester\\web\\hls\\98652b380317f30a\\source.mp4",
+   "formato": "dash-vp9",
+   "largura": 3840,
+   "altura": 2160,
+   "duracao_s": 20.487,
+   "fonte_video_kbps": 11252,
+   "pistas": 8,
+   "rc": 0,
+   "pronto": 1,
+   "tempo_s": 90.084,
+   "cpu_s": 203.391,
+   "nucleos": 2.26,
+   "pico_mb": 2869.9,
+   "saida_mb": 35.98,
+   "arquivos": 89,
+   "encoder": "libvpx [simd] AVX2 (segment-parallel) | decode: Microsoft H264 Video Decoder MFT via DXVA (NVIDIA GeForce GTX 750)",
+   "erro": "",
+   "escada": "2160p 3840x2160 7314, 1440p 2560x1440 5200, 1080p 1920x1080 3250, 720p 1280x720 1950, 480p 854x480 910, 360p 640x360 520, 240p 428x240 325, 144p 256x144 195",
+   "rotulo": "4K 20 s",
+   "rodada": 1,
+   "fonte_bytes": 28825293
+  }
+ ]
+}

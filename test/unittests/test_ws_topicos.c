@@ -7,6 +7,7 @@
 
 #include "../../appserver/src/utils/net_compat.h"   // antes de tudo: winsock2 antes do windows.h
 #include "testes.h"
+#include "atomics.h"   // dependencias proprias do teste; nao da API publica
 #include "../../appserver/include/appserver.h"
 #include "../../appserver/src/http/http_ws.h"
 #include "../../appserver/src/net/net_servidor.h"
@@ -200,7 +201,7 @@ void teste_topico_retido_e_ao_vivo(TestResult* r)
     t_start(r);
     AppServerInfo* s = servidor();
     T_ASSERT(r, s != 0, "servidor nao subiu");
-    int porta = net_servidor_porta(s->Net);
+    int porta = appserver_port(s);
 
     app_publicar(s, "teste", 0, "{\"type\":\"start\"}");
     app_publicar(s, "teste", "progress", "{\"p\":10}");
@@ -237,7 +238,7 @@ void teste_topico_assinantes_sem_thread(TestResult* r)
     t_start(r);
     AppServerInfo* s = servidor();
     T_ASSERT(r, s != 0, "servidor nao subiu");
-    int porta = net_servidor_porta(s->Net);
+    int porta = appserver_port(s);
 
     enum { N = 50 };
     SOCKET k[N];
@@ -291,7 +292,7 @@ void teste_rota_lenta_aprendida(TestResult* r)
     T_ASSERT(r, app_rota_lenta(s, "lenta") == 0, "rota comecou marcada como lenta");
     SOCKET k = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in a; memset(&a, 0, sizeof(a));
-    a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons((unsigned short)net_servidor_porta(s->Net));
+    a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons((unsigned short)appserver_port(s));
     T_ASSERT(r, connect(k, (struct sockaddr*)&a, sizeof(a)) == 0, "nao conectou");
     net_set_recv_timeout(k, 3000);
 
@@ -366,7 +367,7 @@ static AppServerInfo* sse_pistas(void) { if (!g_sse_pistas) g_sse_pistas = servi
 
 static int abre_assinantes(AppServerInfo* s, const char* topico, SOCKET* k, int n)
 {
-    int porta = net_servidor_porta(s->Net);
+    int porta = appserver_port(s);
     for (int i = 0; i < n; i++) k[i] = assina(porta, topico);
     for (int i = 0; i < 300 && app_topico_assinantes(s, topico) < n; i++) dorme_ms(10);
     return app_topico_assinantes(s, topico);
@@ -637,7 +638,7 @@ void teste_estatico_range(TestResult* r)
     t_start(r);
     AppServerInfo* s = servidor_web();
     T_ASSERT(r, s != 0, "servidor nao subiu");
-    int porta = net_servidor_porta(s->Net);
+    int porta = appserver_port(s);
     enum { PEQ = 100000, GRD = 1500000 };
     char* peq = cria_arquivo_web("range_pequeno.bin", PEQ);
     char* grd = cria_arquivo_web("range_grande.bin", GRD);
@@ -731,7 +732,7 @@ void teste_estatico_condicional(TestResult* r)
     t_start(r);
     AppServerInfo* s = servidor_web();
     T_ASSERT(r, s != 0, "servidor nao subiu");
-    int porta = net_servidor_porta(s->Net);
+    int porta = appserver_port(s);
     enum { PEQ = 50000, GRD = 1200000 };
     char* dados[2] = { cria_arquivo_web("cond_pequeno.bin", PEQ), cria_arquivo_web("cond_grande.bin", GRD) };
     const char* arqs[2] = { "cond_pequeno.bin", "cond_grande.bin" };

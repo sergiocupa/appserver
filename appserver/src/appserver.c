@@ -14,6 +14,7 @@
 
 
 #include "../include/appserver.h"
+#include "server_type.h"
 #include "http/http_conexao.h"
 #include "net/net_servidor.h"
 #include "event_server.h"
@@ -22,6 +23,7 @@
 #include "http/http_resposta.h"
 #include "http/http_parser.h"
 #include "utils/activity_binder.h"
+#include "utils/pista.h"
 #include "utils/health_monitor.h"   // painel de saude embutido
 #include "yason.h"
 #include "utils/websocket_util.h"
@@ -129,7 +131,7 @@ void _ReportRequest(Message* request)
     string_init(&b);
     if (request->Route.Count > 0)
     {
-        int CNT = request->Route.Count - 1;
+        int CNT = (int)request->Route.Count - 1;
         int ix = 0;
         while (ix < CNT)
         {
@@ -200,16 +202,76 @@ void appserver_init()
 }
 
 
-void appserver_shutdown()
+// Lifecycle calls belong to the embedding thread, never a handler/job of this server.
+int appserver_port(const AppServerInfo* server)
+{
+    return server && server->Net ? net_servidor_porta(server->Net) : 0;
+}
+
+AppServerInfo* app_request_server(const Message* request)
+{
+    return request && request->Client ? request->Client->Server : 0;
+}
+
+void appserver_destroy(AppServerInfo* server)
+{
+    if (!server) return;
+    atomic_set_inline(&server->Encerrando, 1);
+    server->IsRunning = false;
+    // No further request can enter; AoFechar marks SSE channels dead. Accepted long
+    // jobs finish before their topics, channels, configuration or connections are freed.
+    if (server->Net) net_servidor_parar(server->Net);
+    pista_destruir(server->PistaLonga); server->PistaLonga = 0;
+    app_topicos_liberar(server);
+    if (server->Net) net_servidor_destruir(server->Net);
+    server->Net = 0;
+    for (int i = 0; i < Servers.Count; i++) if (Servers.Items[i] == server)
+    {
+        memmove(Servers.Items + i, Servers.Items + i + 1, (size_t)(Servers.Count - i - 1) * sizeof(*Servers.Items));
+        Servers.Count--; break;
+    }
+    // The route list remains owned by the caller and can be reused after destruction.
+    if (server->BindList) for (int i = 0; i < server->BindList->Count; i++)
+    {
+        FunctionBind* b = server->BindList->Items[i];
+        if (b->Thung.Client && b->Thung.Client->Server == server)
+        { memop_free_raw(b->Thung.Client); b->Thung.Client = 0; }
+    }
+    if (server->Events)
+    {
+        for (int i = 0; i < server->Events->Count; i++)
+        {
+            MessageEvent* ev = server->Events->Items[i];
+            string_release_data(&ev->UID); string_release_data(&ev->OriginUID);
+            memop_free_raw(ev);
+        }
+        memop_free_raw(server->Events->Items); memop_free_raw(server->Events);
+    }
+    if (server->Prefix) string_array_release(server->Prefix, false);
+    string_release_data(&server->AgentName);
+    memop_free_raw((void*)server->Config.AgentName);
+    memop_free_raw((void*)server->Config.Prefix);
+    memop_free_raw((void*)server->Config.WebContentPath);
+    thread_mutex_destroy_inline(&server->ClientsLock);
+    thread_mutex_destroy_inline(&server->CanaisLock);
+    thread_mutex_destroy_inline(&server->TopicosLock);
+    thread_mutex_destroy_inline(&server->PerfilLock);
+    serverinfo_release(server);
+}
+
+void appserver_shutdown(void)
 {
     if (!ServerInitialized) return;
-
-    health_monitor_shutdown();   // no-op se nunca foi iniciado; fecha a consulta do PDH
-
-
-    //...
-
-
+    while (Servers.Count) appserver_destroy(Servers.Items[Servers.Count - 1]);
+    memop_free_raw(Servers.Items); memset(&Servers, 0, sizeof(Servers));
+    health_monitor_shutdown();
+    string_release_data(&HTTP_HEADER_ALLOW_HEADERS.Name);
+    string_release_data(&HTTP_HEADER_ALLOW_HEADERS.Param.Value);
+    string_release_data(&HTTP_HEADER_ALLOW_METHODS.Name);
+    string_release_data(&HTTP_HEADER_ALLOW_METHODS.Param.Value);
+    memset(&HTTP_HEADER_ALLOW_HEADERS, 0, sizeof(HTTP_HEADER_ALLOW_HEADERS));
+    memset(&HTTP_HEADER_ALLOW_METHODS, 0, sizeof(HTTP_HEADER_ALLOW_METHODS));
+    WSACleanup();
     ServerInitialized = false;
 }
 
@@ -665,7 +727,7 @@ void appserver_received(Message* request)
             if (request->ContentType == APPLICATION_JSON || looks_json)
             {
                 request->ContentType = APPLICATION_JSON;
-                request->Object = yason_parse(request->Content.Content, request->Content.Length, TREE_TYPE_JSON);
+                request->Object = yason_parse(request->Content.Content, (int)request->Content.Length, TREE_TYPE_JSON);
             }
         }
 
@@ -844,6 +906,7 @@ AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList*
     const bool  enable_health_monitor = cfg.EnableHealthMonitor;
 
     AppServerInfo* info = serverinfo_create();
+    if (!info) return 0;
     info->BindList  = bind_list;
     info->Config    = cfg;
     info->Config.AgentName      = cfg_copia(cfg.AgentName);
@@ -870,8 +933,9 @@ AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList*
     info->IsRunning = true;
 	info->Events    = event_list_create();
 
-    // TO-DO: somente para teste. depois que gerenciador de sesseao pronto, nao precisa este loop de atribui��o de client
-    // Passar referencia do servidor
+    // Cada rota recebe um AppClientInfo com o servidor (Thung.Client): e por ele que o handler
+    // chega ao servidor. Nao e codigo de teste -- sem isto a rota atende com Client nulo e o
+    // servidor trava. Fica ate existir um gerenciador de sessao que de o cliente por conexao.
     if (info->BindList)
     {
         int ix = 0;
@@ -879,13 +943,9 @@ AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList*
 		{
 			FunctionBind* bind = info->BindList->Items[ix];
 
-            // TO-DO: somente para teste, para nao gerar erro, depois tem que remover.
             bind->Thung.Client = (AppClientInfo*)memop_calloc_raw(1, sizeof(AppClientInfo));
             bind->Thung.Client->Server = info;
 
-           // bind->Function
-			
-           // bind. assembler_method_bind_(void* sender, void* client)
 
 			ix++;
 		}
@@ -893,7 +953,6 @@ AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList*
 
     string_init(&info->AgentName);
     string_appends(&info->AgentName, agent_name, (int)strlen(agent_name), 0, (int)strlen(agent_name));
-    WsaInit();
     info->Prefix = string_split_cstr(prefix, (int)strlen(prefix), (char)0x2F);
 
     if (web_content_path && web_content_path[0] != '\0')
@@ -962,6 +1021,7 @@ AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList*
     if (!info->Net)
     {
         printf("Erro ao iniciar o servidor na porta %d.\n", port);
+        appserver_destroy(info);
         return NULL;
     }
 

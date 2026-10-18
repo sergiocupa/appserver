@@ -225,6 +225,21 @@ target_link_libraries(dav1d PUBLIC Threads::Threads m)
 codec_otimiza(dav1d)
 
 # ============================================================================
+#  fdk-aac 2.0.3 (Fraunhofer FDK AAC, codecs/fdk-aac), sem alteracao: todos os lib*/src/*.cpp, as
+#  mesmas opcoes do CMakeLists.txt dele. Licenca propria (codecs/fdk-aac/NOTICE): so o plugin de
+#  AAC linka, e a licenca vai junto do binario (THIRD-PARTY-NOTICES.md).
+# ============================================================================
+set(FDKAAC "${ROOT}/codecs/fdk-aac")
+file(GLOB FDKAAC_SRC ${FDKAAC}/lib*/src/*.cpp)
+file(GLOB FDKAAC_INC LIST_DIRECTORIES true ${FDKAAC}/lib*/include)
+add_library(fdkaac STATIC ${FDKAAC_SRC})
+target_include_directories(fdkaac PUBLIC ${FDKAAC}/libAACdec/include ${FDKAAC}/libAACenc/include ${FDKAAC}/libSYS/include
+                                  PRIVATE ${FDKAAC_INC})
+target_compile_options(fdkaac PRIVATE -fno-exceptions -fno-rtti -w)
+target_link_libraries(fdkaac PRIVATE m)
+codec_otimiza(fdkaac)
+
+# ============================================================================
 #  Camada de codecs (encode/decode, seletor de backend)
 # ============================================================================
 #  Um alvo por codec, como no Visual Studio. O nucleo (codec_core) nao conhece o nome de
@@ -285,6 +300,13 @@ endif()
 codec_plugin(codec_vp9 CODEC_VP9_PLUGIN codecs/media/codec_vp9.c)
 codec_plugin(codec_av1 CODEC_AV1_PLUGIN codecs/media/codec_av1.c)
 codec_plugin(codec_opus CODEC_OPUS_PLUGIN codecs/media/codec_opus.c)
+# AAC (decoder e encoder) sobre o fdk-aac: a biblioteca entra NESTE alvo e so nele (regra M9).
+codec_plugin(codec_aac  CODEC_AAC_PLUGIN  codecs/media/codec_aac.c)
+target_compile_definitions(codec_aac PRIVATE HAVE_FDK_AAC)
+target_link_libraries(codec_aac PRIVATE fdkaac)
+add_custom_command(TARGET codec_aac POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:codec_aac>/licencas
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FDKAAC}/NOTICE $<TARGET_FILE_DIR:codec_aac>/licencas/fdk-aac-NOTICE.txt)
 
 codec_alvo(codec_hw    codecs/media/hw_mf.c codecs/media/hw_dec_mf.c)   # fora do Windows, so os stubs
 
@@ -296,75 +318,80 @@ target_link_libraries(codecs_media INTERFACE
   codec_core)
 
 # ============================================================================
-#  MediaGateway / MediaFragmenter
-#  Dependem um do outro (o gateway abre MP4 pelo fragmentador; o fragmentador usa os muxers
-#  do gateway). O CMake repete as libs estaticas no link para resolver o ciclo.
+#  MediaGateway: UMA biblioteca para toda a midia (o MediaFragmenter virou a subpasta
+#  fragmenter/). Quem nao precisa de servidor usa so ela.
+#    fragmenter/      orquestracao da fragmentacao: sessoes, jobs, escada, perfil, execucao
+#    media/processo/  nucleo de sincronismo (gateway_run), decode unificado
+#    media/entrada/   fontes (arquivo, camera), faixa AAC, tempos do MP4
+#    media/saida/     sinks (HLS, DASH, MP4, ao vivo), muxers, empacotamento
+#    media/base/      alocacao, eventos, tipos, tempo, caminhos
+#    mp4/             leitura e montagem de MP4
+#  Dentro dela a dependencia tem mao unica (fragmenter -> processo -> entrada e saida ->
+#  base, com mp4/ abaixo da entrada e tudo sobre os codecs), entrada e saida nao se
+#  conhecem, e a biblioteca nao conhece o servidor; o teste Arquitetura.CamadasDeMidia
+#  confere nos fontes.
 # ============================================================================
 add_library(mediagateway STATIC
-  MediaGateway/media/sync_gateway.c
-  MediaGateway/media/media_sink.c
-  MediaGateway/media/sink_mp4.c
-  MediaGateway/media/sink_hls.c
-  MediaGateway/media/aud_fmp4.c
-  MediaGateway/media/sink_dash.c
-  MediaGateway/media/sink_live.c
-  MediaGateway/media/live_store.c
-  MediaGateway/media/mux_webm.c
-  MediaGateway/media/mux_mp4.c
-  MediaGateway/media/audio_aac.c
-  MediaGateway/media/mp4_timing.c
-  MediaGateway/media/h26x_util.c
-  MediaGateway/media/gw_path.c
-  MediaGateway/media/device_enum.c
-  MediaGateway/media/source_camera.c
-  MediaGateway/media/gw_decode.c
-  MediaGateway/media/demux_webm.c
-  MediaGateway/media/source_file.c)
+  MediaGateway/media/processo/sync_gateway.c
+  MediaGateway/media/saida/media_sink.c
+  MediaGateway/media/saida/sink_mp4.c
+  MediaGateway/media/saida/sink_hls.c
+  MediaGateway/media/saida/aud_fmp4.c
+  MediaGateway/media/saida/sink_dash.c
+  MediaGateway/media/saida/dash_manifest.c
+  MediaGateway/media/saida/dash_output.c
+  MediaGateway/media/saida/sink_live.c
+  MediaGateway/media/saida/live_store.c
+  MediaGateway/media/saida/mux_webm.c
+  MediaGateway/media/saida/mux_mp4.c
+  MediaGateway/media/entrada/audio_aac.c
+  MediaGateway/media/entrada/mp4_timing.c
+  MediaGateway/media/saida/h26x_util.c
+  MediaGateway/media/base/gw_path.c
+  MediaGateway/media/entrada/device_enum.c
+  MediaGateway/media/entrada/source_camera.c
+  MediaGateway/media/processo/gw_decode.c
+  MediaGateway/media/processo/gw_audio.c
+  MediaGateway/media/entrada/demux_webm.c
+  MediaGateway/media/entrada/source_file.c
+  MediaGateway/media/entrada/source_mp4.c
+  # leitura e montagem de MP4
+  MediaGateway/mp4/BufferUtil.c
+  MediaGateway/mp4/FileUtil.c
+  MediaGateway/mp4/H264Builder.c
+  MediaGateway/mp4/H265Builder.c
+  MediaGateway/mp4/H26xBuilder.c
+  MediaGateway/mp4/Mp4Builder.c
+  MediaGateway/mp4/Mp4Diag.c
+  MediaGateway/mp4/Mp4H265MetadataUtil.c
+  MediaGateway/mp4/Mp4MetadataUtil.c
+  MediaGateway/mp4/Mp4Types.c
+  # orquestracao da fragmentacao (era a biblioteca mediafragmenter)
+  MediaGateway/fragmenter/frag_session.c
+  MediaGateway/fragmenter/frag_process.c)
 
-add_library(mediafragmenter STATIC
-  MediaFragmenter/src/BufferUtil.c
-  MediaFragmenter/src/VideoCodecWrapper.c
-  MediaFragmenter/src/DashBuilder.c
-  MediaFragmenter/src/DashDiag.c
-  MediaFragmenter/src/FileUtil.c
-  MediaFragmenter/src/H264Builder.c
-  MediaFragmenter/src/H265Builder.c
-  MediaFragmenter/src/ImageTools.c
-  MediaFragmenter/src/MediaFragmenter.c
-  MediaFragmenter/src/MediaFragmenterType.c
-  MediaFragmenter/src/Mp4Builder.c
-  # Mp4BuilderTest.c: codigo de teste sem chamadores, que chama funcoes que nao existem
-  # (build_avcC em vez de _build_avcC). No MSVC so nao quebra porque o objeto nunca e
-  # puxado pelo link; no gcc >= 14 a declaracao implicita ja e erro de compilacao.
-  MediaFragmenter/src/Mp4Diag.c
-  MediaFragmenter/src/Mp4H265MetadataUtil.c
-  MediaFragmenter/src/Mp4MetadataUtil.c
-  MediaFragmenter/src/media_source.c
-  MediaFragmenter/src/frag_session.c
-  MediaFragmenter/src/pipeline.c)
-
-target_include_directories(mediagateway PUBLIC ${ROOT}/MediaGateway/media)
+target_include_directories(mediagateway PUBLIC
+  ${ROOT}/MediaGateway/fragmenter
+  ${ROOT}/MediaGateway/media/base ${ROOT}/MediaGateway/media/entrada
+  ${ROOT}/MediaGateway/media/processo ${ROOT}/MediaGateway/media/saida
+  ${ROOT}/MediaGateway/mp4)
 target_compile_definitions(mediagateway PRIVATE HAVE_LIBYUV)
-target_include_directories(mediafragmenter PUBLIC
-  ${ROOT}/MediaFragmenter/include ${ROOT}/MediaFragmenter/src ${OPENH264_WELS_DIR} ${DE265_HDR_DIR})
 
-target_link_libraries(mediagateway    PUBLIC mediafragmenter codecs_media yuv yason xplatbase)
-target_link_libraries(mediafragmenter PUBLIC mediagateway    codecs_media yuv yason xplatbase)
-set_property(TARGET mediagateway mediafragmenter PROPERTY LINK_INTERFACE_MULTIPLICITY 3)
+target_link_libraries(mediagateway PUBLIC codecs_media yuv yason xplatbase)   # yason: so o fragmenter/ usa
 app_compat(mediagateway)
-app_compat(mediafragmenter)
 
 # ============================================================================
 #  Servidor de teste (UI do player + rotas)
 # ============================================================================
 add_executable(appservertester
   test/appservertester/appservertester.c
-  test/appservertester/hls_controller.c
+  test/appservertester/video_controller.c
+  test/appservertester/sse_json.c
   test/appservertester/session_controller.c
   test/appservertester/device_controller.c
   test/appservertester/live_controller.c)
 target_include_directories(appservertester PRIVATE ${ROOT}/test/appservertester)
-target_link_libraries(appservertester PRIVATE mediafragmenter mediagateway appserver_lib)
+target_link_libraries(appservertester PRIVATE mediagateway appserver_lib)
 set_target_properties(appservertester PROPERTIES LINKER_LANGUAGE CXX)   # x265/libyuv sao C++
 app_compat(appservertester)
 # appservertester.json ao lado do executavel: a pasta web e a do repositorio (o do Visual Studio
@@ -379,6 +406,13 @@ endif()
 #  Benchmark do servidor (test/httpbench): servidor minimo + cliente de carga.
 #  O cliente sobe o servidor como processo filho e mede threads/CPU/memoria dele.
 # ============================================================================
+# Medicao do preparo de video, um caso por processo (test/prepbench; RELEASE.html, item 2.2.1)
+add_executable(prepbench test/prepbench/prepbench.c test/unittests/fonte_sintetica.c)   # --gera: fonte sintetica (item 2.4.3)
+target_include_directories(prepbench PRIVATE test/unittests)
+target_link_libraries(prepbench PRIVATE mediagateway xplatbase)
+set_target_properties(prepbench PROPERTIES LINKER_LANGUAGE CXX)   # x265/libyuv sao C++
+app_compat(prepbench)
+
 add_executable(bench_server test/httpbench/bench_server.c)
 target_link_libraries(bench_server PRIVATE appserver_lib)
 app_compat(bench_server)
@@ -408,26 +442,60 @@ add_executable(unittests
   test/unittests/test_instancia_modulos.c
   test/unittests/test_servidor.c
   test/unittests/test_http_parser.c
+  test/unittests/test_http_regressoes.c
+  test/unittests/test_lifecycle.c
+  test/unittests/compile_public_api.c
+  test/unittests/compile_net_api.c
   test/unittests/test_net_servidor.c
   test/unittests/test_ws_topicos.c
   test/unittests/test_fronteiras.c
+  test/unittests/test_audio.c
+  test/unittests/test_aac.c
+  test/unittests/test_escada.c
+  test/unittests/test_grande.c
+  test/unittests/test_sessao.c
+  test/unittests/test_sse_json.c
+  test/appservertester/sse_json.c
+  test/unittests/test_gravacao.c
+  test/unittests/fonte_sintetica.c
+  test/unittests/test_memoria.c
+  test/unittests/test_mp4_ruim.c
   test/unittests/runner_main.c)
 target_include_directories(unittests PRIVATE
-  ${ROOT}/test/unittests ${ROOT}/codecs/media ${ROOT}/MediaGateway/media
-  ${ROOT}/MediaFragmenter/include ${ROOT}/MediaFragmenter/src)
-target_link_libraries(unittests PRIVATE mediafragmenter mediagateway appserver_lib xplatbase)
+  ${ROOT}/test/unittests ${ROOT}/codecs/media ${ROOT}/test/appservertester)
+target_link_libraries(unittests PRIVATE mediagateway appserver_lib xplatbase)
 set_target_properties(unittests PROPERTIES LINKER_LANGUAGE CXX)   # x265/libyuv sao C++
 app_compat(unittests)
 
 # Um teste do CTest por CASO: a lista sai do proprio executavel, entao nao ha uma segunda
 # lista para manter em sincronia.
 foreach(caso
+    "Sessao.InicioExigeEstadoPersistido"
+    "Sessao.FimAtomicoEFalhaSemResultadoParcial"
+    "Sessao.JournalRecuperaSemInventarSucesso"
+    "Sessao.CloneFalhaNaoPublicaSessaoIncompleta"
+    "Sessao.AdocaoFalhaPreservaAmbosOsVideos"
+    "Sessao.TrocaFinalFalhaRecuperaJournal"
+    "Orquestracao.FalhaMetadadosFinaisNaoEnviaDone"
+    "ParserHttp.HeadersSemDistinguirCaixa"
+    "ParserHttp.QueryComBarra"
+    "ParserHttp.ContentLengthEstrito"
+    "ParserHttp.ContentLengthDuplicado"
+    "ParserHttp.RecusaTransferEncoding"
+    "ParserHttp.LinhaInicialEHeadersInvalidos"
+    "HttpRegressoes.HeadersMinusculosEQuery"
+    "HttpRegressoes.RecusaFramingSemHandler"
+    "HttpRegressoes.ErroDeParserRespeitaPipeline"
+    "HttpRegressoes.HeadEOptionsSemHandler"
+    "HttpRegressoes.MetodoEVersaoRecusados"
+    "Lifecycle.DestroyEReinicio"
     "InstanciaUnica.ProcessoTemUmaSoInstancia"
     "InstanciaUnica.InstanciaVemDaCompartilhada"
     "PoolDeMemoria.ContabilizaAlocacaoELiberacao"
     "PoolDeMemoria.EscreveELeBlocoGrande"
     "PoolDeTarefas.ExecutaTodasAsTarefas"
     "Arquitetura.FronteirasEntreCamadas"
+    "Arquitetura.CamadasDeMidia"
     "WebSocketETopicos.QuadrosPartidosEJuntos"
     "WebSocketETopicos.FragmentadaPingEClose"
     "WebSocketETopicos.TopicoRetidoEAoVivo"
@@ -493,6 +561,43 @@ foreach(caso
     "Video.CortadoLinhaDoTempoToda"
     "Video.HlsH265SegmentosSeguemOAlvo"
     "Video.HlsCortadoH265QuadrosBEmendaInteira"
+    "Orquestracao.EscadaCabeNaFonte"
+    "Orquestracao.PlanoDaFonte"
+    "Orquestracao.HlsRegistraResultadoNaSessao"
+    "Orquestracao.CancelamentoNaoPublica"
+    "Orquestracao.UmPorSessaoEFonteAusente"
+    "Orquestracao.ArquivoUnico"
+    "Orquestracao.PastaProntaParaFonteNova"
+    "Mp4Ruim.Truncado"
+    "Mp4Ruim.Corrompido"
+    "Mp4Ruim.LeituraQueFalhaViraErro"
+    "Memoria.DashVp9NaoGuardaAFonteInteira"
+    "Gravacao.DiscoCheioNaoPublica"
+    "Gravacao.LimiteRealDeArquivo"
+    "Saida.PistaSemEncoderNaoPublica"
+    "SseJson.TextoComAspasEControles"
+    "SseJson.TextoLongoNaoDerruba"
+    "Orquestracao.ApagarEsperaOJob"
+    "Sessao.EdicoesSimultaneasNaoPerdemCampo"
+    "Sessao.LeituraDuranteGravacaoVeArquivoInteiro"
+    "Sessao.InterrompidaNaQuedaVoltaComoErro"
+    "Orquestracao.EncerrarCancelaEEsperaOsJobs"
+    "Saida.LarguraDeBandaCobreOPico"
+    "Saida.LarguraDeBandaDashCobreOPico"
+    "Grande.Mp4AcimaDe4GB"
+    "Escada.PeloBitrateDaFonte"
+    "Escada.ResolucoesPadraoEOriginal"
+    "Escada.Fonte4K"
+    "Escada.FatorPorCodec"
+    "Escada.VideoEmPe"
+    "Memoria.DashVp9Acima1080pNaoGuardaSegmentos"
+    "Aac.IdaEVoltaLc"
+    "Aac.IdaEVoltaHe"
+    "Audio.DuasFaixasNaEscadaHls"
+    "Audio.EmSincroniaComOVideo"
+    "Audio.CopiaQuandoCabe"
+    "Audio.DuasFaixasNoDash"
+    "Audio.FonteComOutroAudioAvisa"
     "Bench.H264Threads"
     "Bench.TodosCodecs"
     "Bench.Varredura"
@@ -500,6 +605,7 @@ foreach(caso
     "Plugins.UsaOPoolDoHost"
     "Plugins.NaoSaiEmUso"
     "Plugins.DescarregaEVolta"
+    "Plugins.AacVemDoRegistro"
     "GatewayMatriz.AlternaCodec"
     "GatewayMatriz.AlternaResolucaoEFps"
     "GatewayMatriz.AlternaEntrada"
@@ -533,7 +639,7 @@ set_target_properties(mod_duplicado PROPERTIES C_VISIBILITY_PRESET hidden)
 target_compile_definitions(mod_duplicado PRIVATE _GNU_SOURCE)
 
 add_dependencies(unittests mod_compartilhado mod_duplicado
-                 codec_h264 codec_h265 codec_vp9 codec_av1 codec_opus)
+                 codec_h264 codec_h265 codec_vp9 codec_av1 codec_opus codec_aac)
 
 foreach(caso
     "InstanciaEntreModulos.ModuloCompartilhadoUsaMesmoPool"
@@ -544,3 +650,26 @@ foreach(caso
   add_test(NAME ${caso} COMMAND unittests ${caso})
   set_tests_properties(${caso} PROPERTIES SKIP_RETURN_CODE 77)   # pulado aparece como Skipped, nao Passed
 endforeach()
+
+# ---- servidor inteiro: rotas e tela (test/servidor; RELEASE.html, item 2.4.3) ---------------
+#  Sobem uma copia do appservertester numa pasta de trabalho propria, com fontes geradas pelo
+#  prepbench --gera. O de tela precisa de Edge ou Chrome; sem navegador ele sai com 77 (Skipped).
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME Ferramentas.WebSocketCdp COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/test/servidor/test_ws_cdp.py)
+  add_test(NAME Ferramentas.FonteCortada COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/test/servidor/test_fonte_cortada.py)
+  add_test(NAME Servidor.Rotas COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/test/servidor/rotas.py
+           --bin ${CMAKE_BINARY_DIR} --trabalho ${CMAKE_BINARY_DIR}/servidor_rotas --porta 1311)
+  add_test(NAME Servidor.Tela COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/test/servidor/tela.py
+           --bin ${CMAKE_BINARY_DIR} --trabalho ${CMAKE_BINARY_DIR}/servidor_tela --porta 1312)
+  # sobem servidores: uma de cada vez, e sozinhas se o ctest rodar com -j
+  set_tests_properties(Servidor.Rotas Servidor.Tela PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900 RUN_SERIAL TRUE)
+  add_dependencies(unittests appservertester prepbench)
+endif()
+
+# Encerramento global isolado: nao invalida fixtures da suite no mesmo processo.
+add_executable(lifecycle_probe test/unittests/test_lifecycle.c test/unittests/ctest_core.c)
+target_compile_definitions(lifecycle_probe PRIVATE APPSERVER_LIFECYCLE_PROBE)
+target_link_libraries(lifecycle_probe PRIVATE appserver_lib)
+app_compat(lifecycle_probe)
+add_test(NAME Lifecycle.ShutdownGlobal COMMAND lifecycle_probe)

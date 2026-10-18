@@ -20,7 +20,9 @@
 #ifndef APPSERVER_NET_SERVIDOR_H
 #define APPSERVER_NET_SERVIDOR_H
 
-#include "../server_type.h"
+#include <stdbool.h>
+#include "xplatbase.h"
+#include "thread_pool.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -73,6 +75,8 @@ extern "C" {
 
     NetServidor* net_servidor_criar(const NetConfig* cfg, const NetProtocolo* proto, void* ctx_servidor);
     void         net_servidor_parar(NetServidor* s);    // fecha tudo e espera o reator sair
+    // After stopping and releasing protocol-held connections, waits for tasks/references and frees.
+    void         net_servidor_destruir(NetServidor* s);
     int          net_servidor_porta(NetServidor* s);
     int          net_servidor_conexoes(NetServidor* s);
 

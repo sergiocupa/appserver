@@ -10,7 +10,7 @@
 //                                   o fim do mem_leak_watch.log.
 //
 //  Por que consulta periodica e nao SSE: o painel quer UM numero a cada segundo, nao um
-//  fluxo de eventos. SSE nesta casa e para job longo com progresso (ver hls_controller);
+//  fluxo de eventos. SSE nesta casa e para job longo com progresso (ver video_controller);
 //  usar aqui seria segurar uma conexao por aba aberta para transmitir um snapshot.
 //
 //  AVISO 1 -- leak-scan e PERIGOSO num processo com xplatbase duplicado.
@@ -47,7 +47,7 @@ static void rota_em(Message* message, int idx, char* out, int out_size)
     if (out_size > 0) out[0] = 0;
     if (idx < 0 || idx >= message->Route.Count) return;
     StringX* s = (StringX*)message->Route.Items[idx];
-    int n = s->Length < out_size - 1 ? s->Length : out_size - 1;
+    int n = (int)(s->Length < out_size - 1 ? s->Length : out_size - 1);
     memcpy(out, s->Content, n);
     out[n] = 0;
 }

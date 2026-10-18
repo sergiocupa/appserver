@@ -1,4 +1,4 @@
-﻿//  MIT License – Modified for Mandatory Attribution
+//  MIT License – Modified for Mandatory Attribution
 //
 //  Copyright(c) 2025 Sergio Paludo
 //
@@ -16,8 +16,10 @@
 import { GetWebApiBaseAddress, SetWebApiBaseAddress } from './components/param/GlobalData.js';
 
 
-//SetWebApiBaseAddress("http://" + window.location.hostname);
-SetWebApiBaseAddress("http://localhost:1234");
+// Pagina servida: usa o mesmo servidor e a mesma porta, inclusive no login automatico.
+// O modo de arquivo local conserva o destino de exemplo documentado.
+SetWebApiBaseAddress(location.protocol === "http:" || location.protocol === "https:"
+    ? location.origin : "http://localhost:1234");
 
 
 function OnLoadWindow()

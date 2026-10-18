@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-    #include "../src/server_type.h"
+    #include "appserver_types.h"
 
 
 
@@ -50,7 +50,16 @@ extern "C" {
     // Sem XPLATBASE_API: com XPLATBASE_USE_SHARED ele vira __declspec(dllimport), ou seja,
     // declarava esta funcao como IMPORTADA da DLL do xplatbase -- e ela e definida aqui, numa
     // biblioteca estatica. O MSVC avisava (C4273, vinculo de dll inconsistente).
+    // bind_list belongs to the caller: release it after destroy/shutdown; do not mutate it while serving.
     AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList* bind_list);
+    // Para todos os servidores criados e libera o que eles usam. Estava so no .c: quem chamava
+    // caia na declaracao implicita (C4013), que no C assume retorno int.
+    void appserver_shutdown(void);
+    // Stop one instance, finish accepted jobs and release it. Jobs must cooperate with
+    // application cancellation before this call. Do not call from its own handlers/jobs.
+    void appserver_destroy(AppServerInfo* server);
+    int appserver_port(const AppServerInfo* server);
+    AppServerInfo* app_request_server(const Message* request);
 
     void app_add_receiver(FunctionBindList* list, const char* route, MessageMatchReceiverCalback function, bool with_callback);
     /* Rota LONGA: o handler pode demorar (processar video, esperar hardware, transmitir um

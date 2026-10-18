@@ -55,6 +55,10 @@ build.ninja
 Testing/
 # pasta de trabalho dos testes de pipeline e do gateway
 unittests_tmp/
+# pastas de trabalho dos testes de servidor inteiro (test/servidor: copia do servidor, fontes, perfil do navegador)
+/test/servidor/trabalho/
+/test/servidor/trabalho-tela/
+__pycache__/
 
 # ---- restos de ferramenta e do sistema -------------------------------------
 # dump do MSYS/Git Bash quando uma ferramenta morre

@@ -24,6 +24,7 @@
 #include "net_poll.h"
 #include "atomics.h"
 #include "memory_pool.h"
+#include "thread_wait.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,6 +169,10 @@ struct NetServidor
     ThreadPool*   Pool;
 
     xmutex_t      CmdLock;
+    bool          Finalizado;       // under CmdLock; no more reactor commands accepted
+    xmutex_t      VidaLock;
+    xcond_t       VidaCond;
+    int           ConexVivas;       // includes closed connections retained by protocol/tasks
     Cmd*          Cmds;  int NCmd, CapCmd;
     Cmd*          Proc;  int CapProc;       // lote em processamento (so o reator)
 
@@ -226,6 +231,10 @@ void net_soltar(NetConexao* c)
     fila_libera(c);
     thread_mutex_destroy_inline(&c->Lock);
     memop_free_raw(c);
+    thread_mutex_lock_inline(&s->VidaLock);
+    s->ConexVivas--;
+    thread_cond_signal_inline(&s->VidaCond);
+    thread_mutex_unlock_inline(&s->VidaLock);
 }
 
 // ---- comandos para o reator --------------------------------------------------------------
@@ -234,6 +243,7 @@ static void posta(NetServidor* s, NetConexao* c, int tipo)
 {
     net_segurar(c);   // o comando segura a conexao ate ser processado
     thread_mutex_lock_inline(&s->CmdLock);
+    if (s->Finalizado) { thread_mutex_unlock_inline(&s->CmdLock); net_soltar(c); return; }
     if (s->NCmd == s->CapCmd)
     {
         int cap = s->CapCmd ? s->CapCmd * 2 : 256;
@@ -244,8 +254,9 @@ static void posta(NetServidor* s, NetConexao* c, int tipo)
     s->Cmds[s->NCmd].C = c;
     s->Cmds[s->NCmd].Tipo = tipo;
     s->NCmd++;
-    thread_mutex_unlock_inline(&s->CmdLock);
+    // Wake under the lock: destruction cannot free Poll between enqueue and wake.
     net_poll_acordar(s->Poll);
+    thread_mutex_unlock_inline(&s->CmdLock);
 }
 
 // ---- acessores ---------------------------------------------------------------------------
@@ -535,7 +546,7 @@ static void reavalia(NetServidor* s, NetConexao* c)
     if (c->Encerrada) return;
     thread_mutex_lock_inline(&c->Lock);
     int r = ESC_OK;
-    if (c->Fechada) r = ESC_ERRO;
+    if (c->Fechada || c->FechaPedido) r = ESC_ERRO;
     else if (!c->Escoando) r = escoa_locked(c, agora_us() + NET_VOLTA_US, false);   // tarefa de envio rodando: ela escoa
     if (r == ESC_ERRO) c->FechaPedido = true;
     bool envia_fora = r == ESC_ORCAMENTO;   // muito a mandar: o resto vai para uma tarefa
@@ -721,6 +732,9 @@ static void aceita(NetServidor* s)
         NetConexao* c = (NetConexao*)memop_calloc_raw(1, sizeof(NetConexao));
         if (!c) { closesocket(k); continue; }
         c->Srv = s; c->S = k; c->Id = (int)k;
+        thread_mutex_lock_inline(&s->VidaLock);
+        s->ConexVivas++;
+        thread_mutex_unlock_inline(&s->VidaLock);
         thread_mutex_init_inline(&c->Lock);
         atomic_set_inline(&c->Refs, 1);   // a do reator
         endereco(&a, c->Remoto, sizeof(c->Remoto));
@@ -949,10 +963,33 @@ static xthread_result_t reator(void* arg)
         libera_mortas(s);
     }
 
-    // parada: fecha tudo
-    closesocket(s->Escuta);
-    processa_comandos(s);
-    while (s->Lista) encerra(s, s->Lista);
+    // Stop accepts first. A protocol callback must never race AoFechar: wait for each
+    // read/send task before closing its socket. Long handlers retain the closed connection.
+    closesocket(s->Escuta); s->Escuta = INVALID_SOCKET;
+    while (s->Lista)
+    {
+        processa_comandos(s);
+        for (NetConexao* c = s->Lista; c; )
+        {
+            NetConexao* prox = c->Prox;
+            thread_mutex_lock_inline(&c->Lock);
+            c->FechaPedido = true;
+            bool espera = c->Estado == EST_TAREFA || c->Escoando;
+            thread_mutex_unlock_inline(&c->Lock);
+            if (!espera) encerra(s, c);
+            else if (c->Interesse) { net_poll_definir(s->Poll, c->S, 0, c); c->Interesse = 0; }
+            c = prox;
+        }
+        libera_mortas(s);
+        if (s->Lista) net_poll_esperar(s->Poll, ev, 256, 20);
+    }
+    // A late continuation can still own a connection. It no longer needs a reactor;
+    // commands after this point are discarded while its own reference keeps Srv alive.
+    thread_mutex_lock_inline(&s->CmdLock);
+    s->Finalizado = true;
+    int pendentes = s->NCmd; s->NCmd = 0;
+    thread_mutex_unlock_inline(&s->CmdLock);
+    for (int i = 0; i < pendentes; i++) net_soltar(s->Cmds[i].C);
     libera_mortas(s);
     return (xthread_result_t)0;
 }
@@ -977,27 +1014,30 @@ NetServidor* net_servidor_criar(const NetConfig* cfg, const NetProtocolo* proto,
     s->PrazoVarre = NET_SEM_PRAZO;
     s->PrazoTick  = NET_SEM_PRAZO;
     thread_mutex_init_inline(&s->CmdLock);
+    thread_mutex_init_inline(&s->VidaLock);
+    thread_cond_init_inline(&s->VidaCond);
+    s->Escuta = INVALID_SOCKET;
     s->BufInline = (char*)memop_alloc_raw(NET_LER_BLOCO);
     {
         const char* d = getenv("APPSERVER_DEBUG_REATOR");
         s->Debug = d && d[0] == '1';
     }
-    if (!s->BufInline) { memop_free_raw(s); return 0; }
+    if (!s->BufInline) goto falhou;
 
     s->Escuta = socket(AF_INET, SOCK_STREAM, 0);
-    if (s->Escuta == INVALID_SOCKET) { printf("Erro ao criar o socket. Codigo: %d\n", WSAGetLastError()); memop_free_raw(s); return 0; }
+    if (s->Escuta == INVALID_SOCKET) { printf("Erro ao criar o socket. Codigo: %d\n", WSAGetLastError()); goto falhou; }
     net_set_listen_reuse(s->Escuta);
     struct sockaddr_in a; memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET; a.sin_addr.s_addr = INADDR_ANY; a.sin_port = htons((unsigned short)cfg->Porta);
     if (bind(s->Escuta, (struct sockaddr*)&a, sizeof(a)) == SOCKET_ERROR)
     {
         printf("Erro no bind da porta para servidor. Porta: %d. Codigo: %d\n", cfg->Porta, WSAGetLastError());
-        closesocket(s->Escuta); memop_free_raw(s); return 0;
+        goto falhou;
     }
     if (listen(s->Escuta, SOMAXCONN) == SOCKET_ERROR)
     {
         printf("Erro ao colocar em escuta. Codigo: %d\n", WSAGetLastError());
-        closesocket(s->Escuta); memop_free_raw(s); return 0;
+        goto falhou;
     }
     socklen_t al = sizeof(a);
     getsockname(s->Escuta, (struct sockaddr*)&a, &al);
@@ -1005,13 +1045,22 @@ NetServidor* net_servidor_criar(const NetConfig* cfg, const NetProtocolo* proto,
     net_set_nonblocking(s->Escuta, 1);
 
     s->Poll = net_poll_criar();
-    if (!s->Poll) { closesocket(s->Escuta); memop_free_raw(s); return 0; }
+    if (!s->Poll) { goto falhou; }
     net_poll_definir(s->Poll, s->Escuta, NET_POLL_LER, &g_marca_escuta);
 
     int st = 0;
     s->Reator = thread_create(reator, s, &st);
-    if (!s->Reator) { net_poll_destruir(s->Poll); closesocket(s->Escuta); memop_free_raw(s); return 0; }
+    if (!s->Reator) goto falhou;
     return s;
+falhou:
+    if (s->Poll) net_poll_destruir(s->Poll);
+    if (s->Escuta != INVALID_SOCKET) closesocket(s->Escuta);
+    memop_free_raw(s->BufInline);
+    thread_cond_destroy_inline(&s->VidaCond);
+    thread_mutex_destroy_inline(&s->VidaLock);
+    thread_mutex_destroy_inline(&s->CmdLock);
+    memop_free_raw(s);
+    return 0;
 }
 
 void net_servidor_parar(NetServidor* s)
@@ -1020,6 +1069,20 @@ void net_servidor_parar(NetServidor* s)
     s->Parar = 1;
     net_poll_acordar(s->Poll);
     thread_join(&s->Reator);
-    // A struct fica: tarefas que ainda estejam no pool vao postar comandos nela. So o poll
-    // e liberado quando nao ha mais conexao viva.
+    // Protocol-held references can outlive the reactor; destroy after releasing them.
+}
+
+void net_servidor_destruir(NetServidor* s)
+{
+    if (!s) return;
+    net_servidor_parar(s);
+    thread_mutex_lock_inline(&s->VidaLock);
+    while (s->ConexVivas != 0) thread_cond_wait_inline(&s->VidaCond, &s->VidaLock);
+    thread_mutex_unlock_inline(&s->VidaLock);
+    net_poll_destruir(s->Poll);
+    memop_free_raw(s->Cmds); memop_free_raw(s->Proc); memop_free_raw(s->BufInline);
+    thread_cond_destroy_inline(&s->VidaCond);
+    thread_mutex_destroy_inline(&s->VidaLock);
+    thread_mutex_destroy_inline(&s->CmdLock);
+    memop_free_raw(s);
 }

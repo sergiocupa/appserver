@@ -14,33 +14,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 SCOPE OF THIS LICENSE — THIRD-PARTY CODE
 ================================================================================
 
-The license above applies ONLY to the code written for this project.
+The license above applies only to code written for this project. Third-party
+source, headers and binaries retain their respective licenses and copyrights.
 
-This repository also redistributes third-party source code, each under its own
-license, held by its own copyright owners. Those files are NOT covered by the
-license above and are NOT sublicensed by it. Nothing in this file grants any
-right over them beyond what their own licenses grant.
+See THIRD-PARTY-NOTICES for the complete included license and patent texts.
+The collection includes OpenH264, x265, libde265, libvpx, libyuv, Opus, dav1d,
+SVT-AV1, FDK-AAC, their supplied support notices, SDL2 used in a desktop test,
+and the web-player libraries hls.js and dash.js.
 
-The third-party code lives in these directories, each with its own license file:
+OpenH264 and libde265 directories contain Windows DLLs as well as headers and
+linking files. x265 source headers specify GPL version 2 or later; libde265
+headers specify LGPL version 3 or later. Their full original texts and all
+other component terms are retained in their source directories and reproduced
+in THIRD-PARTY-NOTICES. FDK-AAC and SVT-AV1 have separate patent-related terms.
 
-    codecs/x265/           GPL v2         see codecs/x265/COPYING
-    codecs/libvpx (vpx/)   BSD 3-clause   see codecs/vpx/LICENSE
-    codecs/opus/           BSD 3-clause   see codecs/opus/COPYING
-    codecs/dav1d/          BSD 2-clause   see codecs/dav1d/COPYING
-    codecs/svtav1/         BSD 3-Clause Clear + AOM patent license
-                                          see codecs/svtav1/LICENSE.md
-    codecs/openh264/       BSD 2-clause   see codecs/openh264/LICENSE
-                                          (headers and export files only)
-    codecs/libde265/       LGPL v3        see codecs/libde265/COPYING
-                                          (headers only)
-    test/H26XDesktopRendererTest/deps/sdl2/   zlib           see test/H26XDesktopRendererTest/deps/sdl2/LICENSE.txt
-                                          (headers only)
-
-IMPORTANT — x265 is licensed under the GNU General Public License v2. Linking it
-into a program makes the combined work subject to the GPL. In this project x265
-is confined to a single loadable module (codec_h265_plugin); the rest of the
-program neither links nor references it. Distributing a build WITHOUT that module
-does not distribute the combined work. If you intend to ship that module, review
-the GPL terms, or obtain a commercial x265 license from MulticoreWare.
-
-See THIRD-PARTY-NOTICES.md for the full attribution list.
+No licensing exception is asserted merely because a library uses a plugin.
+This notice does not determine what objects a particular binary incorporates
+or replace any source-availability, relinking or other license conditions.

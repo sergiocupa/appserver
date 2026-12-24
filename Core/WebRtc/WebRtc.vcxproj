@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals"><VCProjectVersion>18.0</VCProjectVersion><ProjectGuid>{5EB57C00-0000-4000-8000-0000000057C0}</ProjectGuid>
+    <RootNamespace>WebRtc</RootNamespace><WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- Sem a integracao global do vcpkg desta maquina: ela poe os cabecalhos dela no caminho
+         (um <openssl/...> do vcpkg trocaria a BoringSSL em silencio) e roda um script apos o link. -->
+    <VcpkgEnabled>false</VcpkgEnabled></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType><UseDebugLibraries>true</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>MultiByte</CharacterSet></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>MultiByte</CharacterSet></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <!-- Saida deterministica: Core\WebRtc\x64\<Config>\WebRtc.lib (o projeto de teste procura aqui). -->
+    <OutDir>$(ProjectDir)x64\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)x64\$(Configuration)\obj\</IntDir>
+    <BoringSslDir>$(ProjectDir)third_party\boringssl\</BoringSslDir>
+    <XplatbaseDir>$(ProjectDir)..\..\Libs\xplatbase\Xplatbase\Xplatbase\</XplatbaseDir>
+    <!-- Cabecalhos de terceiros como EXTERNOS: os avisos deles nao se misturam aos nossos (/W4). -->
+    <ExternalIncludePath>$(XplatbaseDir)include;$(XplatbaseDir)src;$(BoringSslDir)include;$(ExternalIncludePath)</ExternalIncludePath>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <!-- Includes sempre com a camada no caminho ("base/wrtc_base.h"): a raiz do projeto basta.
+           A BoringSSL esta no caminho, mas so crypto/ pode inclui-la (Arquitetura.CamadasWebRtc). -->
+      <AdditionalIncludeDirectories>$(ProjectDir)</AdditionalIncludeDirectories>
+      <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
+      <!-- C4201: struct/union sem nome nos cabecalhos do xplatbase; C4324: preenchimento por alinhamento. -->
+      <DisableSpecificWarnings>4201;4324</DisableSpecificWarnings>
+    </ClCompile>
+    <Lib>
+      <!-- A BoringSSL da mesma configuracao entra DENTRO do WebRtc.lib: quem usa liga uma lib so.
+           Release = /MD e Debug = /MDd, casando com o runtime dos projetos (misturar da LNK2038). -->
+      <AdditionalDependencies>$(BoringSslDir)lib\win-x64\$(Configuration)\crypto.lib;$(BoringSslDir)lib\win-x64\$(Configuration)\ssl.lib</AdditionalDependencies>
+    </Lib>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
+      <PreprocessorDefinitions>XPLATBASE_USE_SHARED;_DEBUG;WIN32;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <PreprocessorDefinitions>XPLATBASE_USE_SHARED;NDEBUG;WIN32;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <!-- Camadas: as pastas do projeto sao as do disco e a dependencia tem mao unica (nivel menor).
+         0 base   1 cripto   2 stun sdp rtp sctp   3 turn dtls srtp midia datachannel   4 ice motor   5 conexao direto -->
+  <!-- base/ (0): tipos, erros, bytes, CRC, relogio, temporizadores, sockets. -->
+  <ItemGroup>
+    <ClInclude Include="base\wrtc_base.h" />
+    <ClCompile Include="base\wrtc_base.c" />
+    <ClInclude Include="base\wrtc_bytes.h" />
+    <ClCompile Include="base\wrtc_bytes.c" />
+    <ClInclude Include="base\wrtc_log.h" />
+    <ClCompile Include="base\wrtc_log.c" />
+    <ClInclude Include="base\wrtc_crc.h" />
+    <ClCompile Include="base\wrtc_crc.c" />
+    <ClInclude Include="base\wrtc_seq.h" />
+    <ClCompile Include="base\wrtc_seq.c" />
+    <ClInclude Include="base\wrtc_time.h" />
+    <ClCompile Include="base\wrtc_time.c" />
+    <ClInclude Include="base\wrtc_timer.h" />
+    <ClCompile Include="base\wrtc_timer.c" />
+    <ClInclude Include="base\wrtc_udp.h" />
+    <ClCompile Include="base\wrtc_udp.c" />
+    <ClInclude Include="base\wrtc_net_os.h" />
+    <ClInclude Include="base\wrtc_tcp.h" />
+    <ClCompile Include="base\wrtc_tcp.c" />
+  </ItemGroup>
+  <!-- crypto/ (1): o unico ponto com a BoringSSL. -->
+  <ItemGroup>
+    <ClInclude Include="crypto\wrtc_crypto.h" />
+    <ClInclude Include="crypto\wrtc_crypto_internal.h" />
+    <ClCompile Include="crypto\wrtc_crypto.c" />
+    <ClInclude Include="crypto\wrtc_dtls_engine.h" />
+    <ClCompile Include="crypto\wrtc_dtls_engine.c" />
+    <ClInclude Include="crypto\wrtc_tls.h" />
+    <ClCompile Include="crypto\wrtc_tls.c" />
+  </ItemGroup>
+  <!-- stun/ (2): mensagens STUN (ICE e TURN usam). -->
+  <ItemGroup>
+    <ClInclude Include="stun\wrtc_stun.h" />
+    <ClCompile Include="stun\wrtc_stun.c" />
+  </ItemGroup>
+  <!-- turn/ (3): cliente TURN (relay), sem I/O proprio. -->
+  <ItemGroup>
+    <ClInclude Include="turn\wrtc_turn.h" />
+    <ClCompile Include="turn\wrtc_turn.c" />
+  </ItemGroup>
+  <!-- dtls/ (3): DTLS-SRTP do WebRTC (papel, impressao digital, chaves SRTP), sobre o motor da crypto/. -->
+  <ItemGroup>
+    <ClInclude Include="dtls\wrtc_dtls.h" />
+    <ClCompile Include="dtls\wrtc_dtls.c" />
+  </ItemGroup>
+  <!-- srtp/ (3): SRTP e SRTCP (AES-CM-HMAC-SHA1-80 e AES-GCM), sobre a crypto/. -->
+  <ItemGroup>
+    <ClInclude Include="srtp\wrtc_srtp.h" />
+    <ClCompile Include="srtp\wrtc_srtp.c" />
+    <ClInclude Include="srtp\wrtc_protection.h" />
+    <ClCompile Include="srtp\wrtc_protection.c" />
+  </ItemGroup>
+  <!-- ice/ (4): agente ICE completo, sem I/O proprio. -->
+  <ItemGroup>
+    <ClInclude Include="ice\wrtc_ice.h" />
+    <ClCompile Include="ice\wrtc_ice.c" />
+  </ItemGroup>
+  <!-- rtp/ (2): pacote RTP com extensoes e RTCP composto com o feedback do WebRTC. -->
+  <ItemGroup>
+    <ClInclude Include="rtp\wrtc_rtp.h" />
+    <ClCompile Include="rtp\wrtc_rtp.c" />
+    <ClInclude Include="rtp\wrtc_rtp_crc.h" />
+    <ClCompile Include="rtp\wrtc_rtp_crc.c" />
+    <ClInclude Include="rtp\wrtc_rtcp.h" />
+    <ClCompile Include="rtp\wrtc_rtcp.c" />
+  </ItemGroup>
+  <!-- media/ (3): formatos de carga RTP (H.264, H.265, VP8, VP9, AV1, Opus, G.711). -->
+  <ItemGroup>
+    <ClInclude Include="media\wrtc_format.h" />
+    <ClCompile Include="media\wrtc_format.c" />
+    <ClInclude Include="media\formats\wrtc_fmt_internal.h" />
+    <ClCompile Include="media\formats\wrtc_fmt_nal.c" />
+    <ClCompile Include="media\formats\wrtc_fmt_vpx.c" />
+    <ClCompile Include="media\formats\wrtc_fmt_av1.c" />
+    <ClCompile Include="media\formats\wrtc_fmt_object.c" />
+    <ClInclude Include="media\fec\wrtc_fec.h" />
+    <ClCompile Include="media\fec\wrtc_fec.c" />
+    <ClInclude Include="media\wrtc_stats.h" />
+    <ClCompile Include="media\wrtc_stats.c" />
+    <ClInclude Include="media\wrtc_sync.h" />
+    <ClCompile Include="media\wrtc_sync.c" />
+    <ClInclude Include="media\wrtc_pacer.h" />
+    <ClCompile Include="media\wrtc_pacer.c" />
+    <ClInclude Include="media\wrtc_sender.h" />
+    <ClCompile Include="media\wrtc_sender.c" />
+    <ClInclude Include="media\wrtc_receiver.h" />
+    <ClCompile Include="media\wrtc_receiver.c" />
+    <ClInclude Include="media\congestion\wrtc_twcc.h" />
+    <ClCompile Include="media\congestion\wrtc_twcc.c" />
+    <ClInclude Include="media\congestion\wrtc_rate_control.h" />
+    <ClCompile Include="media\congestion\wrtc_rate_control.c" />
+  </ItemGroup>
+  <!-- sctp/ (2): SCTP sobre DTLS (RFC 9260, 8261, 3758, 6525). -->
+  <ItemGroup>
+    <ClInclude Include="sctp\wrtc_sctp.h" />
+    <ClCompile Include="sctp\wrtc_sctp.c" />
+  </ItemGroup>
+  <!-- datachannel/ (3): canais de dados do WebRTC e o DCEP (RFC 8831, 8832), sobre o sctp/. -->
+  <ItemGroup>
+    <ClInclude Include="datachannel\wrtc_datachannel.h" />
+    <ClCompile Include="datachannel\wrtc_datachannel.c" />
+  </ItemGroup>
+  <!-- engine/ (4): thread de rede, tarefas no pool e fila de eventos, para as sessoes de cima. -->
+  <ItemGroup>
+    <ClInclude Include="engine\wrtc_engine.h" />
+    <ClInclude Include="engine\wrtc_engine_peer.h" />
+    <ClCompile Include="engine\wrtc_engine.c" />
+  </ItemGroup>
+  <!-- direct/ (5): sessao RTP direta com apps (fase 6), sem as camadas do WebRTC. -->
+  <ItemGroup>
+    <ClInclude Include="direct\wrtc_direct_msg.h" />
+    <ClCompile Include="direct\wrtc_direct_msg.c" />
+    <ClInclude Include="direct\wrtc_direct.h" />
+    <ClInclude Include="direct\wrtc_direct_diag.h" />
+    <ClCompile Include="direct\wrtc_direct.c" />
+    <ClInclude Include="direct\wrtc_stream_client.h" />
+    <ClCompile Include="direct\wrtc_stream_client.c" />
+  </ItemGroup>
+  <!-- connection/ (5): a conexao WebRTC (negociacao, separacao dos pacotes, API em C). -->
+  <ItemGroup>
+    <ClInclude Include="connection\wrtc_negotiation.h" />
+    <ClCompile Include="connection\wrtc_negotiation.c" />
+    <ClInclude Include="connection\wrtc_mux.h" />
+    <ClCompile Include="connection\wrtc_mux.c" />
+    <ClInclude Include="connection\wrtc_connection.h" />
+    <ClInclude Include="connection\wrtc_connection_diag.h" />
+    <ClCompile Include="connection\wrtc_connection.c" />
+  </ItemGroup>
+  <!-- sdp/ (2): leitura e escrita do SDP do WebRTC. -->
+  <ItemGroup>
+    <ClInclude Include="sdp\wrtc_sdp.h" />
+    <ClCompile Include="sdp\wrtc_sdp.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="third_party\boringssl\VERSION.txt" />
+    <None Include="CMakeLists.txt" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

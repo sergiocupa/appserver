@@ -1,7 +1,7 @@
 // Real loopback lifecycle tests. No server/client implementation types are visible here.
-#include "../../appserver/src/utils/net_compat.h"
-#include "../../appserver/include/appserver.h"
-#include "testes.h"
+#include "../../Core/HttpServer/src/utils/net_compat.h"
+#include "../../Core/HttpServer/include/appserver.h"
+#include "tests.h"
 #include "atomics.h"
 #include <stdio.h>
 #include <string.h>
@@ -17,14 +17,14 @@ static Element* life_ping(Message* m)
     m->Response = message_response_create_text(HTTP_STATUS_OK, "lifecycle-ok");
     return 0;
 }
-static Element* life_subscribe(Message* m) { app_assinar(m, "lifecycle"); return 0; }
+static Element* life_subscribe(Message* m) { app_subscribe(m, "lifecycle"); return 0; }
 static xatomic_int life_started, life_finished;
 static void life_job(AppJob* job, void* arg)
 {
     (void)arg;
     atomic_set_inline(&life_started, 1);
     pause_ms(80);
-    app_job_publicar(job, 0, "finished");
+    app_job_publish(job, 0, "finished");
     atomic_set_inline(&life_finished, 1);
 }
 static FunctionBindList* life_routes(void)
@@ -59,7 +59,7 @@ static int life_request(SOCKET k, const char* path, char* out, int cap)
     return 0;
 }
 
-void teste_lifecycle_destroy_e_reinicio(TestResult* r)
+void test_destroy_and_restart(TestResult* r)
 {
     t_start(r);
     AppServerConfig c = appserver_config_default(); c.Port = 0; c.Prefix = "api"; c.LogRequests = false;
@@ -70,7 +70,7 @@ void teste_lifecycle_destroy_e_reinicio(TestResult* r)
     SOCKET k = life_connect(port); char b[1024];
     T_ASSERT(r, k != INVALID_SOCKET && life_request(k, "events", b, sizeof(b)), "SSE did not open");
     atomic_set_inline(&life_started, 0); atomic_set_inline(&life_finished, 0);
-    T_ASSERT(r, app_job_iniciar(s, "lifecycle", life_job, 0, 0), "job rejected");
+    T_ASSERT(r, app_job_start(s, "lifecycle", life_job, 0, 0), "job rejected");
     for (int i = 0; i < 1000 && !atomic_get_inline(&life_started); i++) pause_ms(1);
     T_ASSERT(r, atomic_get_inline(&life_started), "accepted job did not start");
     appserver_destroy(s);
@@ -110,9 +110,9 @@ static void life_global_shutdown(TestResult* r)
     T_ASSERT(r, ka != INVALID_SOCKET && kb != INVALID_SOCKET, "connect failed");
     T_ASSERT(r, life_request(ka, "ping", bytes, sizeof(bytes)), "normal request failed");
     T_ASSERT(r, life_request(kb, "events", bytes, sizeof(bytes)), "subscription failed");
-    app_publicar(sb, "lifecycle", "progress", "retained");
+    app_publish(sb, "lifecycle", "progress", "retained");
     atomic_set_inline(&life_started, 0); atomic_set_inline(&life_finished, 0);
-    T_ASSERT(r, app_job_iniciar(sb, "lifecycle", life_job, 0, 0), "job rejected");
+    T_ASSERT(r, app_job_start(sb, "lifecycle", life_job, 0, 0), "job rejected");
     appserver_shutdown();
     T_ASSERT(r, atomic_get_inline(&life_finished), "shutdown did not finish the accepted job");
     int na; do { na = recv(ka, bytes, sizeof(bytes), 0); } while (na > 0);
@@ -137,7 +137,7 @@ int main(void)
     TestResult r;
     life_global_shutdown(&r);
     if (!r.ok) { fprintf(stderr, "%s\n", r.msg); return 1; }
-    teste_lifecycle_destroy_e_reinicio(&r);
+    test_destroy_and_restart(&r);
     appserver_shutdown();
     if (!r.ok) { fprintf(stderr, "%s\n", r.msg); return 1; }
     puts("lifecycle shutdown/restart: passed");

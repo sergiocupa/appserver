@@ -2,7 +2,7 @@
 //
 //  A LOGICA de todo teste vive em arquivos .c, compilados como C, iguais as bibliotecas que
 //  eles testam -- mesmos tipos, mesmas convencoes, acesso direto as funcoes internas.
-//  O unico C++ do projeto e o registro (registro.cpp): uma linha por teste, sem logica,
+//  O unico C++ do projeto e o registro (registry.cpp): uma linha por teste, sem logica,
 //  so para o Gerenciador de Testes do Visual Studio listar caso a caso.
 //
 //  Um teste e uma funcao 'void f(TestResult*)'. Ela comeca chamando t_start e usa T_ASSERT;
@@ -27,6 +27,15 @@ void t_failf(TestResult* r, const char* file, int line, const char* fmt, ...);
 // saber, olhando o verde, o que de fato foi exercitado. T_SKIP diz.
 void t_skipf(TestResult* r, const char* fmt, ...);
 #define T_SKIP(r, ...) do { t_skipf((r), __VA_ARGS__); return; } while (0)
+
+// Pasta de trabalho de um grupo de testes ('sub' = "sessoes", "video", ...; "" = a raiz).
+// No Visual Studio os casos rodam em serie num processo so: "unittests_tmp/<sub>", como sempre.
+// No CTest cada caso e um processo, e eles rodam juntos (-j): depois de t_tmp_por_processo()
+// a pasta e "unittests_tmp/p<pid>/<sub>", para dois casos nao gravarem nem apagarem os
+// arquivos um do outro (Sessao e Mp4Ruim reprovavam assim). O ponteiro vale ate o fim.
+const char* t_tmp(const char* sub);
+void        t_tmp_per_process(void);
+const char* t_tmp_root(void);
 
 // Sempre com mensagem: quando falha, ela e a unica coisa que o Gerenciador mostra.
 #define T_ASSERT(r, cond, ...)                                  \

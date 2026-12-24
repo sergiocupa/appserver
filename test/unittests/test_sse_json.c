@@ -1,23 +1,23 @@
 //  Texto dos eventos para a pagina (RELEASE.html, item 2.1.6).
 //
 //  O processamento avisa a pagina por eventos SSE em JSON, montados em
-//  test/appservertester/sse_json.c. Mensagem de erro com aspas ou barra invertida (um caminho
+//  Core/appserver/src/media/sse_json.c. Mensagem de erro com aspas ou barra invertida (um caminho
 //  do Windows, por exemplo) nao pode quebrar o JSON -- a pagina perde o evento e fica esperando
 //  para sempre --, e texto maior que o buffer nao pode derrubar o processo: o sprintf_s nao
 //  trunca, ele aborta.
 
-#include "testes.h"
-#include "sse_json.h"
+#include "tests.h"
+#include "media/sse_json.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 // ---- validador minimo de JSON --------------------------------------------------------------
 
-static const char* espaco(const char* p) { while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++; return p; }
-static const char* valor(const char* p, int prof);
+static const char* space(const char* p) { while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++; return p; }
+static const char* value(const char* p, int prof);
 
-static const char* texto(const char* p)
+static const char* text(const char* p)
 {
     if (*p != '"') return 0;
     for (p++; *p; p++)
@@ -35,7 +35,7 @@ static const char* texto(const char* p)
     return 0;
 }
 
-static const char* numero(const char* p)
+static const char* number(const char* p)
 {
     const char* q = p;
     if (*q == '-') q++;
@@ -44,42 +44,42 @@ static const char* numero(const char* p)
     return q;
 }
 
-static const char* valor(const char* p, int prof)
+static const char* value(const char* p, int prof)
 {
-    p = espaco(p);
+    p = space(p);
     if (prof > 32) return 0;
-    if (*p == '"') return texto(p);
+    if (*p == '"') return text(p);
     if (*p == '{' || *p == '[')
     {
-        char fim = *p == '{' ? '}' : ']'; int obj = *p == '{';
-        p = espaco(p + 1);
-        if (*p == fim) return p + 1;
+        char end = *p == '{' ? '}' : ']'; int obj = *p == '{';
+        p = space(p + 1);
+        if (*p == end) return p + 1;
         for (;;)
         {
-            if (obj) { p = texto(espaco(p)); if (!p) return 0; p = espaco(p); if (*p != ':') return 0; p++; }
-            p = valor(p, prof + 1); if (!p) return 0;
-            p = espaco(p);
+            if (obj) { p = text(space(p)); if (!p) return 0; p = space(p); if (*p != ':') return 0; p++; }
+            p = value(p, prof + 1); if (!p) return 0;
+            p = space(p);
             if (*p == ',') { p++; continue; }
-            if (*p == fim) return p + 1;
+            if (*p == end) return p + 1;
             return 0;
         }
     }
     if (!strncmp(p, "true", 4)) return p + 4;
     if (!strncmp(p, "false", 5)) return p + 5;
     if (!strncmp(p, "null", 4)) return p + 4;
-    return numero(p);
+    return number(p);
 }
 
-static int json_valido(const char* s) { const char* p = valor(s, 0); return p && *espaco(p) == 0; }
+static int json_valid(const char* s) { const char* p = value(s, 0); return p && *space(p) == 0; }
 
 // Valor do campo "chave" (string), desfeito o escape, em out. 1 = achou.
-static int campo(const char* json, const char* chave, char* out, size_t cap)
+static int field(const char* json, const char* key, char* out, size_t cap)
 {
-    char padrao[64]; const char* p; size_t o = 0;
-    snprintf(padrao, sizeof(padrao), "\"%s\":\"", chave);
-    p = strstr(json, padrao);
+    char default_value[64]; const char* p; size_t o = 0;
+    snprintf(default_value, sizeof(default_value), "\"%s\":\"", key);
+    p = strstr(json, default_value);
     if (!p) return 0;
-    for (p += strlen(padrao); *p && *p != '"' && o + 1 < cap; p++)
+    for (p += strlen(default_value); *p && *p != '"' && o + 1 < cap; p++)
     {
         if (*p != '\\') { out[o++] = *p; continue; }
         p++;
@@ -103,60 +103,60 @@ static int campo(const char* json, const char* chave, char* out, size_t cap)
 static void run_hls(FragRun* run)
 {
     memset(run, 0, sizeof(*run));
-    run->SessionId = "sessao1"; run->Output = FRAG_OUT_HLS; run->Codec = ""; run->Ext = "";
+    run->SessionId = "session1"; run->Output = FRAG_OUT_HLS; run->Codec = ""; run->Ext = "";
     run->Duration = 6.0; run->SegmentMs = 5000; run->Elapsed = 1.5;
-    run->Url = "/hls/sessao1/master.m3u8"; run->DashUrl = "/hls/sessao1/master.mpd";
+    run->Url = "/hls/session1/master.m3u8"; run->DashUrl = "/hls/session1/master.mpd";
 }
 
-static int monta(const FragRun* run, int tipo, const char* nome, const char* msg, SseTracks* pistas, char* out, size_t cap)
+static int build(const FragRun* run, int type, const char* name, const char* msg, SseTracks* tracks, char* out, size_t cap)
 {
     GwEvent e; char slot[96];
-    memset(&e, 0, sizeof(e)); e.Kind = tipo; e.Name = nome; e.Message = msg; e.Width = 640; e.Height = 360; e.Bandwidth = 800000; e.Progress = 0.5;
-    return sse_json_evento(run, &e, pistas, out, cap, slot, sizeof(slot));
+    memset(&e, 0, sizeof(e)); e.Kind = type; e.Name = name; e.Message = msg; e.Width = 640; e.Height = 360; e.Bandwidth = 800000; e.Progress = 0.5;
+    return sse_json_event(run, &e, tracks, out, cap, slot, sizeof(slot));
 }
 
-// ---- SseJson.TextoComAspasEControles ---------------------------------------------------------
-void teste_sse_json_texto_com_aspas_e_controles(TestResult* r)
+// ---- SseJson.TextWithQuotesAndControls ---------------------------------------------------------
+void test_text_with_quotes_and_controls(TestResult* r)
 {
-    static const char* MSG = "nao gravou o corpo em 'E:\\uploads\\\"meu\" video.mp4'\n\tlinha 2\x01 fim";
-    static const char* NOME = "pista \"A\"";
-    FragRun run; SseTracks pistas; char out[4096], volta[512]; int tipos[3] = { GW_EV_ERROR, GW_EV_CANCELLED, GW_EV_TRACK_START }, i;
-    const char* nomes[3] = { "erro", "cancelado", "inicio de pista" };
+    static const char* MSG = "did not write the body to 'E:\\uploads\\\"my\" video.mp4'\n\tline 2\x01 end";
+    static const char* NAME = "track \"A\"";
+    FragRun run; SseTracks tracks; char out[4096], turn[512]; int types[3] = { GW_EV_ERROR, GW_EV_CANCELLED, GW_EV_TRACK_START }, i;
+    const char* nomes[3] = { "error", "cancelled", "track start" };
 
     t_start(r);
-    run_hls(&run); memset(&pistas, 0, sizeof(pistas));
+    run_hls(&run); memset(&tracks, 0, sizeof(tracks));
     for (i = 0; i < 3; i++)
     {
-        int como = monta(&run, tipos[i], "180p", MSG, &pistas, out, sizeof(out));
-        T_ASSERT(r, como == 1, "o evento de %s nao foi montado", nomes[i]);
-        T_ASSERT(r, json_valido(out), "o evento de %s com aspas, barra invertida e controles virou JSON invalido: %s", nomes[i], out);
-        T_ASSERT(r, campo(out, tipos[i] == GW_EV_TRACK_START ? "encoder" : "message", volta, sizeof(volta)) && strcmp(volta, MSG) == 0,
-                 "o texto do evento de %s nao volta igual depois do escape: \"%s\"", nomes[i], volta);
+        int como = build(&run, types[i], "180p", MSG, &tracks, out, sizeof(out));
+        T_ASSERT(r, como == 1, "the %s event was not built", nomes[i]);
+        T_ASSERT(r, json_valid(out), "the %s event with quotes, backslash and controls became invalid JSON: %s", nomes[i], out);
+        T_ASSERT(r, field(out, types[i] == GW_EV_TRACK_START ? "encoder" : "message", turn, sizeof(turn)) && strcmp(turn, MSG) == 0,
+                 "the text of the %s event does not come back the same after escaping: \"%s\"", nomes[i], turn);
     }
     // nome de pista com aspas: no fim da pista e na lista do "done"
-    T_ASSERT(r, monta(&run, GW_EV_TRACK_DONE, NOME, 0, &pistas, out, sizeof(out)) == 1 && json_valido(out), "fim de pista com aspas no nome virou JSON invalido: %s", out);
-    T_ASSERT(r, monta(&run, GW_EV_DONE, 0, 0, &pistas, out, sizeof(out)) == 1 && json_valido(out), "o evento de fim com a lista de pistas virou JSON invalido: %s", out);
-    T_ASSERT(r, monta(&run, GW_EV_PROGRESS, NOME, 0, &pistas, out, sizeof(out)) == 2 && json_valido(out), "progresso com aspas no nome virou JSON invalido: %s", out);
+    T_ASSERT(r, build(&run, GW_EV_TRACK_DONE, NAME, 0, &tracks, out, sizeof(out)) == 1 && json_valid(out), "a track end with quotes in the name became invalid JSON: %s", out);
+    T_ASSERT(r, build(&run, GW_EV_DONE, 0, 0, &tracks, out, sizeof(out)) == 1 && json_valid(out), "the end event with the track list became invalid JSON: %s", out);
+    T_ASSERT(r, build(&run, GW_EV_PROGRESS, NAME, 0, &tracks, out, sizeof(out)) == 2 && json_valid(out), "progress with quotes in the name became invalid JSON: %s", out);
 }
 
-// ---- SseJson.TextoLongoNaoDerruba -------------------------------------------------------------
+// ---- SseJson.LongTextDoesNotCrash -------------------------------------------------------------
 // Mensagem maior que o buffer: sai cortada, mas JSON valido, e o processo segue.
-void teste_sse_json_texto_longo_nao_derruba(TestResult* r)
+void test_long_text_does_not_crash(TestResult* r)
 {
-    FragRun run; SseTracks pistas; char out[4096]; char* longa; int i, como;
+    FragRun run; SseTracks tracks; char out[4096]; char* long_buf; int i, como;
 
     t_start(r);
-    longa = (char*)malloc(20001);
-    T_ASSERT(r, longa != 0, "sem memoria");
-    for (i = 0; i < 20000; i++) longa[i] = (i % 97 == 0) ? '"' : (char)('a' + i % 26);
-    longa[20000] = 0;
-    run_hls(&run); memset(&pistas, 0, sizeof(pistas));
-    como = monta(&run, GW_EV_ERROR, 0, longa, &pistas, out, sizeof(out));
-    free(longa);
-    T_ASSERT(r, como == 1, "o evento de erro nao foi montado");
-    T_ASSERT(r, strlen(out) < sizeof(out), "o texto passou do buffer");
-    T_ASSERT(r, json_valido(out), "a mensagem longa, cortada, virou JSON invalido (fim: ...%s)", out + (strlen(out) > 80 ? strlen(out) - 80 : 0));
+    long_buf = (char*)malloc(20001);
+    T_ASSERT(r, long_buf != 0, "out of memory");
+    for (i = 0; i < 20000; i++) long_buf[i] = (i % 97 == 0) ? '"' : (char)('a' + i % 26);
+    long_buf[20000] = 0;
+    run_hls(&run); memset(&tracks, 0, sizeof(tracks));
+    como = build(&run, GW_EV_ERROR, 0, long_buf, &tracks, out, sizeof(out));
+    free(long_buf);
+    T_ASSERT(r, como == 1, "the error event was not built");
+    T_ASSERT(r, strlen(out) < sizeof(out), "the text went past the buffer");
+    T_ASSERT(r, json_valid(out), "the long message, truncated, became invalid JSON (end: ...%s)", out + (strlen(out) > 80 ? strlen(out) - 80 : 0));
     // e muitas pistas: a lista do "done" corta sem estourar
-    for (i = 0; i < 64; i++) monta(&run, GW_EV_TRACK_DONE, "uma-pista-de-nome-comprido-para-encher-a-lista", 0, &pistas, out, sizeof(out));
-    T_ASSERT(r, monta(&run, GW_EV_DONE, 0, 0, &pistas, out, sizeof(out)) == 1 && json_valido(out), "o fim com muitas pistas virou JSON invalido");
+    for (i = 0; i < 64; i++) build(&run, GW_EV_TRACK_DONE, "a-track-with-a-long-name-to-fill-the-list", 0, &tracks, out, sizeof(out));
+    T_ASSERT(r, build(&run, GW_EV_DONE, 0, 0, &tracks, out, sizeof(out)) == 1 && json_valid(out), "the end with many tracks became invalid JSON");
 }

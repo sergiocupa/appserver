@@ -8,22 +8,22 @@
 //  aqui como dado. Formato Annex-B, um quadro por unidade; os de inicio de grupo trazem
 //  VPS/SPS/PPS.
 
-#ifndef DADOS_HEVC_B_H
-#define DADOS_HEVC_B_H
+#ifndef DATA_HEVC_B_H
+#define DATA_HEVC_B_H
 
-#define HEVC_B_QUADROS 30
+#define HEVC_B_FRAMES 30
 #define HEVC_B_LARG    96
-#define HEVC_B_ALT     64
+#define HEVC_B_HEIGHT     64
 #define HEVC_B_LUMA(posicao) (30 + 6 * (posicao))
 
 // inicio de cada quadro em HEVC_B_DADOS (ordem de decodificacao); o ultimo indice e o fim
-static const int HEVC_B_INICIO[HEVC_B_QUADROS + 1] = { 0, 2457, 2480, 2503, 2521, 2545, 2569, 2587, 2611, 2635, 2653, 5109, 5132, 5155, 5173, 5197, 5221, 5239, 5264, 5288, 5306, 7762, 7785, 7808, 7826, 7850, 7874, 7892, 7916, 7940, 7958 };
+static const int HEVC_B_START[HEVC_B_FRAMES + 1] = { 0, 2457, 2480, 2503, 2521, 2545, 2569, 2587, 2611, 2635, 2653, 5109, 5132, 5155, 5173, 5197, 5221, 5239, 5264, 5288, 5306, 7762, 7785, 7808, 7826, 7850, 7874, 7892, 7916, 7940, 7958 };
 // posicao na apresentacao de cada quadro (mesma ordem)
-static const int HEVC_B_APRES[HEVC_B_QUADROS] = { 0, 3, 2, 1, 6, 5, 4, 9, 8, 7, 10, 13, 12, 11, 16, 15, 14, 19, 18, 17, 20, 23, 22, 21, 26, 25, 24, 29, 28, 27 };
+static const int HEVC_B_PRES[HEVC_B_FRAMES] = { 0, 3, 2, 1, 6, 5, 4, 9, 8, 7, 10, 13, 12, 11, 16, 15, 14, 19, 18, 17, 20, 23, 22, 21, 26, 25, 24, 29, 28, 27 };
 // 1 = quadro-chave (inicio de grupo)
-static const int HEVC_B_CHAVE[HEVC_B_QUADROS] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const int HEVC_B_KEY[HEVC_B_FRAMES] = { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
-static const unsigned char HEVC_B_DADOS[7958] = {
+static const unsigned char HEVC_B_DATA[7958] = {
     0x00,0x00,0x00,0x01,0x40,0x01,0x0c,0x01,0xff,0xff,0x01,0x60,0x00,0x00,0x03,0x00,0x90,0x00,0x00,0x03,0x00,0x00,0x03,0x00,
     0x1e,0x95,0x90,0x09,0x00,0x00,0x00,0x01,0x42,0x01,0x01,0x01,0x60,0x00,0x00,0x03,0x00,0x90,0x00,0x00,0x03,0x00,0x00,0x03,
     0x00,0x1e,0xa0,0x30,0x81,0x05,0x96,0x56,0x44,0xa4,0xc2,0xf0,0x16,0x80,0x80,0x00,0x00,0x03,0x00,0x80,0x00,0x00,0x0c,0x84,

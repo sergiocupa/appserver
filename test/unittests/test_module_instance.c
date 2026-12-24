@@ -7,7 +7,7 @@
 //    NEGATIVO  - um modulo que linka o xplatbase ESTATICAMENTE e DENUNCIADO. Um detector que
 //                nunca foi visto acusando nao vale nada.
 
-#include "testes.h"
+#include "tests.h"
 #include "xplatbase.h"
 #include "memory_pool.h"
 #include "thread_handler.h"
@@ -17,122 +17,122 @@
 #include <stdlib.h>
 
 #ifdef _WIN32
-  #define MOD_COMPARTILHADO "mod_compartilhado.dll"
-  #define MOD_DUPLICADO     "mod_duplicado.dll"
-  typedef HMODULE Modulo;
-  static Modulo abre(const char* nome)          { return LoadLibraryA(nome); }
-  static void*  simbolo(Modulo m, const char* s){ return (void*)GetProcAddress(m, s); }
-  static void   fecha(Modulo m)                 { FreeLibrary(m); }
-  static void   ambiente(const char* n, const char* v) { _putenv_s(n, v); }
+  #define MOD_SHARED "mod_shared.dll"
+  #define MOD_DUPLICATE     "mod_duplicate.dll"
+  typedef HMODULE Module;
+  static Module open_item(const char* name)          { return LoadLibraryA(name); }
+  static void*  symbol(Module m, const char* s){ return (void*)GetProcAddress(m, s); }
+  static void   close_item(Module m)                 { FreeLibrary(m); }
+  static void   environment(const char* n, const char* v) { _putenv_s(n, v); }
 #else
   #include <dlfcn.h>
-  #define MOD_COMPARTILHADO "./libmod_compartilhado.so"
-  #define MOD_DUPLICADO     "./libmod_duplicado.so"
-  typedef void* Modulo;
-  static Modulo abre(const char* nome)          { return dlopen(nome, RTLD_NOW | RTLD_LOCAL); }
-  static void*  simbolo(Modulo m, const char* s){ return dlsym(m, s); }
-  static void   fecha(Modulo m)                 { dlclose(m); }
-  static void   ambiente(const char* n, const char* v) { setenv(n, v, 1); }
+  #define MOD_SHARED "./libmod_shared.so"
+  #define MOD_DUPLICATE     "./libmod_duplicate.so"
+  typedef void* Module;
+  static Module open_item(const char* name)          { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
+  static void*  symbol(Module m, const char* s){ return dlsym(m, s); }
+  static void   close_item(Module m)                 { dlclose(m); }
+  static void   environment(const char* n, const char* v) { setenv(n, v, 1); }
 #endif
 
-typedef void (*FnAloca)(int, unsigned long long);
-typedef void (*FnLibera)(int);
-typedef void (*FnModulo)(char*, int);
-typedef int  (*FnDuplicata)(char*, int);
-typedef int  (*FnSubmete)(void (*)(void*), void*, int);
+typedef void (*FnAlloc)(int, unsigned long long);
+typedef void (*FnFree)(int);
+typedef void (*FnModule)(char*, int);
+typedef int  (*FnDuplicate)(char*, int);
+typedef int  (*FnSubmits)(void (*)(void*), void*, int);
 typedef void (*FnPoolDims)(int*, int*);
-typedef int  (*FnThreadSobe)(void);
-typedef void (*FnThreadDesce)(void);
+typedef int  (*FnThreadRaises)(void);
+typedef void (*FnThreadDown)(void);
 
-static int g_threads_contadas;
-static void conta(const Thread* t, void* ctx) { (void)t; (void)ctx; g_threads_contadas++; }
+static int g_threads_counted;
+static void count_items(const Thread* t, void* ctx) { (void)t; (void)ctx; g_threads_counted++; }
 
-static int conta_threads(void)
+static int count_threads(void)
 {
-    g_threads_contadas = 0;
-    thread_enum(conta, 0);
-    return g_threads_contadas;
+    g_threads_counted = 0;
+    thread_enum(count_items, 0);
+    return g_threads_counted;
 }
 
 // ---- POSITIVO ---------------------------------------------------------------
 
-void teste_modulo_compartilhado_mesmo_pool(TestResult* r)
+void test_shared_module_uses_the_same_pool(TestResult* r)
 {
-    Modulo m;
-    FnAloca aloca; FnLibera libera; FnModulo modulo; FnDuplicata duplicata;
-    MemPoolStats antes, depois;
-    char do_modulo[300] = { 0 }, primeiro[300] = { 0 };
-    unsigned long long alocou, liberou;
+    Module m;
+    FnAlloc alloc; FnFree release_item; FnModule module; FnDuplicate duplicate;
+    MemPoolStats before, after;
+    char of_module[300] = { 0 }, first[300] = { 0 };
+    unsigned long long allocated, didRelease;
 
     t_start(r);
-    PULA_SE_XPLATBASE_ESTATICO(r);
+    SKIP_SE_XPLATBASE_STATIC(r);
 
-    m = abre(MOD_COMPARTILHADO);
-    T_ASSERT(r, m != 0, "nao foi possivel carregar %s", MOD_COMPARTILHADO);
+    m = open_item(MOD_SHARED);
+    T_ASSERT(r, m != 0, "could not load %s", MOD_SHARED);
 
-    aloca     = (FnAloca)simbolo(m, "mod_aloca");
-    libera    = (FnLibera)simbolo(m, "mod_libera");
-    modulo    = (FnModulo)simbolo(m, "mod_modulo");
-    duplicata = (FnDuplicata)simbolo(m, "mod_duplicata");
-    if (!aloca || !libera || !modulo || !duplicata) { fecha(m); T_ASSERT(r, 0, "exports ausentes em %s", MOD_COMPARTILHADO); }
+    alloc     = (FnAlloc)symbol(m, "mod_alloc");
+    release_item    = (FnFree)symbol(m, "mod_free");
+    module    = (FnModule)symbol(m, "mod_module");
+    duplicate = (FnDuplicate)symbol(m, "mod_duplicate");
+    if (!alloc || !release_item || !module || !duplicate) { close_item(m); T_ASSERT(r, 0, "missing exports in %s", MOD_SHARED); }
 
     // 1) o modulo tem de enxergar a MESMA instancia
-    modulo(do_modulo, (int)sizeof(do_modulo));
-    if (duplicata(primeiro, (int)sizeof(primeiro))) { fecha(m); T_ASSERT(r, 0, "o modulo acusou duplicata (primeira em %s)", primeiro); }
-    if (strcmp(do_modulo, xplat_instance_module()) != 0)
+    module(of_module, (int)sizeof(of_module));
+    if (duplicate(first, (int)sizeof(first))) { close_item(m); T_ASSERT(r, 0, "the module reported a duplicate (first in %s)", first); }
+    if (strcmp(of_module, xplat_instance_module()) != 0)
     {
-        char meu[300]; snprintf(meu, sizeof(meu), "%s", xplat_instance_module());
-        fecha(m);
-        T_ASSERT(r, 0, "modulos diferentes: host '%s', modulo '%s'", meu, do_modulo);
+        char my[300]; snprintf(my, sizeof(my), "%s", xplat_instance_module());
+        close_item(m);
+        T_ASSERT(r, 0, "different modules: host '%s', module '%s'", my, of_module);
     }
 
     // 2) o que ele aloca tem de aparecer na conta do host
-    memop_get_stats(&antes);
-    aloca(16, 4096);
-    memop_get_stats(&depois);
-    alocou = depois.alloc_count - antes.alloc_count;
+    memop_get_stats(&before);
+    alloc(16, 4096);
+    memop_get_stats(&after);
+    allocated = after.alloc_count - before.alloc_count;
 
-    memop_get_stats(&antes);
-    libera(16);
-    memop_get_stats(&depois);
-    liberou = depois.free_count - antes.free_count;
+    memop_get_stats(&before);
+    release_item(16);
+    memop_get_stats(&after);
+    didRelease = after.free_count - before.free_count;
 
-    fecha(m);
+    close_item(m);
 
-    T_ASSERT(r, alocou >= 16, "as alocacoes do modulo nao entraram na conta do host (delta %llu)", alocou);
-    T_ASSERT(r, liberou >= 16, "as liberacoes do modulo nao entraram na conta do host (delta %llu)", liberou);
+    T_ASSERT(r, allocated >= 16, "the module allocations were not counted by the host (delta %llu)", allocated);
+    T_ASSERT(r, didRelease >= 16, "the module frees were not counted by the host (delta %llu)", didRelease);
 }
 
-void teste_modulo_compartilhado_mesmo_registro_de_threads(TestResult* r)
+void test_shared_module_same_threads(TestResult* r)
 {
-    Modulo m;
-    FnThreadSobe sobe; FnThreadDesce desce;
-    int antes, com_thread, depois, ok;
+    Module m;
+    FnThreadRaises raises; FnThreadDown down;
+    int before, with_thread, after, ok;
 
     t_start(r);
-    PULA_SE_XPLATBASE_ESTATICO(r);
+    SKIP_SE_XPLATBASE_STATIC(r);
 
-    m = abre(MOD_COMPARTILHADO);
-    T_ASSERT(r, m != 0, "nao foi possivel carregar %s", MOD_COMPARTILHADO);
+    m = open_item(MOD_SHARED);
+    T_ASSERT(r, m != 0, "could not load %s", MOD_SHARED);
 
-    sobe  = (FnThreadSobe)simbolo(m, "mod_thread_sobe");
-    desce = (FnThreadDesce)simbolo(m, "mod_thread_desce");
-    if (!sobe || !desce) { fecha(m); T_ASSERT(r, 0, "exports de thread ausentes"); }
+    raises  = (FnThreadRaises)symbol(m, "mod_thread_up");
+    down = (FnThreadDown)symbol(m, "mod_thread_down");
+    if (!raises || !down) { close_item(m); T_ASSERT(r, 0, "missing thread exports"); }
 
     // A thread fica VIVA enquanto contamos: a versao anterior deste teste encerrava antes
     // de contar, o numero voltava ao mesmo e nao provava nada.
-    antes = conta_threads();
-    ok = sobe();
-    com_thread = conta_threads();
-    desce();
-    depois = conta_threads();
+    before = count_threads();
+    ok = raises();
+    with_thread = count_threads();
+    down();
+    after = count_threads();
 
-    fecha(m);
+    close_item(m);
 
-    T_ASSERT(r, ok, "o modulo nao conseguiu criar a thread");
-    T_ASSERT(r, com_thread > antes,
-             "thread criada no modulo nao apareceu no registro do host (%d -> %d)", antes, com_thread);
-    T_ASSERT(r, depois <= antes + 1, "a thread do modulo nao saiu do registro (%d -> %d)", antes, depois);
+    T_ASSERT(r, ok, "the module could not create the thread");
+    T_ASSERT(r, with_thread > before,
+             "a thread created in the module did not show up in the host registry (%d -> %d)", before, with_thread);
+    T_ASSERT(r, after <= before + 1, "the module thread did not leave the registry (%d -> %d)", before, after);
 }
 
 // ---- pool de tarefas --------------------------------------------------------
@@ -144,109 +144,109 @@ void teste_modulo_compartilhado_mesmo_registro_de_threads(TestResult* r)
 /* Nao ha "id de thread" na API; o registro guarda o handle nativo (Thread.Thr). Entao a
    comparacao e feita no termo de cada sistema. */
 #ifdef _WIN32
-  typedef DWORD IdNativo;
-  static IdNativo id_atual(void)                   { return GetCurrentThreadId(); }
-  static int     id_do_registro(const Thread* t, IdNativo id) { return GetThreadId(t->Thr) == id; }
+  typedef DWORD IdNative;
+  static IdNative id_current(void)                   { return GetCurrentThreadId(); }
+  static int     id_of_registry(const Thread* t, IdNative id) { return GetThreadId(t->Thr) == id; }
 #else
-  typedef pthread_t IdNativo;
-  static IdNativo id_atual(void)                   { return pthread_self(); }
-  static int     id_do_registro(const Thread* t, IdNativo id) { return pthread_equal(t->Thr, id) != 0; }
+  typedef pthread_t IdNative;
+  static IdNative id_current(void)                   { return pthread_self(); }
+  static int     id_of_registry(const Thread* t, IdNative id) { return pthread_equal(t->Thr, id) != 0; }
 #endif
 
-static volatile long g_executadas;
-static IdNativo      g_ids[MAX_IDS];
+static volatile long g_executed;
+static IdNative      g_ids[MAX_IDS];
 static xmutex_t      g_mtx_ids;
-static int           g_mtx_pronto;
+static int           g_mtx_ready;
 
-static void tarefa_do_host(void* arg)
+static void task_of_host(void* arg)
 {
     (void)arg;
     thread_mutex_lock(&g_mtx_ids);
-    if (g_executadas < MAX_IDS) g_ids[g_executadas] = id_atual();
-    g_executadas++;
+    if (g_executed < MAX_IDS) g_ids[g_executed] = id_current();
+    g_executed++;
     thread_mutex_unlock(&g_mtx_ids);
 }
 
-static IdNativo g_procurado;
-static int      g_achou;
-static void procura(const Thread* t, void* ctx)
+static IdNative g_searched;
+static int      g_found;
+static void search(const Thread* t, void* ctx)
 {
     (void)ctx;
-    if (t && id_do_registro(t, g_procurado)) g_achou = 1;
+    if (t && id_of_registry(t, g_searched)) g_found = 1;
 }
 
-void teste_modulo_usa_mesmo_pool_de_tarefas(TestResult* r)
+void test_module_uses_the_same_task_pool(TestResult* r)
 {
-    Modulo m;
-    FnSubmete submete; FnPoolDims dims;
-    int w_host = 0, c_host = 0, w_mod = -1, c_mod = -1, aceitas, i, desconhecidas = 0;
-    const int QUANTAS = 32;
+    Module m;
+    FnSubmits submits; FnPoolDims dims;
+    int w_host = 0, c_host = 0, w_mod = -1, c_mod = -1, accepted, i, unknown = 0;
+    const int COUNT = 32;
 
     t_start(r);
-    PULA_SE_XPLATBASE_ESTATICO(r);
+    SKIP_SE_XPLATBASE_STATIC(r);
 
-    m = abre(MOD_COMPARTILHADO);
-    T_ASSERT(r, m != 0, "nao foi possivel carregar %s", MOD_COMPARTILHADO);
+    m = open_item(MOD_SHARED);
+    T_ASSERT(r, m != 0, "could not load %s", MOD_SHARED);
 
-    submete = (FnSubmete)simbolo(m, "mod_submete");
-    dims    = (FnPoolDims)simbolo(m, "mod_pool_dims");
-    if (!submete || !dims) { fecha(m); T_ASSERT(r, 0, "exports de pool ausentes"); }
+    submits = (FnSubmits)symbol(m, "mod_submit");
+    dims    = (FnPoolDims)symbol(m, "mod_pool_dims");
+    if (!submits || !dims) { close_item(m); T_ASSERT(r, 0, "missing pool exports"); }
 
-    if (!g_mtx_pronto) { thread_mutex_init(&g_mtx_ids); g_mtx_pronto = 1; }
-    g_executadas = 0;
+    if (!g_mtx_ready) { thread_mutex_init(&g_mtx_ids); g_mtx_ready = 1; }
+    g_executed = 0;
 
     pool_dims(&w_host, &c_host);
     dims(&w_mod, &c_mod);
 
-    aceitas = submete(tarefa_do_host, 0, QUANTAS);
+    accepted = submits(task_of_host, 0, COUNT);
     pool_wait_idle();
 
     // as threads que executaram tem de estar no registro do HOST
-    for (i = 0; i < (int)g_executadas && i < MAX_IDS; i++)
+    for (i = 0; i < (int)g_executed && i < MAX_IDS; i++)
     {
-        g_procurado = g_ids[i]; g_achou = 0;
-        thread_enum(procura, 0);
-        if (!g_achou) desconhecidas++;
+        g_searched = g_ids[i]; g_found = 0;
+        thread_enum(search, 0);
+        if (!g_found) unknown++;
     }
 
-    fecha(m);
+    close_item(m);
 
     T_ASSERT(r, w_mod == w_host && c_mod == c_host,
-             "o modulo enxerga outro pool (host %d/%d, modulo %d/%d)", w_host, c_host, w_mod, c_mod);
-    T_ASSERT(r, aceitas == QUANTAS, "o pool recusou tarefas submetidas pelo modulo (%d de %d)", aceitas, QUANTAS);
-    T_ASSERT(r, (int)g_executadas == QUANTAS,
-             "tarefas submetidas pelo modulo nao executaram (%d de %d)", (int)g_executadas, QUANTAS);
-    T_ASSERT(r, desconhecidas == 0,
-             "%d tarefa(s) rodaram em thread fora do registro do host", desconhecidas);
+             "the module sees another pool (host %d/%d, module %d/%d)", w_host, c_host, w_mod, c_mod);
+    T_ASSERT(r, accepted == COUNT, "the pool refused tasks submitted by the module (%d of %d)", accepted, COUNT);
+    T_ASSERT(r, (int)g_executed == COUNT,
+             "tasks submitted by the module did not run (%d of %d)", (int)g_executed, COUNT);
+    T_ASSERT(r, unknown == 0,
+             "%d task(s) ran on a thread outside the host registry", unknown);
 }
 
 // ---- NEGATIVO ---------------------------------------------------------------
 
-void teste_duplicata_e_denunciada(TestResult* r)
+void test_duplicate_is_reported(TestResult* r)
 {
-    Modulo m;
-    FnDuplicata verifica;
-    char primeiro[300] = { 0 };
+    Module m;
+    FnDuplicate verify;
+    char first[300] = { 0 };
     int dup;
 
     t_start(r);
 
     // O xplatbase se inicializa na CARGA do modulo, entao a politica precisa estar definida
     // ANTES: sem isto, a copia duplicada abortaria o processo (o padrao em Debug).
-    ambiente("XPLATBASE_DUPLICATE_FATAL", "0");
+    environment("XPLATBASE_DUPLICATE_FATAL", "0");
 
-    m = abre(MOD_DUPLICADO);
-    T_ASSERT(r, m != 0, "nao foi possivel carregar %s", MOD_DUPLICADO);
+    m = open_item(MOD_DUPLICATE);
+    T_ASSERT(r, m != 0, "could not load %s", MOD_DUPLICATE);
 
-    verifica = (FnDuplicata)simbolo(m, "dup_verifica");
-    if (!verifica) { fecha(m); T_ASSERT(r, 0, "export 'dup_verifica' ausente"); }
+    verify = (FnDuplicate)symbol(m, "dup_verify");
+    if (!verify) { close_item(m); T_ASSERT(r, 0, "export 'dup_verify' missing"); }
 
-    dup = verifica(primeiro, (int)sizeof(primeiro));
-    fecha(m);
+    dup = verify(first, (int)sizeof(first));
+    close_item(m);
 
     T_ASSERT(r, dup == 1,
-             "a SEGUNDA instancia passou despercebida (o modulo reportou vir de '%s')", primeiro);
-    T_ASSERT(r, primeiro[0] != '\0', "a denuncia nao informou de onde veio a primeira instancia");
+             "the SECOND instance went unnoticed (the module reported coming from '%s')", first);
+    T_ASSERT(r, first[0] != '\0', "the report did not say where the first instance came from");
 }
 
 // ---- ciclo -------------------------------------------------------------------
@@ -254,7 +254,7 @@ void teste_duplicata_e_denunciada(TestResult* r)
 // handle que nao fecha, memoria que nao volta. Foi assim que apareceram, nesta preparacao,
 // o travamento do executor de testes e a morte no FreeLibrary.
 
-static unsigned handles_do_processo(void)
+static unsigned handles_of_process(void)
 {
 #ifdef _WIN32
     DWORD n = 0;
@@ -264,45 +264,45 @@ static unsigned handles_do_processo(void)
 #endif
 }
 
-void teste_ciclo_carrega_descarrega(TestResult* r)
+void test_load_unload_cycle(TestResult* r)
 {
-    const int CICLOS = 50;
-    MemPoolStats antes, depois;
-    long long vivos_antes, vivos_depois;
-    int threads_antes, threads_depois, i;
-    unsigned handles_antes, handles_depois;
+    const int CYCLES = 50;
+    MemPoolStats before, after;
+    long long live_before, live_after;
+    int threads_before, threads_after, i;
+    unsigned handles_before, handles_after;
 
     t_start(r);
 
     /* uma carga antes de medir: a primeira traz custo unico (cache do carregador) */
-    { Modulo m = abre(MOD_COMPARTILHADO); if (m) fecha(m); }
+    { Module m = open_item(MOD_SHARED); if (m) close_item(m); }
 
-    memop_get_stats(&antes);
-    vivos_antes   = (long long)antes.alloc_count - (long long)antes.free_count;
-    threads_antes = conta_threads();
-    handles_antes = handles_do_processo();
+    memop_get_stats(&before);
+    live_before   = (long long)before.alloc_count - (long long)before.free_count;
+    threads_before = count_threads();
+    handles_before = handles_of_process();
 
-    for (i = 0; i < CICLOS; i++)
+    for (i = 0; i < CYCLES; i++)
     {
-        Modulo m = abre(MOD_COMPARTILHADO);
-        FnAloca aloca; FnLibera libera;
-        if (!m) T_ASSERT(r, 0, "falhou ao carregar o modulo no ciclo %d", i);
-        aloca  = (FnAloca)simbolo(m, "mod_aloca");
-        libera = (FnLibera)simbolo(m, "mod_libera");
-        if (aloca && libera) { aloca(8, 2048); libera(8); }
-        fecha(m);
+        Module m = open_item(MOD_SHARED);
+        FnAlloc alloc; FnFree release_item;
+        if (!m) T_ASSERT(r, 0, "failed to load the module in cycle %d", i);
+        alloc  = (FnAlloc)symbol(m, "mod_alloc");
+        release_item = (FnFree)symbol(m, "mod_free");
+        if (alloc && release_item) { alloc(8, 2048); release_item(8); }
+        close_item(m);
     }
 
-    memop_get_stats(&depois);
-    vivos_depois   = (long long)depois.alloc_count - (long long)depois.free_count;
-    threads_depois = conta_threads();
-    handles_depois = handles_do_processo();
+    memop_get_stats(&after);
+    live_after   = (long long)after.alloc_count - (long long)after.free_count;
+    threads_after = count_threads();
+    handles_after = handles_of_process();
 
-    T_ASSERT(r, threads_depois <= threads_antes + 1,
-             "threads cresceram em %d ciclos: %d -> %d", CICLOS, threads_antes, threads_depois);
-    T_ASSERT(r, vivos_depois <= vivos_antes + 16,
-             "memoria viva cresceu em %d ciclos: %lld -> %lld", CICLOS, vivos_antes, vivos_depois);
-    if (handles_antes > 0)
-        T_ASSERT(r, handles_depois <= handles_antes + 8,
-                 "handles cresceram em %d ciclos: %u -> %u", CICLOS, handles_antes, handles_depois);
+    T_ASSERT(r, threads_after <= threads_before + 1,
+             "threads grew over %d cycles: %d -> %d", CYCLES, threads_before, threads_after);
+    T_ASSERT(r, live_after <= live_before + 16,
+             "live memory grew over %d cycles: %lld -> %lld", CYCLES, live_before, live_after);
+    if (handles_before > 0)
+        T_ASSERT(r, handles_after <= handles_before + 8,
+                 "handles grew over %d cycles: %u -> %u", CYCLES, handles_before, handles_after);
 }

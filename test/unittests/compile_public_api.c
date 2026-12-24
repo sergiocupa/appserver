@@ -1,5 +1,5 @@
 // Compile boundary: controllers need only this public header, with no private definitions.
-#include "../../appserver/include/appserver.h"
+#include "../../Core/HttpServer/include/appserver.h"
 #if defined(APPSERVERTYPE_H) || defined(XPB_COMPAT_H) || defined(YASON_ELEMENT_H)
 #error "The public API transitively exposed implementation headers"
 #endif

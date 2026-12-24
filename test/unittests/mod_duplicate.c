@@ -12,20 +12,20 @@
 #include <stdio.h>
 
 #ifdef _WIN32
-  #define EXPORTA __declspec(dllexport)
+  #define EXPORT __declspec(dllexport)
 #else
-  #define EXPORTA __attribute__((visibility("default")))
+  #define EXPORT __attribute__((visibility("default")))
 #endif
 
 // Devolve 1 se ESTA copia detectou que ja havia outra instancia, e escreve em 'primeiro'
 // o modulo de onde a instancia original veio.
-EXPORTA int dup_verifica(char* primeiro, int tam)
+EXPORT int dup_verify(char* first_item, int tam)
 {
     XplatInstanceInfo first;
     int dup;
 
     platform_init();                 // idempotente; a carga do modulo ja disparou
     dup = xplat_instance_check(&first);
-    if (primeiro && tam > 0) snprintf(primeiro, (size_t)tam, "%s", dup ? first.Module : xplat_instance_module());
+    if (first_item && tam > 0) snprintf(first_item, (size_t)tam, "%s", dup ? first.Module : xplat_instance_module());
     return dup;
 }

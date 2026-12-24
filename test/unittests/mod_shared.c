@@ -14,40 +14,40 @@
 #include <stdio.h>
 
 #ifdef _WIN32
-  #define EXPORTA __declspec(dllexport)
+  #define EXPORT __declspec(dllexport)
 #else
-  #define EXPORTA __attribute__((visibility("default")))
+  #define EXPORT __attribute__((visibility("default")))
 #endif
 
-#define MAX_BLOCOS 64
+#define MAX_BLOCKS 64
 
-static void*  g_blocos[MAX_BLOCOS];
+static void*  g_blocks[MAX_BLOCKS];
 static Thread* g_thread;
-static xwait_t g_sai;              // sinal para a thread terminar
-static volatile int g_encerrar;
+static xwait_t g_leave;              // sinal para a thread terminar
+static volatile int g_shutdown;
 
-EXPORTA void mod_aloca(int quantos, unsigned long long tamanho)
+EXPORT void mod_alloc(int nblocks, unsigned long long size)
 {
     int i;
-    for (i = 0; i < quantos && i < MAX_BLOCOS; i++) g_blocos[i] = memop_alloc_raw((uint64)tamanho);
+    for (i = 0; i < nblocks && i < MAX_BLOCKS; i++) g_blocks[i] = memop_alloc_raw((uint64)size);
 }
 
-EXPORTA void mod_libera(int quantos)
+EXPORT void mod_free(int nblocks)
 {
     int i;
-    for (i = 0; i < quantos && i < MAX_BLOCOS; i++) { memop_free_raw(g_blocos[i]); g_blocos[i] = 0; }
+    for (i = 0; i < nblocks && i < MAX_BLOCKS; i++) { memop_free_raw(g_blocks[i]); g_blocks[i] = 0; }
 }
 
-EXPORTA void mod_modulo(char* out, int tam)
+EXPORT void mod_module(char* out, int tam)
 {
     snprintf(out, (size_t)tam, "%s", xplat_instance_module());
 }
 
-EXPORTA int mod_duplicata(char* primeiro, int tam)
+EXPORT int mod_duplicate(char* first_item, int tam)
 {
     XplatInstanceInfo first;
     int dup = xplat_instance_check(&first);
-    if (dup && primeiro) snprintf(primeiro, (size_t)tam, "%s", first.Module);
+    if (dup && first_item) snprintf(first_item, (size_t)tam, "%s", first.Module);
     return dup;
 }
 
@@ -56,33 +56,33 @@ EXPORTA int mod_duplicata(char* primeiro, int tam)
 // mesmo numero -- nao provava nada. Aqui a thread espera o sinal, entao da para contar
 // com ela viva.
 
-static xthread_result_t corpo(void* arg)
+static xthread_result_t body(void* arg)
 {
     (void)arg;
-    while (!g_encerrar)
+    while (!g_shutdown)
     {
-        thread_wait_prepare_inline(&g_sai);
-        if (g_encerrar) break;
-        thread_wait_sleep_for_inline(&g_sai, 20000);
+        thread_wait_prepare_inline(&g_leave);
+        if (g_shutdown) break;
+        thread_wait_sleep_for_inline(&g_leave, 20000);
     }
     return (xthread_result_t)0;
 }
 
-EXPORTA int mod_thread_sobe(void)
+EXPORT int mod_thread_up(void)
 {
     int st = 0;
     if (g_thread) return 1;
-    g_encerrar = 0;
-    memset((void*)&g_sai, 0, sizeof(g_sai));
-    g_thread = thread_create(corpo, 0, &st);
+    g_shutdown = 0;
+    memset((void*)&g_leave, 0, sizeof(g_leave));
+    g_thread = thread_create(body, 0, &st);
     return g_thread != 0;
 }
 
-EXPORTA void mod_thread_desce(void)
+EXPORT void mod_thread_down(void)
 {
     if (!g_thread) return;
-    g_encerrar = 1;
-    thread_wait_wake_inline(&g_sai);
+    g_shutdown = 1;
+    thread_wait_wake_inline(&g_leave);
     thread_join(&g_thread);
     g_thread = 0;
 }
@@ -91,14 +91,14 @@ EXPORTA void mod_thread_desce(void)
 // A outra metade da pergunta: memoria E task. O host passa a propria funcao; se o pool for
 // o mesmo, ela roda em um worker que o host conhece.
 
-EXPORTA int mod_submete(void (*fn)(void*), void* arg, int quantas)
+EXPORT int mod_submit(void (*fn)(void*), void* arg, int nthreads)
 {
-    int i, aceitas = 0;
-    for (i = 0; i < quantas; i++) if (pool_submit((pool_task_fn)fn, arg)) aceitas++;
-    return aceitas;
+    int i, accepted = 0;
+    for (i = 0; i < nthreads; i++) if (pool_submit((pool_task_fn)fn, arg)) accepted++;
+    return accepted;
 }
 
-EXPORTA void mod_pool_dims(int* workers, int* core)
+EXPORT void mod_pool_dims(int* workers, int* core)
 {
     pool_dims(workers, core);
 }

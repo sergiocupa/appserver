@@ -6,8 +6,8 @@
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectGuid>{E0016450-F4AC-4B31-B44A-D2F9B794E442}</ProjectGuid>
-    <RootNamespace>mod_duplicado</RootNamespace>
-    <ProjectName>mod_duplicado</ProjectName>
+    <RootNamespace>mod_duplicate</RootNamespace>
+    <ProjectName>mod_duplicate</ProjectName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">
@@ -19,13 +19,13 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\tests\</OutDir>
-    <IntDir>$(SolutionDir)$(Platform)\$(Configuration)\tests\obj\mod_duplicado\</IntDir>
+    <IntDir>$(SolutionDir)$(Platform)\$(Configuration)\tests\obj\mod_duplicate\</IntDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;WIN32;_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\include;$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <CompileAs>CompileAsC</CompileAs>
     </ClCompile>
@@ -34,22 +34,22 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="mod_duplicado.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\atomics.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\event_handler.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\list_hander.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\mem_leak_watch.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\memory_pool.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\xplat_instance.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\numeric.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\ring_queue.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\string_handler.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\thread_activity_linux.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\thread_activity_win.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\thread_handler.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\thread_pool.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\thread_wait.c" />
-    <ClCompile Include="$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src\xplatbase.c" />
+    <ClCompile Include="mod_duplicate.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\atomics.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\event_handler.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\list_hander.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\mem_leak_watch.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\memory_pool.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\xplat_instance.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\numeric.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\ring_queue.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\string_handler.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\thread_activity_linux.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\thread_activity_win.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\thread_handler.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\thread_pool.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\thread_wait.c" />
+    <ClCompile Include="$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src\xplatbase.c" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

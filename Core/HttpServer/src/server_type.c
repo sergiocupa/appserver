@@ -131,10 +131,10 @@ void message_field_param_release(MessageFieldParam* param)
     param->Next = 0;
     while (n)
     {
-        MessageFieldParam* prox = n->Next;
+        MessageFieldParam* next_param = n->Next;
         param_strings_release(n);
         memop_free_raw(n);
-        n = prox;
+        n = next_param;
     }
 }
 
@@ -182,6 +182,9 @@ void message_field_list_add_v(MessageFieldList* list, const char* name, const ch
     MessageField* field = message_field_create(true);
 
     string_appends(&field->Name, name, (int)strlen(name), 0, (int)strlen(name));
+    // message_field_create so inicia o Name: sem isto o valor nao era gravado (string_appends
+    // sobre um StringX zerado nao faz nada) e o cabecalho saia vazio.
+    string_init(&field->Param.Name);
     message_field_param_scalar(value, &field->Param);
 
     message_field_list_add(list,field);
@@ -299,7 +302,7 @@ void message_release(Message* m)
         string_release_data(&m->Content);
     }
 
-    // Corpo grande em arquivo temporario: se o handler nao o levou (app_corpo_salvar), apaga.
+    // Corpo grande em arquivo temporario: se o handler nao o levou (app_body_save), apaga.
     if (m->ContentFile.Content)
     {
         if (m->ContentFile.Length > 0) remove(m->ContentFile.Content);
@@ -405,6 +408,12 @@ FunctionBind* bind_release(FunctionBind* _this)
     if (_this)
     {
         string_array_release(&_this->Route, true);   // Route e lista, nao string
+        {
+            // a lista e embutida: o string_array_release(..., true) solta os itens e mantem o
+            // vetor; sem isto vazava um bloco por rota registrada (RealtimeVideo.AttachAndDetach)
+            ListX* route = &_this->Route;
+            list_release(&route);
+        }
         string_release_data(&_this->Extension);
         string_release_data(&_this->AbsPathWebContent);
         memop_free_raw(_this->Thung.Client);

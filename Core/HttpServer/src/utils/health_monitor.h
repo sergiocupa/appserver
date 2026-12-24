@@ -88,6 +88,11 @@ boolean health_monitor_sample(HealthSample* out);
  * Serve para o botao "varrer agora" do painel, e nada mais. */
 int     health_monitor_leak_scan(char* out, int out_size);
 
+#include "mem_leak_verifier.h"
+
+/* Dispara mem_leak_watch_scan_now(), analisa o log e devolve o relatorio estruturado e verificado */
+boolean health_monitor_verify_leak(MemLeakReport* out_report, MemLeakItem* out_items, int max_items);
+
 #ifdef __cplusplus
 }
 #endif

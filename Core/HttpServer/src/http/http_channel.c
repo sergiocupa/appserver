@@ -9,100 +9,100 @@
 //  da fila, em vez de segurar memoria sem fim.
 //
 //  Dois usos:
-//    - canal do handler (app_canal_sse numa rota longa): vive enquanto o handler roda; ao
+//    - canal do handler (app_channel_sse numa rota longa): vive enquanto o handler roda; ao
 //      retornar, o despacho fecha o canal e a conexao;
-//    - canal de assinatura (topicos, app_assinar): destacado da requisicao, sobrevive ao
+//    - canal de assinatura (topicos, app_subscribe): destacado da requisicao, sobrevive ao
 //      handler, que ja retornou. Nao ocupa thread nenhuma: so a conexao aberta no reator.
 //
 //  Heartbeat: a cada Config.SseHeartbeatMs sem evento, um comentario SSE (": \n\n"). Mantem
 //  proxies sem cortar a conexao ociosa e descobre cliente que sumiu (o envio falha).
 
-#include "http_canal.h"
-#include "http_resposta.h"
-#include "http_conexao.h"
-#include "../net/net_servidor.h"
+#include "http_channel.h"
+#include "http_response.h"
+#include "http_connection.h"
+#include "../net/net_server.h"
 #include <stdio.h>
 #include <string.h>
 
 #ifdef _WIN32
-  static long long agora_ms(void) { return (long long)GetTickCount64(); }
+  static long long now_ms(void) { return (long long)GetTickCount64(); }
 #else
   #include <time.h>
-  static long long agora_ms(void)
+  static long long now_ms(void)
   {
       struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
       return (long long)t.tv_sec * 1000LL + t.tv_nsec / 1000000;
   }
 #endif
 
-struct AppCanal
+struct AppChannel
 {
-    NetConexao*        Net;
+    NetConnection*        Net;
     AppClientInfo*     Cli;
     AppServerInfo*     Srv;
-    volatile int       Morto;          // a conexao caiu ou um envio falhou
-    volatile long long UltimoEnvio;
-    struct AppCanal   *Prox, *Ant;     // lista do servidor (CanaisLock)
+    volatile int       Dead;          // a conexao caiu ou um envio falhou
+    volatile long long LastSend;
+    struct AppChannel   *Next, *Prev;     // lista do servidor (ChannelsLock)
 };
 
-static void lista_tira(AppServerInfo* s, AppCanal* k)
+static void channel_list_remove(AppServerInfo* s, AppChannel* k)
 {
-    if (k->Ant) k->Ant->Prox = k->Prox; else s->Canais = k->Prox;
-    if (k->Prox) k->Prox->Ant = k->Ant;
-    k->Prox = k->Ant = 0;
+    if (k->Prev) k->Prev->Next = k->Next; else s->Channels = k->Next;
+    if (k->Next) k->Next->Prev = k->Prev;
+    k->Next = k->Prev = 0;
 }
 
-AppCanal* app_canal_sse(Message* request)
+AppChannel* app_channel_sse(Message* request)
 {
     if (!request || !request->Client || !request->Client->Net) return 0;
     AppClientInfo* c = request->Client;
     AppServerInfo* s = c->Server;
 
     ResourceBuffer b; resource_buffer_init(&b);
-    http_resposta_sse(&b, s ? s->Config.AgentName : 0);
-    bool ok = net_enviar(c->Net, b.Data, b.Length);
+    http_response_sse(&b, s ? s->Config.AgentName : 0);
+    bool ok = net_send(c->Net, b.Data, b.Length);
     resource_buffer_release(&b, true);
     request->StreamHandled = true;   // a resposta e o proprio fluxo: o despacho nao manda outra
     if (!ok) return 0;
 
-    AppCanal* k = (AppCanal*)memop_calloc_raw(1, sizeof(AppCanal));
+    AppChannel* k = (AppChannel*)memop_calloc_raw(1, sizeof(AppChannel));
     if (!k) return 0;
     k->Net = c->Net; k->Cli = c; k->Srv = s;
-    k->UltimoEnvio = agora_ms();
-    net_segurar(k->Net);
-    net_ocupar(k->Net, +1);   // canal aberto: a conexao nao e fechada por ociosidade
+    k->LastSend = now_ms();
+    net_hold(k->Net);
+    net_add_busy(k->Net, +1);   // canal aberto: a conexao nao e fechada por ociosidade
 
-    thread_mutex_lock_inline(&s->CanaisLock);
-    k->Prox = s->Canais; if (s->Canais) s->Canais->Ant = k; s->Canais = k;
-    c->Canal = k;
-    c->EmCanal = true;        // o que o cliente ainda mandar nesta conexao e ignorado
-    thread_mutex_unlock_inline(&s->CanaisLock);
+    thread_mutex_lock_inline(&s->ChannelsLock);
+    k->Next = s->Channels; if (s->Channels) s->Channels->Prev = k; s->Channels = k;
+    c->Channel = k;
+    c->InChannel = true;        // o que o cliente ainda mandar nesta conexao e ignorado
+    thread_mutex_unlock_inline(&s->ChannelsLock);
 
-    request->Canal = k;
-    net_pedir_relogio(k->Net);   // agora ha canal: o reator agenda o heartbeat
+    request->Channel = k;
+    net_request_tick(k->Net);   // agora ha canal: o reator agenda o heartbeat
     return k;
 }
 
-void http_canal_destacar(Message* request)
+void http_channel_detach(Message* request)
 {
-    if (request) request->Canal = 0;   // o despacho nao fecha: quem guardou o canal fecha
+    if (request) request->Channel = 0;   // o despacho nao fecha: quem guardou o canal fecha
 }
 
-bool app_canal_ativo(AppCanal* k) { return k && !k->Morto; }
+bool app_channel_active(AppChannel* k) { return k && !k->Dead; }
 
-static bool envia(AppCanal* k, const void* d, int n)
+static bool send_raw(AppChannel* k, const void* d, int n)
 {
-    if (k->Morto) return false;
-    if (!net_enviar(k->Net, d, n)) { k->Morto = 1; return false; }
-    k->UltimoEnvio = agora_ms();
+    if (k->Dead) return false;
+    if (!net_send(k->Net, d, n)) { k->Dead = 1; return false; }
+    k->LastSend = now_ms();
     return true;
 }
 
 // "event: <nome>\n" (opcional) + uma linha "data: " por linha de 'dados' + linha em branco.
-void http_canal_formata(ResourceBuffer* b, const char* nome, const char* dados)
+void http_channel_format(ResourceBuffer* b, const char* name, const char* data)
 {
-    if (nome && nome[0]) resource_buffer_append_format(b, "event: %s\n", nome);
-    const char* p = dados ? dados : "";
+    if (name && name[0]) resource_buffer_append_format(b, "event: %s\n", name);
+    const char* p = data ? data : "";
     for (;;)
     {
         const char* nl = strchr(p, '\n');
@@ -116,60 +116,60 @@ void http_canal_formata(ResourceBuffer* b, const char* nome, const char* dados)
     resource_buffer_append_string(b, "\n");
 }
 
-bool http_canal_enviar_pronto(AppCanal* k, const byte* d, int n)
+bool http_channel_send_ready(AppChannel* k, const byte* d, int n)
 {
-    return k && envia(k, d, n);
+    return k && send_raw(k, d, n);
 }
 
-bool app_canal_evento(AppCanal* k, const char* nome, const char* dados)
+bool app_channel_event(AppChannel* k, const char* name, const char* data)
 {
-    if (!k || k->Morto) return false;
+    if (!k || k->Dead) return false;
     ResourceBuffer b; resource_buffer_init(&b);
-    http_canal_formata(&b, nome, dados);
-    bool ok = envia(k, b.Data, b.Length);
+    http_channel_format(&b, name, data);
+    bool ok = send_raw(k, b.Data, b.Length);
     resource_buffer_release(&b, true);
     return ok;
 }
 
-void app_canal_fechar(AppCanal* k)
+void app_channel_close(AppChannel* k)
 {
     if (!k) return;
     AppServerInfo* s = k->Srv;
-    thread_mutex_lock_inline(&s->CanaisLock);
-    lista_tira(s, k);
-    if (k->Cli && k->Cli->Canal == k) k->Cli->Canal = 0;
-    thread_mutex_unlock_inline(&s->CanaisLock);
+    thread_mutex_lock_inline(&s->ChannelsLock);
+    channel_list_remove(s, k);
+    if (k->Cli && k->Cli->Channel == k) k->Cli->Channel = 0;
+    thread_mutex_unlock_inline(&s->ChannelsLock);
 
-    net_fechar(k->Net, true);   // SSE nao tem Content-Length: o fim do fluxo e o fim da conexao
-    net_ocupar(k->Net, -1);
-    net_soltar(k->Net);
+    net_close(k->Net, true);   // SSE nao tem Content-Length: o fim do fluxo e o fim da conexao
+    net_add_busy(k->Net, -1);
+    net_release(k->Net);
     memop_free_raw(k);
 }
 
-void http_canal_conexao_caiu(AppClientInfo* c)
+void http_channel_connection_lost(AppClientInfo* c)
 {
     AppServerInfo* s = c->Server;
-    thread_mutex_lock_inline(&s->CanaisLock);
-    if (c->Canal) c->Canal->Morto = 1;
-    thread_mutex_unlock_inline(&s->CanaisLock);
+    thread_mutex_lock_inline(&s->ChannelsLock);
+    if (c->Channel) c->Channel->Dead = 1;
+    thread_mutex_unlock_inline(&s->ChannelsLock);
 }
 
-int http_canal_tick(AppServerInfo* s)
+int http_channel_tick(AppServerInfo* s)
 {
     int hb = s->Config.SseHeartbeatMs;
     if (hb <= 0) return -1;
-    long long agora = agora_ms();
-    long long prox = -1;   // ms ate o proximo heartbeat devido
-    static const char comentario[] = ": \n\n";
-    thread_mutex_lock_inline(&s->CanaisLock);
-    for (AppCanal* k = s->Canais; k; k = k->Prox)
+    long long now = now_ms();
+    long long next_due = -1;   // ms ate o proximo heartbeat devido
+    static const char comment[] = ": \n\n";
+    thread_mutex_lock_inline(&s->ChannelsLock);
+    for (AppChannel* k = s->Channels; k; k = k->Next)
     {
-        if (k->Morto) continue;
-        if (agora - k->UltimoEnvio >= hb) envia(k, comentario, (int)sizeof(comentario) - 1);
-        long long falta = k->UltimoEnvio + hb - agora;
-        if (falta < 0) falta = 0;
-        if (prox < 0 || falta < prox) prox = falta;
+        if (k->Dead) continue;
+        if (now - k->LastSend >= hb) send_raw(k, comment, (int)sizeof(comment) - 1);
+        long long remaining = k->LastSend + hb - now;
+        if (remaining < 0) remaining = 0;
+        if (next_due < 0 || remaining < next_due) next_due = remaining;
     }
-    thread_mutex_unlock_inline(&s->CanaisLock);
-    return prox < 0 ? -1 : (int)(prox > 0x7fffffff ? 0x7fffffff : prox);
+    thread_mutex_unlock_inline(&s->ChannelsLock);
+    return next_due < 0 ? -1 : (int)(next_due > 0x7fffffff ? 0x7fffffff : next_due);
 }

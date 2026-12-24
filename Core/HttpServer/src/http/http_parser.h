@@ -4,7 +4,7 @@
 //  CAMADA 2 (HTTP): parser INCREMENTAL de requisicoes.
 //
 //  Recebe bytes em pedacos de qualquer tamanho (como chegam do socket) e entrega cada
-//  requisicao COMPLETA, na ordem, por callback -- sincrono, dentro de http_parser_alimentar.
+//  requisicao COMPLETA, na ordem, por callback -- sincrono, dentro de http_parser_feed.
 //  Nao sabe de socket, de thread, nem de como a mensagem vai ser despachada: isso e de quem
 //  chama (hoje a conexao por thread; na Fase 4, a tarefa do reator).
 //
@@ -13,10 +13,10 @@
 //    - acima: gravado direto num arquivo temporario em TempDir, conforme chega. A memoria
 //      fica constante qualquer que seja o tamanho do upload. Message->ContentFile guarda o
 //      caminho; message_release apaga o arquivo, a menos que o handler o tenha levado
-//      (app_corpo_salvar). Message->ContentLength vale nos dois casos.
+//      (app_body_save). Message->ContentLength vale nos dois casos.
 //
 //  Erro (cabecalho grande demais, requisicao malformada, corpo acima do limite, falha ao
-//  gravar o temporario): chama ao_erro UMA vez com o status HTTP adequado e passa a recusar
+//  gravar o temporario): chama on_error UMA vez com o status HTTP adequado e passa a recusar
 //  tudo (alimentar devolve false). Quem chama responde e fecha a conexao.
 
 #ifndef APPSERVER_HTTP_PARSER_H
@@ -37,25 +37,25 @@ extern "C" {
         int64       BodyToDiskBytes;
         const char* TempDir;          // sem barra final
     }
-    HttpParserLimites;
+    HttpParserLimits;
 
-    typedef void (*HttpAoMensagem)(void* ctx, Message* msg);       // msg passa a ser de quem recebe
-    typedef void (*HttpAoErro)(void* ctx, HttpStatusCode status);
+    typedef void (*HttpOnMessage)(void* ctx, Message* msg);       // msg passa a ser de quem recebe
+    typedef void (*HttpOnError)(void* ctx, HttpStatusCode status);
 
     // Limites a partir da configuracao do servidor.
-    HttpParserLimites http_parser_limites(const AppServerConfig* cfg);
+    HttpParserLimits http_parser_limits(const AppServerConfig* cfg);
 
-    HttpParser* http_parser_criar(const HttpParserLimites* lim, HttpAoMensagem ao_mensagem, HttpAoErro ao_erro, void* ctx);
-    void        http_parser_destruir(HttpParser* p);   // descarta requisicao pela metade (e o temporario dela)
+    HttpParser* http_parser_create(const HttpParserLimits* limits, HttpOnMessage on_message, HttpOnError on_error, void* ctx);
+    void        http_parser_destroy(HttpParser* p);   // descarta requisicao pela metade (e o temporario dela)
 
-    // Alimenta bytes recebidos. false = parser em erro (ja avisou por ao_erro).
-    bool        http_parser_alimentar(HttpParser* p, const byte* dados, int n);
+    // Alimenta bytes recebidos. false = parser em erro (ja avisou por on_error).
+    bool        http_parser_feed(HttpParser* p, const byte* data, int n);
 
     // Ha uma requisicao pela metade (cabecalho ou corpo ainda chegando)?
-    bool        http_parser_ocupado(const HttpParser* p);
+    bool        http_parser_busy(const HttpParser* p);
 
     // Caminho do temporario da requisicao EM ANDAMENTO (corpo grande chegando), ou 0.
-    const char* http_parser_arquivo_parcial(const HttpParser* p);
+    const char* http_parser_partial_file(const HttpParser* p);
 
     // ---- auxiliares de parse, usados tambem pelo formatador e pelo despacho ----
     const char* message_command_titule(MessageCommand cmd);

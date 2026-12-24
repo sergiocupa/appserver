@@ -194,9 +194,9 @@ ListX* string_array_release(ListX* ar, bool only_data)
     // a struct (ela pode estar embutida). Aqui o contrato e "libera o container inteiro", e ele
     // veio de list_create (struct no pool): a struct e nossa. Sem isto vazava um bloco por
     // requisicao -- a linha inicial de todo pedido HTTP e quebrada com string_split.
-    ListX* dono = ar;
+    ListX* owner = ar;
     list_release(&ar);
-    memop_free_raw(dono);
+    memop_free_raw(owner);
     return 0;
 }
 

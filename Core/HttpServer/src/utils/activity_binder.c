@@ -204,7 +204,7 @@ ResourceBuffer _file_read_bin(const char* path_file)
 
         if (bytesRead != buffer.Length)
         {
-            perror("Erro ao ler o arquivo");
+            perror("Failed to read the file");
             fclose(file);
             return buffer;
         }
@@ -287,11 +287,11 @@ FunctionBind* binder_extension_exist(FunctionBindList* binders, ListX* prefix, S
         uint64 el = bind->Extension.Length;
         if (el == 0 || !bind->Extension.Content || el > last_segment->Length) continue;
 
-        const char* fim_seg = last_segment->Content + (last_segment->Length - el);
+        const char* segment_end = last_segment->Content + (last_segment->Length - el);
         uint64 i = 0;
         for (; i < el; i++)
         {
-            char a = fim_seg[i], b = bind->Extension.Content[i];
+            char a = segment_end[i], b = bind->Extension.Content[i];
             if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
             if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
             if (a != b) break;

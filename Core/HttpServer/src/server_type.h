@@ -21,7 +21,7 @@
 #include "thread_handler.h"
 #include "memory_pool.h"
 #include "utils/xpb_compat.h"
-#include "../submodules/yason/yason/src/yason_element.h"
+#include "../../../Libs/yason/yason/src/yason_element.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -88,17 +88,17 @@ typedef struct _ThunkArgs ThunkArgs;
         void*              Handle;       // numero do socket: so para log
         AppServerInfo*     Server;
         struct HttpParser* Parser;
-        struct NetConexao* Net;          // transporte (camada 1)
+        struct NetConnection* Net;          // transporte (camada 1)
         struct HttpWs*     Ws;           // quadros WebSocket (modo WebSocket)
-        struct AppCanal*   Canal;        // canal SSE aberto nesta conexao
-        bool               EmCanal;      // a conexao virou fluxo SSE: entrada e ignorada
+        struct AppChannel*   Channel;        // canal SSE aberto nesta conexao
+        bool               InChannel;      // a conexao virou fluxo SSE: entrada e ignorada
 
-        // Requisicoes que chegaram enquanto uma rota longa tinha a vez (http_conexao.c).
+        // Requisicoes que chegaram enquanto uma rota longa tinha a vez (http_connection.c).
         xmutex_t           Lock;
-        Message**          Fila;
-        int                NFila, CapFila, IniFila;
-        bool               Ocupada;
-        HttpStatusCode     ErroParserPendente; // under Lock; response waits for earlier requests
+        Message**          Queue;
+        int                QueueCount, QueueCap, QueueHead;
+        bool               Busy;
+        HttpStatusCode     PendingParserError; // under Lock; response waits for earlier requests
     };
 
 
@@ -125,9 +125,9 @@ typedef struct _ThunkArgs ThunkArgs;
         ListX Route;
         StringX      Extension;
         StringX      AbsPathWebContent;
-        bool        Longa;           // roda na pista longa (app_add_receiver_longa)
-        xatomic_int Lentas;          // execucoes recentes acima de Config.RotaLentaUs (0..8)
-        volatile bool Lenta;         // aprendida: rota curta que demora -> fora do reator
+        bool        IsLong;           // roda na pista longa (app_add_receiver_long)
+        xatomic_int SlowRuns;          // execucoes recentes acima de Config.SlowRouteUs (0..8)
+        volatile bool IsSlow;         // aprendida: rota curta que demora -> fora do reator
         ThunkArgs   Thung;
 		MessageMatchReceiverCalback CallbackFunc;
     }
@@ -151,32 +151,32 @@ typedef struct _ThunkArgs ThunkArgs;
     // Onde uma requisicao roda (camada 3 decide, camada 2 executa):
     //   CURTA: na mesma thread que leu (o reator, no modo sincrono)
     //   LENTA: rota curta que demora (aprendido pelo tempo medido): numa tarefa do pool
-    //   LONGA: na pista longa (app_add_receiver_longa); a conexao espera a vez
-    enum { ROTA_CURTA = 0, ROTA_LENTA = 1, ROTA_LONGA = 2 };
+    //   LONGA: na pista longa (app_add_receiver_long); a conexao espera a vez
+    enum { ROUTE_SHORT = 0, ROUTE_SLOW = 1, ROUTE_LONG = 2 };
     struct _AppServerInfo
     {
         AppServerConfig           Config;   // copia; strings apontam para os campos abaixo
         char                      TempDir[1024];
         bool                      IsRunning;
-        xatomic_int               Encerrando;
+        xatomic_int               ShuttingDown;
         int                       Port;
         StringX                    AgentName;
         ContentTypeOption         DefaultWebApiObjectType;
         StringX                    AbsLocal;
         ListX*              Prefix;
-        struct NetServidor*       Net;           // transporte: reator + conexoes
-        struct Pista*             PistaLonga;    // rotas longas e jobs (utils/pista.c), criada no 1o uso
-        RequestCallback           Despachar;     // executa uma requisicao (camada 3)
-        int                     (*Classificar)(Message* m);   // ROTA_CURTA / ROTA_LENTA / ROTA_LONGA
+        struct NetServer*       Net;           // transporte: reator + conexoes
+        struct Lane*             LongLane;    // rotas longas e jobs (utils/lane.c), criada no 1o uso
+        RequestCallback           Dispatch;     // executa uma requisicao (camada 3)
+        int                     (*Classify)(Message* m);   // ROUTE_SHORT / ROUTE_SLOW / ROUTE_LONG
         xmutex_t                  ClientsLock;
         AppClientList*            Clients;
-        xmutex_t                  CanaisLock;    // canais SSE abertos (heartbeat)
-        struct AppCanal*          Canais;
-        xmutex_t                  TopicosLock;   // topicos e jobs (app_topico.c)
-        void*                     Topicos;
-        xatomic_int               SsePistas;     // diagnostico: pistas de entrega SSE mandadas ao pool
-        xmutex_t                  PerfilLock;    // pedidos de performance (app_perfil_performance_*)
-        int                       PerfilPedidos;
+        xmutex_t                  ChannelsLock;    // canais SSE abertos (heartbeat)
+        struct AppChannel*          Channels;
+        xmutex_t                  TopicsLock;   // topicos e jobs (app_topic.c)
+        void*                     Topics;
+        xatomic_int               SseLanes;     // diagnostico: pistas de entrega SSE mandadas ao pool
+        xmutex_t                  ProfileLock;    // pedidos de performance (app_performance_profile_*)
+        int                       ProfileRequests;
         FunctionBindList*         BindList;
         MessageEventList*         Events;
     };
@@ -204,7 +204,7 @@ typedef struct _ThunkArgs ThunkArgs;
     MessageEventList* event_list_release(MessageEventList* list, bool only_data);
     void event_list_remove(MessageEventList* list, MessageEvent* item);
     void                 appclient_list_remove(AppClientList* list, AppClientInfo* cli);
-void app_topicos_liberar(AppServerInfo* server);
+void app_topics_release(AppServerInfo* server);
 #ifdef __cplusplus
 }
 #endif

@@ -12,8 +12,8 @@
 //    - com todas ocupadas, o trabalho espera na fila (ordem de chegada);
 //    - thread sem trabalho espera numa variavel de condicao (bloqueio do sistema).
 
-#ifndef APPSERVER_PISTA_H
-#define APPSERVER_PISTA_H
+#ifndef APPSERVER_LANE_H
+#define APPSERVER_LANE_H
 
 #include <stdbool.h>
 
@@ -21,19 +21,19 @@
 extern "C" {
 #endif
 
-    typedef struct Pista Pista;
+    typedef struct Lane Lane;
 
-    Pista* pista_criar(int max_threads);
+    Lane* lane_create(int max_threads);
     // Reject new submissions, finish accepted work, join workers and release the queue.
-    void   pista_destruir(Pista* p);
-    bool   pista_submeter(Pista* p, void (*fn)(void*), void* arg);   // false = sem memoria/sem thread
+    void   lane_destroy(Lane* p);
+    bool   lane_submit(Lane* p, void (*fn)(void*), void* arg);   // false = sem memoria/sem thread
 
     // Diagnostico
-    int    pista_threads(Pista* p);      // threads criadas
-    int    pista_na_fila(Pista* p);      // trabalhos esperando thread
+    int    lane_threads(Lane* p);      // threads criadas
+    int    lane_queued(Lane* p);      // trabalhos esperando thread
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif  // APPSERVER_PISTA_H
+#endif  // APPSERVER_LANE_H

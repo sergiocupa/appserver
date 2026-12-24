@@ -15,13 +15,13 @@
 //    - quem assina recebe primeiro o RETIDO: tudo o que acumula (start, track-done, done,
 //      error) na ordem, e o ultimo valor de cada slot que substitui (progresso por pista).
 //      Recarregar a pagina no meio do job mostra o estado atual e segue dali;
-//    - fim do job: o topico encerra, os fluxos fecham; o retido fica RETENCAO_MS para quem
+//    - fim do job: o topico encerra, os fluxos fecham; o retido fica RETENTION_MS para quem
 //      chegar atrasado (ex.: reconectou logo depois do "done").
 
 #include "../include/appserver.h"
 #include "server_type.h"
-#include "http/http_canal.h"
-#include "http/http_conexao.h"
+#include "http/http_channel.h"
+#include "http/http_connection.h"
 #include "atomics.h"
 #include "memory_pool.h"
 #include <stdio.h>
@@ -29,118 +29,118 @@
 #include <string.h>
 
 #ifdef _WIN32
-  static long long agora_ms(void) { return (long long)GetTickCount64(); }
+  static long long now_ms(void) { return (long long)GetTickCount64(); }
 #else
   #include <time.h>
-  static long long agora_ms(void)
+  static long long now_ms(void)
   {
       struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
       return (long long)t.tv_sec * 1000LL + t.tv_nsec / 1000000;
   }
 #endif
 
-#define RETENCAO_MS (5 * 60 * 1000)
+#define RETENTION_MS (5 * 60 * 1000)
 
-typedef struct Item { char* Slot; char* Dados; struct Item* Prox; } Item;
+typedef struct Item { char* Slot; char* Text; struct Item* Next; } Item;
 
-typedef struct Topico
+typedef struct Topic
 {
-    char*          Nome;
-    Item          *Acum, *AcumFim;   // em ordem de publicacao
-    Item*          Subst;            // um por slot
-    AppCanal**     Ass;
-    int            NAss, CapAss;
-    bool           Encerrado;
-    long long      EncerradoEm;
-    bool           JobRodando;
-    struct Topico* Prox;
+    char*          Name;
+    Item          *Accumulated, *AccumulatedTail;   // em ordem de publicacao
+    Item*          Replaceable;            // um por slot
+    AppChannel**     Subscribers;
+    int            SubscriberCount, SubscriberCap;
+    bool           Ended;
+    long long      EndedAt;
+    bool           JobRunning;
+    struct Topic* Next;
 }
-Topico;
+Topic;
 
 struct AppJob
 {
     AppServerInfo* Srv;
-    char*          Chave;
+    char*          Key;
     AppJobFn       Fn;
     void*          Arg;
-    void         (*Liberar)(void*);
+    void         (*Release)(void*);
 };
 
 // ---- memoria (memory_pool do xplatbase: liberar de outra thread e suportado) -----------------
 
-static char* copia_str(const char* s) { if (!s) return 0; size_t n = strlen(s) + 1; char* d = (char*)memop_alloc_raw(n); if (d) memcpy(d, s, n); return d; }
+static char* copy_str(const char* s) { if (!s) return 0; size_t n = strlen(s) + 1; char* d = (char*)memop_alloc_raw(n); if (d) memcpy(d, s, n); return d; }
 
-static void itens_libera(Item* i) { while (i) { Item* p = i->Prox; memop_free_raw(i->Slot); memop_free_raw(i->Dados); memop_free_raw(i); i = p; } }
+static void items_free(Item* i) { while (i) { Item* p = i->Next; memop_free_raw(i->Slot); memop_free_raw(i->Text); memop_free_raw(i); i = p; } }
 
-static void retido_limpa(Topico* t)
+static void clear_retained(Topic* t)
 {
-    itens_libera(t->Acum); itens_libera(t->Subst);
-    t->Acum = t->AcumFim = t->Subst = 0;
+    items_free(t->Accumulated); items_free(t->Replaceable);
+    t->Accumulated = t->AccumulatedTail = t->Replaceable = 0;
 }
 
-// ---- registro (sob TopicosLock) ---------------------------------------------------------------
+// ---- registro (sob TopicsLock) ---------------------------------------------------------------
 
-static void fecha_assinantes(Topico* t)
+static void close_subscribers(Topic* t)
 {
-    for (int i = 0; i < t->NAss; i++) app_canal_fechar(t->Ass[i]);
-    t->NAss = 0;
+    for (int i = 0; i < t->SubscriberCount; i++) app_channel_close(t->Subscribers[i]);
+    t->SubscriberCount = 0;
 }
 
-// Tira topicos encerrados ha mais de RETENCAO_MS, sem ninguem.
-static void purga(AppServerInfo* s)
+// Tira topicos encerrados ha mais de RETENTION_MS, sem ninguem.
+static void purge_topics(AppServerInfo* s)
 {
-    long long agora = agora_ms();
-    Topico** pp = (Topico**)&s->Topicos;
+    long long now = now_ms();
+    Topic** pp = (Topic**)&s->Topics;
     while (*pp)
     {
-        Topico* t = *pp;
-        if (t->Encerrado && !t->JobRodando && t->NAss == 0 && agora - t->EncerradoEm > RETENCAO_MS)
+        Topic* t = *pp;
+        if (t->Ended && !t->JobRunning && t->SubscriberCount == 0 && now - t->EndedAt > RETENTION_MS)
         {
-            *pp = t->Prox;
-            retido_limpa(t); memop_free_raw(t->Ass); memop_free_raw(t->Nome); memop_free_raw(t);
+            *pp = t->Next;
+            clear_retained(t); memop_free_raw(t->Subscribers); memop_free_raw(t->Name); memop_free_raw(t);
             continue;
         }
-        pp = &t->Prox;
+        pp = &t->Next;
     }
 }
 
-static Topico* acha(AppServerInfo* s, const char* nome, bool cria)
+static Topic* find_topic(AppServerInfo* s, const char* name, bool create_new)
 {
-    for (Topico* t = (Topico*)s->Topicos; t; t = t->Prox) if (!strcmp(t->Nome, nome)) return t;
-    if (!cria) return 0;
-    purga(s);
-    Topico* t = (Topico*)memop_calloc_raw(1, sizeof(Topico));
+    for (Topic* t = (Topic*)s->Topics; t; t = t->Next) if (!strcmp(t->Name, name)) return t;
+    if (!create_new) return 0;
+    purge_topics(s);
+    Topic* t = (Topic*)memop_calloc_raw(1, sizeof(Topic));
     if (!t) return 0;
-    t->Nome = copia_str(nome);
-    t->Prox = (Topico*)s->Topicos;
-    s->Topicos = t;
+    t->Name = copy_str(name);
+    t->Next = (Topic*)s->Topics;
+    s->Topics = t;
     return t;
 }
 
 // Tira da lista os assinantes cuja conexao caiu (o envio falhou ou a conexao fechou).
-static void poda(Topico* t)
+static void trim_topic(Topic* t)
 {
     int j = 0;
-    for (int i = 0; i < t->NAss; i++)
+    for (int i = 0; i < t->SubscriberCount; i++)
     {
-        if (app_canal_ativo(t->Ass[i])) t->Ass[j++] = t->Ass[i];
-        else app_canal_fechar(t->Ass[i]);
+        if (app_channel_active(t->Subscribers[i])) t->Subscribers[j++] = t->Subscribers[i];
+        else app_channel_close(t->Subscribers[i]);
     }
-    t->NAss = j;
+    t->SubscriberCount = j;
 }
 
-static bool envia_item(AppCanal* k, const Item* it) { return app_canal_evento(k, 0, it->Dados); }
+static bool send_item(AppChannel* k, const Item* it) { return app_channel_event(k, 0, it->Text); }
 
 // ---- entrega -------------------------------------------------------------------------------
-// O evento vem formatado uma vez; para cada assinante e um net_enviar: um send() que nao
+// O evento vem formatado uma vez; para cada assinante e um net_send: um send() que nao
 // bloqueia (o que o socket nao aceitar vai para a fila daquele cliente, que o reator escoa).
 //
-// A mesma regra do reator: quem publica entrega ele mesmo ate Config.SseVoltaUs. Poucos
+// A mesma regra do reator: quem publica entrega ele mesmo ate Config.SseTurnUs. Poucos
 // assinantes cabem nisso e nenhuma thread acorda (bateria). Passou do tempo: o custo medido
-// por envio diz quantos assinantes cabem numa pista (limitado por SseMaxPorPista), o resto e
+// por envio diz quantos assinantes cabem numa pista (limitado por SseMaxPerLane), o resto e
 // dividido em pistas e vai ao pool -- e quem publica continua pegando pistas tambem.
 //
-// So retorna com TODAS as pistas entregues, ainda sob TopicosLock: o proximo evento do topico
+// So retorna com TODAS as pistas entregues, ainda sob TopicsLock: o proximo evento do topico
 // nao comeca antes deste acabar (a ordem por assinante se mantem), nenhum canal e fechado no
 // meio de um envio, e nao se forma fila de eventos: com muitos assinantes, quem publica espera
 // a entrega (pressao para tras), nao empilha.
@@ -148,62 +148,62 @@ static bool envia_item(AppCanal* k, const Item* it) { return app_canal_evento(k,
 // Tarefa que so roda depois que as pistas acabaram nao toca em canal nem no evento: pega
 // nada e solta a referencia. Por isso a Entrega vive no heap, contada.
 
-#define SSE_AJUDANTES_MAX 8   // tarefas por evento, alem de quem publica
+#define SSE_HELPERS_MAX 8   // tarefas por evento, alem de quem publica
 
 #ifdef _WIN32
-  static long long agora_us(void)
+  static long long now_us(void)
   {
       static LARGE_INTEGER f; LARGE_INTEGER c;
       if (!f.QuadPart) QueryPerformanceFrequency(&f);
       QueryPerformanceCounter(&c);
       return (long long)(c.QuadPart / f.QuadPart) * 1000000LL + (long long)((c.QuadPart % f.QuadPart) * 1000000LL / f.QuadPart);
   }
-  static void cede(void) { SwitchToThread(); }
+  static void yield_thread(void) { SwitchToThread(); }
 #else
   #include <sched.h>
-  static long long agora_us(void)
+  static long long now_us(void)
   {
       struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
       return (long long)t.tv_sec * 1000000LL + t.tv_nsec / 1000;
   }
-  static void cede(void) { sched_yield(); }
+  static void yield_thread(void) { sched_yield(); }
 #endif
 
-typedef struct Entrega
+typedef struct Delivery
 {
     xmutex_t    Lock;
-    AppCanal**  Ass;        // valido enquanto quem publica nao retorna (segura TopicosLock)
+    AppChannel**  Subscribers;        // valido enquanto quem publica nao retorna (segura TopicsLock)
     int         N, K;       // assinantes; tamanho da pista
-    int         Prox;       // primeiro assinante ainda sem pista
-    int         EmCurso;    // pistas sendo entregues agora
+    int         Next;       // primeiro assinante ainda sem pista
+    int         InProgress;    // pistas sendo entregues agora
     int         Refs;       // quem publica + tarefas que ainda nao sairam
     const byte* D;
-    int         Tam;
+    int         Size;
 }
-Entrega;
+Delivery;
 
-static bool pega_pista(Entrega* e, int* ini, int* fim)
+static bool take_lane(Delivery* e, int* start, int* end)
 {
     thread_mutex_lock_inline(&e->Lock);
-    bool ok = e->Prox < e->N;
-    if (ok) { *ini = e->Prox; *fim = e->Prox + e->K < e->N ? e->Prox + e->K : e->N; e->Prox = *fim; e->EmCurso++; }
+    bool ok = e->Next < e->N;
+    if (ok) { *start = e->Next; *end = e->Next + e->K < e->N ? e->Next + e->K : e->N; e->Next = *end; e->InProgress++; }
     thread_mutex_unlock_inline(&e->Lock);
     return ok;
 }
 
-static void entrega_pistas(Entrega* e)
+static void deliver_lanes(Delivery* e)
 {
-    int ini, fim;
-    while (pega_pista(e, &ini, &fim))
+    int start, end;
+    while (take_lane(e, &start, &end))
     {
-        for (int i = ini; i < fim; i++) http_canal_enviar_pronto(e->Ass[i], e->D, e->Tam);
+        for (int i = start; i < end; i++) http_channel_send_ready(e->Subscribers[i], e->D, e->Size);
         thread_mutex_lock_inline(&e->Lock);
-        e->EmCurso--;
+        e->InProgress--;
         thread_mutex_unlock_inline(&e->Lock);
     }
 }
 
-static void solta(Entrega* e)
+static void release_delivery(Delivery* e)
 {
     thread_mutex_lock_inline(&e->Lock);
     int r = --e->Refs;
@@ -211,231 +211,231 @@ static void solta(Entrega* e)
     if (r == 0) { thread_mutex_destroy_inline(&e->Lock); memop_free_raw(e); }
 }
 
-static void tarefa_pista(void* arg) { Entrega* e = (Entrega*)arg; entrega_pistas(e); solta(e); }
+static void lane_task(void* arg) { Delivery* e = (Delivery*)arg; deliver_lanes(e); release_delivery(e); }
 
-static void entrega(AppServerInfo* s, AppCanal** ass, int n, const byte* d, int tam)
+static void deliver(AppServerInfo* s, AppChannel** subscribers, int n, const byte* d, int data_len)
 {
-    int orc = s->Config.SseVoltaUs;
-    long long t0 = agora_us();
+    int budget = s->Config.SseTurnUs;
+    long long t0 = now_us();
     int i = 0;
     while (i < n)
     {
-        http_canal_enviar_pronto(ass[i++], d, tam);
-        if (orc > 0 && agora_us() - t0 >= orc) break;
+        http_channel_send_ready(subscribers[i++], d, data_len);
+        if (budget > 0 && now_us() - t0 >= budget) break;
     }
     if (i >= n) return;
 
     // assinantes por pista: os que cabem no mesmo orcamento, pelo custo medido ate aqui
-    long long gasto = agora_us() - t0;
-    int k = gasto > 0 ? (int)((long long)orc * i / gasto) : i;
-    int max = s->Config.SseMaxPorPista;
+    long long elapsed_us = now_us() - t0;
+    int k = elapsed_us > 0 ? (int)((long long)budget * i / elapsed_us) : i;
+    int max = s->Config.SseMaxPerLane;
     if (max > 0 && k > max) k = max;
     if (k < 1) k = 1;
-    int resto = n - i;
-    int ajudantes = (resto + k - 1) / k - 1;   // quem publica tambem pega uma pista
-    if (ajudantes > SSE_AJUDANTES_MAX) ajudantes = SSE_AJUDANTES_MAX;
-    Entrega* e = ajudantes > 0 ? (Entrega*)memop_calloc_raw(1, sizeof(Entrega)) : 0;
+    int remaining = n - i;
+    int helpers = (remaining + k - 1) / k - 1;   // quem publica tambem pega uma pista
+    if (helpers > SSE_HELPERS_MAX) helpers = SSE_HELPERS_MAX;
+    Delivery* e = helpers > 0 ? (Delivery*)memop_calloc_raw(1, sizeof(Delivery)) : 0;
     if (!e)
     {
-        for (; i < n; i++) http_canal_enviar_pronto(ass[i], d, tam);
+        for (; i < n; i++) http_channel_send_ready(subscribers[i], d, data_len);
         return;
     }
     thread_mutex_init_inline(&e->Lock);
-    e->Ass = ass + i; e->N = resto; e->K = k; e->D = d; e->Tam = tam;
-    e->Refs = 1 + ajudantes;
+    e->Subscribers = subscribers + i; e->N = remaining; e->K = k; e->D = d; e->Size = data_len;
+    e->Refs = 1 + helpers;
     ThreadPool* p = s->Config.Pool;
-    int foram = 0;
-    for (int a = 0; a < ajudantes; a++)
-        if (p ? pool_submit_relative(p, tarefa_pista, e) : pool_submit(tarefa_pista, e)) foram++;
-    if (foram < ajudantes)
+    int sent_lanes = 0;
+    for (int a = 0; a < helpers; a++)
+        if (p ? pool_submit_relative(p, lane_task, e) : pool_submit(lane_task, e)) sent_lanes++;
+    if (sent_lanes < helpers)
     {
         thread_mutex_lock_inline(&e->Lock);
-        e->Refs -= ajudantes - foram;
+        e->Refs -= helpers - sent_lanes;
         thread_mutex_unlock_inline(&e->Lock);
     }
-    atomic_add_inline(&s->SsePistas, foram);
+    atomic_add_inline(&s->SseLanes, sent_lanes);
 
-    entrega_pistas(e);
+    deliver_lanes(e);
     // as pistas que outras threads pegaram ainda podem estar enviando: espera (sao curtas,
     // no maximo um orcamento cada)
-    for (int volta = 0;; volta++)
+    for (int turn = 0;; turn++)
     {
         thread_mutex_lock_inline(&e->Lock);
-        bool fim = e->EmCurso == 0;
+        bool done = e->InProgress == 0;
         thread_mutex_unlock_inline(&e->Lock);
-        if (fim) break;
-        if (volta < 64) xcpu_pause(); else cede();
+        if (done) break;
+        if (turn < 64) xcpu_pause(); else yield_thread();
     }
-    solta(e);
+    release_delivery(e);
 }
 
 // ---- API ------------------------------------------------------------------------------------
 
-void app_publicar(AppServerInfo* s, const char* topico, const char* slot, const char* dados)
+void app_publish(AppServerInfo* s, const char* topic_name, const char* slot, const char* data)
 {
-    if (!s || !topico || !dados) return;
-    thread_mutex_lock_inline(&s->TopicosLock);
-    Topico* t = acha(s, topico, true);
-    if (t && !t->Encerrado)
+    if (!s || !topic_name || !data) return;
+    thread_mutex_lock_inline(&s->TopicsLock);
+    Topic* t = find_topic(s, topic_name, true);
+    if (t && !t->Ended)
     {
         // retem
         Item* it = 0;
         if (slot)
         {
-            for (it = t->Subst; it; it = it->Prox) if (!strcmp(it->Slot, slot)) break;
-            if (it) { memop_free_raw(it->Dados); it->Dados = copia_str(dados); }
-            else { it = (Item*)memop_calloc_raw(1, sizeof(Item)); if (it) { it->Slot = copia_str(slot); it->Dados = copia_str(dados); it->Prox = t->Subst; t->Subst = it; } }
+            for (it = t->Replaceable; it; it = it->Next) if (!strcmp(it->Slot, slot)) break;
+            if (it) { memop_free_raw(it->Text); it->Text = copy_str(data); }
+            else { it = (Item*)memop_calloc_raw(1, sizeof(Item)); if (it) { it->Slot = copy_str(slot); it->Text = copy_str(data); it->Next = t->Replaceable; t->Replaceable = it; } }
         }
         else
         {
             it = (Item*)memop_calloc_raw(1, sizeof(Item));
-            if (it) { it->Dados = copia_str(dados); if (t->AcumFim) t->AcumFim->Prox = it; else t->Acum = it; t->AcumFim = it; }
+            if (it) { it->Text = copy_str(data); if (t->AccumulatedTail) t->AccumulatedTail->Next = it; else t->Accumulated = it; t->AccumulatedTail = it; }
         }
-        // entrega: o evento e formatado UMA vez e o mesmo buffer vai a todos (net_enviar nao
+        // entrega: o evento e formatado UMA vez e o mesmo buffer vai a todos (net_send nao
         // bloqueia: o que o socket de um cliente lento nao aceitar fica na fila dele)
-        if (t->NAss > 0)
+        if (t->SubscriberCount > 0)
         {
             ResourceBuffer ev; resource_buffer_init(&ev);
-            http_canal_formata(&ev, 0, dados);
-            entrega(s, t->Ass, t->NAss, ev.Data, ev.Length);
+            http_channel_format(&ev, 0, data);
+            deliver(s, t->Subscribers, t->SubscriberCount, ev.Data, ev.Length);
             resource_buffer_release(&ev, true);
-            poda(t);
+            trim_topic(t);
         }
     }
-    thread_mutex_unlock_inline(&s->TopicosLock);
+    thread_mutex_unlock_inline(&s->TopicsLock);
 }
 
-bool app_assinar(Message* request, const char* topico)
+bool app_subscribe(Message* request, const char* topic_name)
 {
-    if (!request || !request->Client || !topico) return false;
+    if (!request || !request->Client || !topic_name) return false;
     AppServerInfo* s = request->Client->Server;
-    AppCanal* k = app_canal_sse(request);
+    AppChannel* k = app_channel_sse(request);
     if (!k) return false;
-    http_canal_destacar(request);   // o topico guarda o canal: o handler pode retornar
+    http_channel_detach(request);   // o topico guarda o canal: o handler pode retornar
 
-    thread_mutex_lock_inline(&s->TopicosLock);
-    Topico* t = acha(s, topico, true);
-    if (!t) { thread_mutex_unlock_inline(&s->TopicosLock); app_canal_fechar(k); return false; }
+    thread_mutex_lock_inline(&s->TopicsLock);
+    Topic* t = find_topic(s, topic_name, true);
+    if (!t) { thread_mutex_unlock_inline(&s->TopicsLock); app_channel_close(k); return false; }
     // estado retido: o que acumula, em ordem, depois o ultimo de cada slot
-    for (Item* it = t->Acum; it; it = it->Prox) envia_item(k, it);
-    for (Item* it = t->Subst; it; it = it->Prox) envia_item(k, it);
-    if (t->Encerrado)
+    for (Item* it = t->Accumulated; it; it = it->Next) send_item(k, it);
+    for (Item* it = t->Replaceable; it; it = it->Next) send_item(k, it);
+    if (t->Ended)
     {
-        thread_mutex_unlock_inline(&s->TopicosLock);
-        app_canal_fechar(k);   // ja acabou: quem chegou atrasado recebe o retido e o fim
+        thread_mutex_unlock_inline(&s->TopicsLock);
+        app_channel_close(k);   // ja acabou: quem chegou atrasado recebe o retido e o fim
         return true;
     }
-    if (t->NAss == t->CapAss)
+    if (t->SubscriberCount == t->SubscriberCap)
     {
-        int cap = t->CapAss ? t->CapAss * 2 : 8;
-        AppCanal** n = (AppCanal**)memop_realloc_raw(t->Ass, (size_t)cap * sizeof(AppCanal*));
-        if (!n) { thread_mutex_unlock_inline(&s->TopicosLock); app_canal_fechar(k); return false; }
-        t->Ass = n; t->CapAss = cap;
+        int cap = t->SubscriberCap ? t->SubscriberCap * 2 : 8;
+        AppChannel** n = (AppChannel**)memop_realloc_raw(t->Subscribers, (size_t)cap * sizeof(AppChannel*));
+        if (!n) { thread_mutex_unlock_inline(&s->TopicsLock); app_channel_close(k); return false; }
+        t->Subscribers = n; t->SubscriberCap = cap;
     }
-    t->Ass[t->NAss++] = k;
-    thread_mutex_unlock_inline(&s->TopicosLock);
+    t->Subscribers[t->SubscriberCount++] = k;
+    thread_mutex_unlock_inline(&s->TopicsLock);
     return true;
 }
 
-void app_topico_encerrar(AppServerInfo* s, const char* topico)
+void app_topic_close(AppServerInfo* s, const char* topic_name)
 {
-    thread_mutex_lock_inline(&s->TopicosLock);
-    Topico* t = acha(s, topico, false);
-    if (t && !t->Encerrado)
+    thread_mutex_lock_inline(&s->TopicsLock);
+    Topic* t = find_topic(s, topic_name, false);
+    if (t && !t->Ended)
     {
-        t->Encerrado = true;
-        t->EncerradoEm = agora_ms();
-        fecha_assinantes(t);
+        t->Ended = true;
+        t->EndedAt = now_ms();
+        close_subscribers(t);
     }
-    thread_mutex_unlock_inline(&s->TopicosLock);
+    thread_mutex_unlock_inline(&s->TopicsLock);
 }
 
-int app_topico_assinantes(AppServerInfo* s, const char* topico)
+int app_topic_subscribers(AppServerInfo* s, const char* topic_name)
 {
-    thread_mutex_lock_inline(&s->TopicosLock);
-    Topico* t = acha(s, topico, false);
-    if (t) poda(t);
-    int n = t ? t->NAss : 0;
-    thread_mutex_unlock_inline(&s->TopicosLock);
+    thread_mutex_lock_inline(&s->TopicsLock);
+    Topic* t = find_topic(s, topic_name, false);
+    if (t) trim_topic(t);
+    int n = t ? t->SubscriberCount : 0;
+    thread_mutex_unlock_inline(&s->TopicsLock);
     return n;
 }
 
-int app_topico_pistas(AppServerInfo* s) { return s ? atomic_get_inline(&s->SsePistas) : 0; }
+int app_topic_lanes(AppServerInfo* s) { return s ? atomic_get_inline(&s->SseLanes) : 0; }
 
 // ---- jobs -----------------------------------------------------------------------------------
 
-const char* app_job_chave(AppJob* job) { return job ? job->Chave : 0; }
+const char* app_job_key(AppJob* job) { return job ? job->Key : 0; }
 
-void app_job_publicar(AppJob* job, const char* slot, const char* dados)
+void app_job_publish(AppJob* job, const char* slot, const char* data)
 {
-    if (job) app_publicar(job->Srv, job->Chave, slot, dados);
+    if (job) app_publish(job->Srv, job->Key, slot, data);
 }
 
-bool app_job_rodando(AppServerInfo* s, const char* chave)
+bool app_job_running(AppServerInfo* s, const char* key)
 {
-    thread_mutex_lock_inline(&s->TopicosLock);
-    Topico* t = acha(s, chave, false);
-    bool r = t && t->JobRodando;
-    thread_mutex_unlock_inline(&s->TopicosLock);
+    thread_mutex_lock_inline(&s->TopicsLock);
+    Topic* t = find_topic(s, key, false);
+    bool r = t && t->JobRunning;
+    thread_mutex_unlock_inline(&s->TopicsLock);
     return r;
 }
 
-static void job_roda(void* arg)
+static void job_run(void* arg)
 {
     AppJob* j = (AppJob*)arg;
     AppServerInfo* s = j->Srv;
     // job e trabalho pesado (video): com o servidor em economia, o pool fica em performance
     // enquanto ele roda (contado: varios jobs ao mesmo tempo nao se atropelam)
-    bool perf = s->Config.JobsEmPerformance;
-    if (perf) app_perfil_performance_inicio(s);
+    bool perf = s->Config.JobsInPerformance;
+    if (perf) app_performance_profile_begin(s);
     j->Fn(j, j->Arg);
-    if (perf) app_perfil_performance_fim(s);
+    if (perf) app_performance_profile_end(s);
 
-    thread_mutex_lock_inline(&s->TopicosLock);
-    Topico* t = acha(s, j->Chave, false);
-    if (t) t->JobRodando = false;
-    thread_mutex_unlock_inline(&s->TopicosLock);
-    app_topico_encerrar(s, j->Chave);
+    thread_mutex_lock_inline(&s->TopicsLock);
+    Topic* t = find_topic(s, j->Key, false);
+    if (t) t->JobRunning = false;
+    thread_mutex_unlock_inline(&s->TopicsLock);
+    app_topic_close(s, j->Key);
 
-    if (j->Liberar) j->Liberar(j->Arg);
-    memop_free_raw(j->Chave);
+    if (j->Release) j->Release(j->Arg);
+    memop_free_raw(j->Key);
     memop_free_raw(j);
 }
 
-bool app_job_iniciar(AppServerInfo* s, const char* chave, AppJobFn fn, void* arg, void (*liberar)(void*))
+bool app_job_start(AppServerInfo* s, const char* key, AppJobFn fn, void* arg, void (*release_arg)(void*))
 {
-    if (!s || !chave || !fn || atomic_get_inline(&s->Encerrando)) { if (liberar) liberar(arg); return false; }
-    thread_mutex_lock_inline(&s->TopicosLock);
-    Topico* t = acha(s, chave, true);
-    if (!t || t->JobRodando)
+    if (!s || !key || !fn || atomic_get_inline(&s->ShuttingDown)) { if (release_arg) release_arg(arg); return false; }
+    thread_mutex_lock_inline(&s->TopicsLock);
+    Topic* t = find_topic(s, key, true);
+    if (!t || t->JobRunning)
     {
-        thread_mutex_unlock_inline(&s->TopicosLock);
-        if (liberar) liberar(arg);
+        thread_mutex_unlock_inline(&s->TopicsLock);
+        if (release_arg) release_arg(arg);
         return false;   // um por chave: quem pediu de novo so assina o que ja esta rodando
     }
     // rodada nova: o retido da anterior sai (quem ja assinava continua, agora vendo esta)
-    retido_limpa(t);
-    t->Encerrado = false;
-    t->JobRodando = true;
-    thread_mutex_unlock_inline(&s->TopicosLock);
+    clear_retained(t);
+    t->Ended = false;
+    t->JobRunning = true;
+    thread_mutex_unlock_inline(&s->TopicsLock);
 
     AppJob* j = (AppJob*)memop_calloc_raw(1, sizeof(AppJob));
-    j->Srv = s; j->Chave = copia_str(chave); j->Fn = fn; j->Arg = arg; j->Liberar = liberar;
-    if (!http_pista_longa(s, job_roda, j)) job_roda(j);
+    j->Srv = s; j->Key = copy_str(key); j->Fn = fn; j->Arg = arg; j->Release = release_arg;
+    if (!http_long_lane(s, job_run, j)) job_run(j);
     return true;
 }
 
 // Only after the long queue has drained and the reactor has stopped: no publisher or
 // subscriber can race these lists. Channels still retain closed network connections.
-void app_topicos_liberar(AppServerInfo* s)
+void app_topics_release(AppServerInfo* s)
 {
-    Topico* t = (Topico*)s->Topicos;
-    s->Topicos = 0;
+    Topic* t = (Topic*)s->Topics;
+    s->Topics = 0;
     while (t)
     {
-        Topico* next = t->Prox;
-        fecha_assinantes(t); retido_limpa(t);
-        memop_free_raw(t->Ass); memop_free_raw(t->Nome); memop_free_raw(t);
+        Topic* next = t->Next;
+        close_subscribers(t); clear_retained(t);
+        memop_free_raw(t->Subscribers); memop_free_raw(t->Name); memop_free_raw(t);
         t = next;
     }
 }

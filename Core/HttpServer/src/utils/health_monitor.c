@@ -21,7 +21,7 @@
   #include "mem_leak_watch.h"
   #pragma comment(lib, "psapi.lib")
   // pdh.dll NAO e linkada: e carregada por LoadLibrary quando o monitor inicializa (ver
-  // pdh_carregar). Com o import estatico ela era mapeada no processo assim que ele subia,
+  // pdh_load). Com o import estatico ela era mapeada no processo assim que ele subia,
   // mesmo com o monitor desligado; o /DELAYLOAD por pragma nao funciona aqui porque este
   // modulo vira biblioteca ESTATICA e a diretiva nao chega ao link do executavel.
 #else
@@ -52,16 +52,16 @@ static int g_cores = 1;
  * consulta /api/health -- 1 Hz com o painel aberto. Com o painel fechado ninguem amostra e
  * a janela envelhece; por isso ela guarda o INSTANTE de cada amostra e descarta o que
  * passou do tempo, em vez de contar posicoes. */
-#define LEAK_JANELA_SEG   120     /* janela inteira: duas metades de 60 s */
-#define LEAK_MAX_AMOSTRAS 512
-#define LEAK_PISO_OBSERVAR  200   /* piso subindo mais que isto por minuto -> observar */
-#define LEAK_PISO_ALARME   1000   /* ... e mais que isto -> alarme */
+#define LEAK_WINDOW_SEC   120     /* janela inteira: duas metades de 60 s */
+#define LEAK_MAX_SAMPLES 512
+#define LEAK_FLOOR_WATCH  200   /* piso subindo mais que isto por minuto -> observar */
+#define LEAK_FLOOR_ALARM   1000   /* ... e mais que isto -> alarme */
 
-typedef struct { int64 vivos; int64 t_ms; } LeakAmostra;
+typedef struct { int64 live_blocks; int64 t_ms; } LeakSample;
 
-static LeakAmostra g_leak[LEAK_MAX_AMOSTRAS];
+static LeakSample g_leak[LEAK_MAX_SAMPLES];
 static int         g_leak_n;      /* quantas validas, em ordem de chegada */
-static int         g_leak_ini;    /* indice da mais antiga (buffer circular) */
+static int         g_leak_start;    /* indice da mais antiga (buffer circular) */
 
 /* ---- estado do PDH (GPU) ---- */
 #ifdef _WIN32
@@ -84,12 +84,12 @@ static ULONGLONG ft_to_u64(const FILETIME* ft)
 
 static double cpu_percent_win(void)
 {
-    FILETIME cr, ex, kt, ut, agora;
+    FILETIME cr, ex, kt, ut, now;
     if (!GetProcessTimes(GetCurrentProcess(), &cr, &ex, &kt, &ut)) return 0.0;
-    GetSystemTimeAsFileTime(&agora);
+    GetSystemTimeAsFileTime(&now);
 
     ULONGLONG proc = ft_to_u64(&kt) + ft_to_u64(&ut);
-    ULONGLONG wall = ft_to_u64(&agora);
+    ULONGLONG wall = ft_to_u64(&now);
 
     double pct = 0.0;
     if (g_prev_wall != 0 && wall > g_prev_wall)
@@ -128,14 +128,14 @@ static double cpu_percent_posix(void)
     p++;
 
     unsigned long long utime = 0, stime = 0;
-    int campo = 2;                       /* ja passamos por pid e comm */
+    int field_index = 2;                       /* ja passamos por pid e comm */
     while (*p)
     {
         while (*p == ' ') p++;
         if (!*p) break;
-        campo++;
-        if (campo == 14) utime = strtoull(p, &p, 10);
-        else if (campo == 15) { stime = strtoull(p, &p, 10); break; }
+        field_index++;
+        if (field_index == 14) utime = strtoull(p, &p, 10);
+        else if (field_index == 15) { stime = strtoull(p, &p, 10); break; }
         else while (*p && *p != ' ') p++;
     }
 
@@ -168,7 +168,7 @@ static double cpu_percent_posix(void)
 /* ============================================================================
  *  Memoria do processo
  * ========================================================================== */
-static void mem_processo(uint64* rss, uint64* virt)
+static void process_memory(uint64* rss, uint64* virt)
 {
     *rss = 0; *virt = 0;
 #ifdef _WIN32
@@ -233,7 +233,7 @@ static PfnCollectQueryData          pPdhCollectQueryData;
 static PfnGetFormattedCounterArrayA pPdhGetFormattedCounterArrayA;
 static PfnCloseQuery                pPdhCloseQuery;
 
-static int pdh_carregar(void)
+static int pdh_load(void)
 {
     if (g_pdh_dll) return 1;
     // So do diretorio de sistema: nada de achar uma pdh.dll plantada ao lado do executavel.
@@ -254,16 +254,16 @@ static int pdh_carregar(void)
     return 1;
 }
 
-static void pdh_descarregar(void)
+static void pdh_unload(void)
 {
     if (g_pdh_dll) { FreeLibrary(g_pdh_dll); g_pdh_dll = NULL; }
 }
 
-#define GPU_MAX_TIPOS 16
+#define GPU_MAX_TYPES 16
 
-typedef struct { char nome[32]; double soma; } EngTipo;
+typedef struct { char name[32]; double sum; } EngineType;
 
-static int engtype_da_instancia(const char* inst, char* out, int out_size)
+static int engtype_of_instance(const char* inst, char* out, int out_size)
 {
     const char* m = strstr(inst, "engtype_");
     if (!m) return 0;
@@ -274,14 +274,14 @@ static int engtype_da_instancia(const char* inst, char* out, int out_size)
     return i > 0;
 }
 
-static int instancia_e_nossa(const char* inst, DWORD pid)
+static int instance_is_ours(const char* inst, DWORD pid)
 {
-    char alvo[32];
-    snprintf(alvo, sizeof(alvo), "pid_%lu_", (unsigned long)pid);
-    return strncmp(inst, alvo, strlen(alvo)) == 0;
+    char target[32];
+    snprintf(target, sizeof(target), "pid_%lu_", (unsigned long)pid);
+    return strncmp(inst, target, strlen(target)) == 0;
 }
 
-static void gpu_amostra_win(HealthSample* out)
+static void gpu_sample_win(HealthSample* out)
 {
     out->GpuAvailable = 0;
     if (!g_pdh_ok) return;
@@ -293,76 +293,76 @@ static void gpu_amostra_win(HealthSample* out)
 
     /* ---- utilizacao ---- */
     {
-        DWORD tam = 0, count = 0;
-        PDH_STATUS st = pPdhGetFormattedCounterArrayA(g_pdh_util, PDH_FMT_DOUBLE, &tam, &count, NULL);
-        if (st == PDH_MORE_DATA && tam > 0)
+        DWORD data_size = 0, count = 0;
+        PDH_STATUS st = pPdhGetFormattedCounterArrayA(g_pdh_util, PDH_FMT_DOUBLE, &data_size, &count, NULL);
+        if (st == PDH_MORE_DATA && data_size > 0)
         {
-            PDH_FMT_COUNTERVALUE_ITEM_A* itens = (PDH_FMT_COUNTERVALUE_ITEM_A*)memop_alloc_raw(tam);
-            if (itens)
+            PDH_FMT_COUNTERVALUE_ITEM_A* items = (PDH_FMT_COUNTERVALUE_ITEM_A*)memop_alloc_raw(data_size);
+            if (items)
             {
-                if (pPdhGetFormattedCounterArrayA(g_pdh_util, PDH_FMT_DOUBLE, &tam, &count, itens) == ERROR_SUCCESS)
+                if (pPdhGetFormattedCounterArrayA(g_pdh_util, PDH_FMT_DOUBLE, &data_size, &count, items) == ERROR_SUCCESS)
                 {
-                    EngTipo tipos[GPU_MAX_TIPOS];
+                    EngineType types[GPU_MAX_TYPES];
                     int nt = 0;
                     double video = 0.0;
 
                     for (DWORD i = 0; i < count; i++)
                     {
-                        const char* inst = itens[i].szName;
-                        if (!inst || !instancia_e_nossa(inst, pid)) continue;
+                        const char* inst = items[i].szName;
+                        if (!inst || !instance_is_ours(inst, pid)) continue;
 
                         char et[32];
-                        if (!engtype_da_instancia(inst, et, sizeof(et))) continue;
+                        if (!engtype_of_instance(inst, et, sizeof(et))) continue;
 
-                        double v = itens[i].FmtValue.doubleValue;
+                        double v = items[i].FmtValue.doubleValue;
                         if (v < 0.0) v = 0.0;
 
                         if (strstr(et, "Video")) video += v;
 
-                        int achou = -1;
-                        for (int k = 0; k < nt; k++) if (strcmp(tipos[k].nome, et) == 0) { achou = k; break; }
-                        if (achou < 0 && nt < GPU_MAX_TIPOS)
+                        int found = -1;
+                        for (int k = 0; k < nt; k++) if (strcmp(types[k].name, et) == 0) { found = k; break; }
+                        if (found < 0 && nt < GPU_MAX_TYPES)
                         {
-                            achou = nt++;
-                            snprintf(tipos[achou].nome, sizeof(tipos[achou].nome), "%s", et);
-                            tipos[achou].soma = 0.0;
+                            found = nt++;
+                            snprintf(types[found].name, sizeof(types[found].name), "%s", et);
+                            types[found].sum = 0.0;
                         }
-                        if (achou >= 0) tipos[achou].soma += v;
+                        if (found >= 0) types[found].sum += v;
                     }
 
-                    double maior = 0.0;
-                    for (int k = 0; k < nt; k++) if (tipos[k].soma > maior) maior = tipos[k].soma;
+                    double largest = 0.0;
+                    for (int k = 0; k < nt; k++) if (types[k].sum > largest) largest = types[k].sum;
 
-                    out->GpuPercent       = maior > 100.0 ? 100.0 : maior;
+                    out->GpuPercent       = largest > 100.0 ? 100.0 : largest;
                     out->GpuEncodePercent = video > 100.0 ? 100.0 : video;
                 }
-                memop_free_raw(itens);
+                memop_free_raw(items);
             }
         }
     }
 
     /* ---- memoria dedicada ---- */
     {
-        DWORD tam = 0, count = 0;
-        PDH_STATUS st = pPdhGetFormattedCounterArrayA(g_pdh_mem, PDH_FMT_LARGE, &tam, &count, NULL);
-        if (st == PDH_MORE_DATA && tam > 0)
+        DWORD data_size = 0, count = 0;
+        PDH_STATUS st = pPdhGetFormattedCounterArrayA(g_pdh_mem, PDH_FMT_LARGE, &data_size, &count, NULL);
+        if (st == PDH_MORE_DATA && data_size > 0)
         {
-            PDH_FMT_COUNTERVALUE_ITEM_A* itens = (PDH_FMT_COUNTERVALUE_ITEM_A*)memop_alloc_raw(tam);
-            if (itens)
+            PDH_FMT_COUNTERVALUE_ITEM_A* items = (PDH_FMT_COUNTERVALUE_ITEM_A*)memop_alloc_raw(data_size);
+            if (items)
             {
-                if (pPdhGetFormattedCounterArrayA(g_pdh_mem, PDH_FMT_LARGE, &tam, &count, itens) == ERROR_SUCCESS)
+                if (pPdhGetFormattedCounterArrayA(g_pdh_mem, PDH_FMT_LARGE, &data_size, &count, items) == ERROR_SUCCESS)
                 {
-                    uint64 soma = 0;
+                    uint64 sum = 0;
                     for (DWORD i = 0; i < count; i++)
                     {
-                        const char* inst = itens[i].szName;
-                        if (!inst || !instancia_e_nossa(inst, pid)) continue;
-                        LONGLONG v = itens[i].FmtValue.largeValue;
-                        if (v > 0) soma += (uint64)v;
+                        const char* inst = items[i].szName;
+                        if (!inst || !instance_is_ours(inst, pid)) continue;
+                        LONGLONG v = items[i].FmtValue.largeValue;
+                        if (v > 0) sum += (uint64)v;
                     }
-                    out->GpuMemoryBytes = soma;
+                    out->GpuMemoryBytes = sum;
                 }
-                memop_free_raw(itens);
+                memop_free_raw(items);
             }
         }
     }
@@ -371,7 +371,7 @@ static void gpu_amostra_win(HealthSample* out)
 static void gpu_init_win(void)
 {
     g_pdh_ok = 0;
-    if (!pdh_carregar()) return;   /* sem pdh.dll: GPU fica "n/d" */
+    if (!pdh_load()) return;   /* sem pdh.dll: GPU fica "n/d" */
     if (pPdhOpenQueryA(NULL, 0, &g_pdh) != ERROR_SUCCESS) return;
 
     /* Os contadores de GPU so existem a partir do Windows 10 1709. Em versao mais antiga
@@ -395,7 +395,7 @@ static void gpu_init_win(void)
 /* ============================================================================
  *  Alarme de vazamento (barato: so contadores, nada de suspender thread)
  * ========================================================================== */
-static int64 agora_ms(void)
+static int64 now_ms(void)
 {
 #ifdef _WIN32
     return (int64)GetTickCount64();
@@ -406,70 +406,70 @@ static int64 agora_ms(void)
 #endif
 }
 
-static void leak_registra(int64 vivos, HealthSample* out)
+static void leak_record(int64 live_blocks, HealthSample* out)
 {
-    int64 t = agora_ms();
+    int64 t = now_ms();
 
     /* entra a nova amostra */
-    if (g_leak_n < LEAK_MAX_AMOSTRAS)
+    if (g_leak_n < LEAK_MAX_SAMPLES)
     {
-        int pos = (g_leak_ini + g_leak_n) % LEAK_MAX_AMOSTRAS;
-        g_leak[pos].vivos = vivos; g_leak[pos].t_ms = t;
+        int pos = (g_leak_start + g_leak_n) % LEAK_MAX_SAMPLES;
+        g_leak[pos].live_blocks = live_blocks; g_leak[pos].t_ms = t;
         g_leak_n++;
     }
     else
     {
-        g_leak[g_leak_ini].vivos = vivos; g_leak[g_leak_ini].t_ms = t;
-        g_leak_ini = (g_leak_ini + 1) % LEAK_MAX_AMOSTRAS;
+        g_leak[g_leak_start].live_blocks = live_blocks; g_leak[g_leak_start].t_ms = t;
+        g_leak_start = (g_leak_start + 1) % LEAK_MAX_SAMPLES;
     }
 
     /* sai o que passou da janela */
     while (g_leak_n > 0)
     {
-        LeakAmostra* velha = &g_leak[g_leak_ini];
-        if (t - velha->t_ms <= (int64)LEAK_JANELA_SEG * 1000) break;
-        g_leak_ini = (g_leak_ini + 1) % LEAK_MAX_AMOSTRAS;
+        LeakSample* oldest = &g_leak[g_leak_start];
+        if (t - oldest->t_ms <= (int64)LEAK_WINDOW_SEC * 1000) break;
+        g_leak_start = (g_leak_start + 1) % LEAK_MAX_SAMPLES;
         g_leak_n--;
     }
 
     if (g_leak_n < 2) return;
 
-    int64 t_ini = g_leak[g_leak_ini].t_ms;
-    int64 span  = t - t_ini;
+    int64 t_start = g_leak[g_leak_start].t_ms;
+    int64 span  = t - t_start;
     out->LeakWindowSec = (int)(span / 1000);
 
     /* Só vale a pena decidir com a janela razoavelmente cheia. Antes disso o piso da
      * metade velha ainda e o proprio inicio do processo, e qualquer aquecimento normal
      * passaria por vazamento. */
-    if (span < (int64)LEAK_JANELA_SEG * 1000 / 2) return;
+    if (span < (int64)LEAK_WINDOW_SEC * 1000 / 2) return;
 
-    int64 meio = t_ini + span / 2;
-    int64 piso_velho = 0, piso_novo = 0;
-    int   tem_velho = 0, tem_novo = 0;
+    int64 middle = t_start + span / 2;
+    int64 old_floor = 0, new_floor = 0;
+    int   has_old = 0, has_new = 0;
 
     for (int i = 0; i < g_leak_n; i++)
     {
-        LeakAmostra* a = &g_leak[(g_leak_ini + i) % LEAK_MAX_AMOSTRAS];
-        if (a->t_ms <= meio)
+        LeakSample* a = &g_leak[(g_leak_start + i) % LEAK_MAX_SAMPLES];
+        if (a->t_ms <= middle)
         {
-            if (!tem_velho || a->vivos < piso_velho) { piso_velho = a->vivos; tem_velho = 1; }
+            if (!has_old || a->live_blocks < old_floor) { old_floor = a->live_blocks; has_old = 1; }
         }
         else
         {
-            if (!tem_novo || a->vivos < piso_novo) { piso_novo = a->vivos; tem_novo = 1; }
+            if (!has_new || a->live_blocks < new_floor) { new_floor = a->live_blocks; has_new = 1; }
         }
     }
-    if (!tem_velho || !tem_novo) return;
+    if (!has_old || !has_new) return;
 
-    int64 delta = piso_novo - piso_velho;
-    double minutos = (double)span / 2.0 / 60000.0;   /* cada metade */
-    if (minutos <= 0.0) return;
+    int64 delta = new_floor - old_floor;
+    double minutes = (double)span / 2.0 / 60000.0;   /* cada metade */
+    if (minutes <= 0.0) return;
 
     out->LeakFloorDelta  = delta;
-    out->LeakFloorPerMin = (int64)((double)delta / minutos);
+    out->LeakFloorPerMin = (int64)((double)delta / minutes);
 
-    if (out->LeakFloorPerMin >= LEAK_PISO_ALARME)        out->LeakLevel = 2;
-    else if (out->LeakFloorPerMin >= LEAK_PISO_OBSERVAR) out->LeakLevel = 1;
+    if (out->LeakFloorPerMin >= LEAK_FLOOR_ALARM)        out->LeakLevel = 2;
+    else if (out->LeakFloorPerMin >= LEAK_FLOOR_WATCH) out->LeakLevel = 1;
     else                                                 out->LeakLevel = 0;
 }
 
@@ -508,7 +508,7 @@ void health_monitor_shutdown(void)
     if (!g_ready) return;
 #ifdef _WIN32
     if (g_pdh) { pPdhCloseQuery(g_pdh); g_pdh = NULL; }
-    pdh_descarregar();
+    pdh_unload();
     g_pdh_ok = 0;
 #endif
     thread_mutex_destroy_inline(&g_lock);
@@ -527,7 +527,7 @@ boolean health_monitor_sample(HealthSample* out)
     out->CpuCores = g_cores;
 #ifdef _WIN32
     out->CpuPercent = cpu_percent_win();
-    gpu_amostra_win(out);
+    gpu_sample_win(out);
     out->LeakWatchAvailable = 1;
 #else
     out->CpuPercent = cpu_percent_posix();
@@ -535,7 +535,7 @@ boolean health_monitor_sample(HealthSample* out)
     out->LeakWatchAvailable = 0;    /* mem_leak_watch ainda e so Windows */
 #endif
 
-    mem_processo(&out->RssBytes, &out->VirtualBytes);
+    process_memory(&out->RssBytes, &out->VirtualBytes);
 
     {
         MemPoolStats s;
@@ -550,7 +550,7 @@ boolean health_monitor_sample(HealthSample* out)
         out->PoolLanesDestroyed = s.lanes_destroyed;
         out->PoolRemoteFrees    = s.remote_frees;
 
-        leak_registra(out->PoolLiveBlocks, out);
+        leak_record(out->PoolLiveBlocks, out);
     }
 
     thread_mutex_unlock_inline(&g_lock);
@@ -570,9 +570,9 @@ static int leak_log_path(char* out, int out_size)
 #ifdef _WIN32
     DWORD n = GetModuleFileNameA(NULL, out, (DWORD)out_size);
     if (n == 0 || n >= (DWORD)out_size) return 0;
-    char* barra = strrchr(out, '\\');
-    if (!barra) return 0;
-    barra[1] = 0;
+    char* slash = strrchr(out, '\\');
+    if (!slash) return 0;
+    slash[1] = 0;
     if ((int)strlen(out) + 20 >= out_size) return 0;
     snprintf(out + strlen(out), (size_t)out_size - strlen(out), "%s", "mem_leak_watch.log");
     return 1;
@@ -595,8 +595,8 @@ int health_monitor_leak_scan(char* out, int out_size)
     {
         char  path[MAX_PATH * 2];
         FILE* f;
-        long  tam, quer, desde;
-        size_t lidos;
+        long  data_size, wanted, from_pos;
+        size_t n_read;
 
         if (!leak_log_path(path, (int)sizeof(path))) return 0;
 
@@ -607,32 +607,38 @@ int health_monitor_leak_scan(char* out, int out_size)
         if (!f) return 0;
 
         fseek(f, 0, SEEK_END);
-        tam   = ftell(f);
-        quer  = out_size - 1;
-        desde = tam > quer ? tam - quer : 0;
-        fseek(f, desde, SEEK_SET);
+        data_size   = ftell(f);
+        wanted  = out_size - 1;
+        from_pos = data_size > wanted ? data_size - wanted : 0;
+        fseek(f, from_pos, SEEK_SET);
 
-        lidos = fread(out, 1, (size_t)(tam - desde), f);
+        n_read = fread(out, 1, (size_t)(data_size - from_pos), f);
         fclose(f);
-        out[lidos] = 0;
+        out[n_read] = 0;
 
         /* Cortar pelo tamanho deixa a primeira linha pela metade. Descarta ela, senao o
          * painel abre com meia pilha de chamada, sem comeco. */
-        if (desde > 0)
+        if (from_pos > 0)
         {
             char* q = strchr(out, '\n');
             if (q && *(q + 1))
             {
-                size_t resto = lidos - (size_t)(q + 1 - out);
-                memmove(out, q + 1, resto);
-                out[resto] = 0;
-                lidos = resto;
+                size_t remaining = n_read - (size_t)(q + 1 - out);
+                memmove(out, q + 1, remaining);
+                out[remaining] = 0;
+                n_read = remaining;
             }
         }
-        return (int)lidos;
+        return (int)n_read;
     }
 #else
     (void)out_size;
     return 0;
 #endif
 }
+
+boolean health_monitor_verify_leak(MemLeakReport* out_report, MemLeakItem* out_items, int max_items)
+{
+    return mem_leak_verify_scan_now(out_report, out_items, max_items);
+}
+

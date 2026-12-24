@@ -14,12 +14,12 @@
 
 
 //  Mensagens AOTP (protocolo de eventos sobre WebSocket). As respostas HTTP sao montadas
-//  em http/http_resposta.c.
+//  em http/http_response.c.
 
 #include "message_assembler.h"
 #include "yason.h"
 #include "../http/http_parser.h"
-#include "../http/http_resposta.h"   // http_tipo_texto
+#include "../http/http_response.h"   // http_tipo_texto
 #include <string.h>
 
 
@@ -62,7 +62,7 @@ void message_assembler_prepare_aotp(MessageCommand cmd, const char* host, String
 			ResourceBuffer* obj = objects[ix];
 			if (obj->Length > 0)
 			{
-				resource_buffer_append_format(&type, "%s,", http_tipo_texto(obj->Type));
+				resource_buffer_append_format(&type, "%s,", http_content_type_text(obj->Type));
 				resource_buffer_append_format(&leng, "%d,", obj->Length);
 			}
 			ix++;
@@ -71,7 +71,7 @@ void message_assembler_prepare_aotp(MessageCommand cmd, const char* host, String
 		ResourceBuffer* objl = objects[ix];
 		if (objl->Length > 0)
 		{
-			resource_buffer_append_format(&type, "%s", http_tipo_texto(objl->Type));
+			resource_buffer_append_format(&type, "%s", http_content_type_text(objl->Type));
 			resource_buffer_append_format(&leng, "%d", objl->Length);
 		}
 

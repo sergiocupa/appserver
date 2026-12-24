@@ -1,7 +1,7 @@
 //  MIT License - Modified for Mandatory Attribution
 //  Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
-//  Reator + tarefas no pool. Ver net_servidor.h.
+//  Reator + tarefas no pool. Ver net_server.h.
 //
 //  Estados de leitura de uma conexao (so o reator muda):
 //
@@ -10,17 +10,18 @@
 //                                     +--protocolo pediu pausa--> PAUSADO --retomar--> ARMADO
 //
 //  Em TAREFA e PAUSADO a leitura esta fora do poll. A conexao so e encerrada (socket
-//  fechado, AoFechar) fora de TAREFA: assim AoFechar nunca corre junto com AoReceber, e o
+//  fechado, OnClose) fora de TAREFA: assim OnClose nunca corre junto com OnReceive, e o
 //  socket nunca e fechado debaixo de um recv.
 //
 //  Vida da memoria: Refs conta o reator (1, ate encerrar), cada tarefa na fila/rodando,
-//  cada comando pendente e cada net_segurar. Quem leva a zero chama AoLiberar e libera.
+//  cada comando pendente e cada net_hold. Quem leva a zero chama OnRelease e libera.
 
 // fopen/snprintf padrao C: o SDL do MSVC os trata como erro (C4996); o codigo e portavel.
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
 #endif
-#include "net_servidor.h"
+#include "net_server.h"
+#include "appserver_log.h"
 #include "net_poll.h"
 #include "atomics.h"
 #include "memory_pool.h"
@@ -31,8 +32,8 @@
 
 #ifdef _WIN32
   #define NET_TLS __declspec(thread)
-  static long long agora_ms(void) { return (long long)GetTickCount64(); }
-  static long long agora_us(void)
+  static long long now_ms(void) { return (long long)GetTickCount64(); }
+  static long long now_us(void)
   {
       static LARGE_INTEGER f; LARGE_INTEGER c;
       if (!f.QuadPart) QueryPerformanceFrequency(&f);
@@ -46,30 +47,30 @@
     #include <sys/sendfile.h>
   #endif
   #define NET_TLS __thread
-  static long long agora_ms(void)
+  static long long now_ms(void)
   {
       struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
       return (long long)t.tv_sec * 1000LL + t.tv_nsec / 1000000;
   }
-  static long long agora_us(void)
+  static long long now_us(void)
   {
       struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
       return (long long)t.tv_sec * 1000000LL + t.tv_nsec / 1000;
   }
 #endif
 
-#define NET_LER_BLOCO        (64 * 1024)
-#define NET_LER_MAX_TAREFA   (256 * 1024)          // por tarefa: as outras conexoes tambem tem vez
-#define NET_ARQ_BLOCO        (256 * 1024)
+#define NET_READ_BLOCK        (64 * 1024)
+#define NET_READ_MAX_TASK   (256 * 1024)          // por tarefa: as outras conexoes tambem tem vez
+#define NET_FILE_BLOCK        (256 * 1024)
 // Envio de arquivo PARADO (o cliente nao le) ha este tempo: o bloco em memoria e solto e
 // relido do arquivo quando o socket voltar a aceitar. Medido no Windows: o bloco por conexao
 // parada era ~0,35 MB cada; bloco menor resolveria a memoria mas custava -39% de vazao no
 // arquivo de 4 MB (e maior nao ganhava nada). So o Windows usa bloco: o Linux usa sendfile.
-#define NET_ARQ_SOLTA_MS     500
-#define NET_DRENO_MS         2000
-#define NET_DRENO_MAX        (16LL * 1024 * 1024)
-#define NET_DEBUG_MS         1000     // so com APPSERVER_DEBUG_REATOR=1: imprime contadores
-#define NET_SEM_PRAZO        0x7fffffffffffffffLL
+#define NET_FILE_RELEASE_MS     500
+#define NET_DRAIN_MS         2000
+#define NET_DRAIN_MAX        (16LL * 1024 * 1024)
+#define NET_DEBUG_MS         1000     // so com APPSERVER_DEBUG_REACTOR=1: imprime contadores
+#define NET_NO_DEADLINE        0x7fffffffffffffffLL
 
 // Modo sincrono (o reator le e despacha ali mesmo): orcamento de bytes por vez. Passou disto
 // (upload grande), o resto vai para uma tarefa. Nao ha orcamento de TEMPO: um despacho lento
@@ -80,8 +81,8 @@
 #define NET_INLINE_BYTES     (64 * 1024)
 #define NET_INLINE_US        500      // so diagnostico: conta despachos acima disto
 
-// Balanco CPU x paralelismo de uma volta do reator: ele mesmo atende ate MaxSincronoVolta
-// conexoes prontas (padrao 1) dentro de NET_VOLTA_US; as outras vao, em paralelo, para o
+// Balanco CPU x paralelismo de uma volta do reator: ele mesmo atende ate MaxInlinePerTurn
+// conexoes prontas (padrao 1) dentro de NET_TURN_US; as outras vao, em paralelo, para o
 // POOL DE TAREFAS do xplatbase. O custo de energia do pool (giro dos workers antes de dormir)
 // e ajustado pelo PERFIL do pool (pool_perfil: performance x economia), nao aqui -- o
 // servidor nao tem mecanismo de paralelismo proprio para isso. Medido antes de chegar aqui:
@@ -89,306 +90,306 @@
 //     37-83% e a latencia dobrava com 4 clientes;
 //   - threads proprias que dormem (sem giro): CPU baixa, mas acordar uma thread por tarefa
 //     derrubava a vazao com 32 clientes no Linux (105 mil -> 19 mil req/s).
-#define NET_VOLTA_US         1000
-#define NET_SINCRONO_VOLTA   1
+#define NET_TURN_US         1000
+#define NET_INLINE_PER_TURN   1
 
-// SAIDA com o mesmo balanco da leitura: o reator escoa a fila de uma conexao ate NET_VOLTA_US;
+// SAIDA com o mesmo balanco da leitura: o reator escoa a fila de uma conexao ate NET_TURN_US;
 // passou disso e o socket ainda aceita (arquivo, resposta grande), o resto vai para uma TAREFA
 // DE ENVIO no pool. Medido no Windows, 4 downloads de 4 MB ao mesmo tempo: o reator ficava
 // 91-100% ocupado lendo o arquivo e copiando para o socket, um cliente atras do outro (p99
 // +22-32% sobre o servidor antigo, que tinha uma thread por cliente). Uma conexao e escoada
 // por um so de cada vez (Escoando): os bytes saem na ordem. No Linux o arquivo sai por
 // sendfile, que fica no reator (barato, e so ele bloqueia o SIGPIPE).
-#define NET_ESCOA_TAREFA_US  5000     // por tarefa de envio: as outras conexoes tambem tem vez
-enum { ESC_OK, ESC_ERRO, ESC_ORCAMENTO, ESC_DEVOLVE };
+#define NET_FLUSH_TASK_US  5000     // por tarefa de envio: as outras conexoes tambem tem vez
+enum { FLUSH_OK, FLUSH_ERROR, FLUSH_BUDGET, FLUSH_GIVE_BACK };
 
-enum { EST_ARMADO, EST_TAREFA, EST_PAUSADO };
-enum { CMD_FIM_TAREFA, CMD_FIM_LEITURA, CMD_REAVALIA, CMD_RETOMAR, CMD_RELOGIO };
+enum { STATE_ARMED, STATE_TASK, STATE_PAUSED };
+enum { CMD_TASK_END, CMD_READ_END, CMD_REEVALUATE, CMD_RESUME, CMD_TICK };
 
-typedef struct NoSaida
+typedef struct OutputNode
 {
-    struct NoSaida* Prox;
-    int     Arquivo;          // 0 = bytes em Dados; 1 = trecho de arquivo
-    int     Tam, Off;         // bytes (ou bloco lido do arquivo) e quanto ja saiu
-    FILE*   Arq;
+    struct OutputNode* Next;
+    int     IsFile;          // 0 = bytes em Dados; 1 = trecho de arquivo
+    int     Size, Off;         // bytes (ou bloco lido do arquivo) e quanto ja saiu
+    FILE*   File;
     int64   Pos;              // posicao no arquivo (sendfile)
-    int64   Restante;         // do arquivo, ainda nao lido
-    char*   Bloco;            // bloco do arquivo em envio
-    char    Dados[1];
+    int64   Remaining;         // do arquivo, ainda nao lido
+    char*   Block;            // bloco do arquivo em envio
+    char    Data[1];
 }
-NoSaida;
+OutputNode;
 
-struct NetConexao
+struct NetConnection
 {
-    NetServidor*   Srv;
+    NetServer*   Srv;
     SOCKET         S;
     int            Id;
     void*          Ctx;
-    char           Remoto[64], Local[64];
+    char           Remote[64], Local[64];
     xatomic_int    Refs;
-    xatomic_int    Ocupado;
-    volatile int   PausaPedida;
+    xatomic_int    Busy;
+    volatile int   PauseRequested;
 
     // reator
-    int            Estado;
-    unsigned       Interesse;
-    bool           Encerrada;
-    bool           FimLeitura;     // o outro lado fechou o envio (recv devolveu 0)
-    bool           Drenando;       // envio fechado, descartando o que ainda chega
-    long long      DrenoFim;
-    int64          Drenado;
-    volatile long long Atividade;  // ms da ultima leitura
-    struct NetConexao *Prox, *Ant;
-    struct NetConexao *ProxMorta;
+    int            State;
+    unsigned       Interest;
+    bool           Ended;
+    bool           ReadEnded;     // o outro lado fechou o envio (recv devolveu 0)
+    bool           Draining;       // envio fechado, descartando o que ainda chega
+    long long      DrainEnd;
+    int64          Drained;
+    volatile long long LastActivity;  // ms da ultima leitura
+    struct NetConnection *Next, *Prev;
+    struct NetConnection *NextDead;
 
     // saida (Lock)
     xmutex_t       Lock;
-    NoSaida       *Cab, *Cauda;
-    int64          Pendente;
-    long long      UltimoEnvio;    // ms do ultimo byte que o socket aceitou (bloco parado: NET_ARQ_SOLTA_MS)
-    bool           Escoando;       // tarefa de envio rodando: so ela escoa a fila (o reator nao arma escrita)
-    bool           Fechada;        // socket fechado: nada mais sai
-    bool           FechaPedido;    // fechar ja (erro, fila estourada, net_fechar)
-    bool           FechaDepois;    // fechar depois de escoar e de terminar o que esta em andamento
+    OutputNode       *Head, *Tail;
+    int64          Pending;
+    long long      LastSend;    // ms do ultimo byte que o socket aceitou (bloco parado: NET_FILE_RELEASE_MS)
+    bool           Flushing;       // tarefa de envio rodando: so ela escoa a fila (o reator nao arma escrita)
+    bool           Closed;        // socket fechado: nada mais sai
+    bool           CloseRequested;    // fechar ja (erro, fila estourada, net_close)
+    bool           CloseAfterSend;    // fechar depois de escoar e de terminar o que esta em andamento
 };
 
-typedef struct { NetConexao* C; int Tipo; } Cmd;
+typedef struct { NetConnection* C; int Type; } Cmd;
 
-struct NetServidor
+struct NetServer
 {
     NetConfig     Cfg;
-    char          Recusa[512];
-    int           RecusaLen;
-    NetProtocolo  Proto;
+    char          Refusal[512];
+    int           RefusalLen;
+    NetProtocol  Proto;
     void*         Ctx;
-    SOCKET        Escuta;
-    int           Porta;
+    SOCKET        Listener;
+    int           Port;
     NetPoll*      Poll;
-    Thread*       Reator;
-    volatile int  Parar;
+    Thread*       Reactor;
+    volatile int  Stop;
     ThreadPool*   Pool;
 
     xmutex_t      CmdLock;
-    bool          Finalizado;       // under CmdLock; no more reactor commands accepted
-    xmutex_t      VidaLock;
-    xcond_t       VidaCond;
-    int           ConexVivas;       // includes closed connections retained by protocol/tasks
+    bool          Finished;       // under CmdLock; no more reactor commands accepted
+    xmutex_t      LifeLock;
+    xcond_t       LifeCond;
+    int           LiveConnections;       // includes closed connections retained by protocol/tasks
     Cmd*          Cmds;  int NCmd, CapCmd;
     Cmd*          Proc;  int CapProc;       // lote em processamento (so o reator)
 
-    NetConexao*   Lista;
-    int           NConex;
-    NetConexao*   Mortas;
+    NetConnection*   List;
+    int           ConnectionCount;
+    NetConnection*   Dead;
 
     // sincrono x assincrono (so o reator mexe)
     char*         BufInline;      // buffer de leitura do modo sincrono
-    int           TarefasVivas;   // leituras no pool ainda nao devolvidas
-    xatomic_int   ContInline, ContTarefas;   // diagnostico: leituras de cada modo
-    xatomic_int   ContEscoa;                 // diagnostico: tarefas de envio
-    // diagnostico: POR QUE foi para o pool (APPSERVER_DEBUG_REATOR=1 imprime a cada 1 s)
-    long long     MotivoQtd, MotivoTempo, MotivoBytes, InlineLentos;
+    int           LiveTasks;   // leituras no pool ainda nao devolvidas
+    xatomic_int   InlineCount, TaskCount;   // diagnostico: leituras de cada modo
+    xatomic_int   FlushCount;                 // diagnostico: tarefas de envio
+    // diagnostico: POR QUE foi para o pool (APPSERVER_DEBUG_REACTOR=1 imprime a cada 1 s)
+    long long     ReasonCount, ReasonTime, ReasonBytes, SlowInline;
     bool          Debug;
     long long     MaxInlineUs;
 
-    // prazos (ms; NET_SEM_PRAZO = nenhum). O reator dorme ate o menor deles, ou para sempre.
-    long long     PrazoVarre;     // conexao ociosa mais antiga / fim de dreno (pode ser cedo: e so revisto)
-    long long     PrazoTick;      // pedido pelo protocolo (AoTick)
-    bool          TickPedido;     // net_pedir_relogio
-    xatomic_int   Acordadas;
+    // prazos (ms; NET_NO_DEADLINE = nenhum). O reator dorme ate o menor deles, ou para sempre.
+    long long     SweepDeadline;     // conexao ociosa mais antiga / fim de dreno (pode ser cedo: e so revisto)
+    long long     TickDeadline;      // pedido pelo protocolo (OnTick)
+    bool          TickRequested;     // net_request_tick
+    xatomic_int   Wakeups;
 };
 
-static void prazo_varre(NetServidor* s, long long t) { if (t < s->PrazoVarre) s->PrazoVarre = t; }
+static void set_sweep_deadline(NetServer* s, long long t) { if (t < s->SweepDeadline) s->SweepDeadline = t; }
 
 static xatomic_int g_total;
-static char g_marca_escuta;   // Dado do socket de escuta no poll
+static char g_listener_tag;   // Dado do socket de escuta no poll
 
-int net_conexoes_total(void) { return atomic_get_inline(&g_total); }
+int net_connections_total(void) { return atomic_get_inline(&g_total); }
 
 // ---- referencias -------------------------------------------------------------------------
 
-void net_segurar(NetConexao* c) { atomic_add_inline(&c->Refs, 1); }
+void net_hold(NetConnection* c) { atomic_add_inline(&c->Refs, 1); }
 
-static void fila_libera(NetConexao* c)
+static void queue_free(NetConnection* c)
 {
-    NoSaida* n = c->Cab;
+    OutputNode* n = c->Head;
     while (n)
     {
-        NoSaida* p = n->Prox;
-        if (n->Arq) fclose(n->Arq);
-        memop_free_raw(n->Bloco);
+        OutputNode* p = n->Next;
+        if (n->File) fclose(n->File);
+        memop_free_raw(n->Block);
         memop_free_raw(n);
         n = p;
     }
-    c->Cab = c->Cauda = 0;
-    c->Pendente = 0;
+    c->Head = c->Tail = 0;
+    c->Pending = 0;
 }
 
-void net_soltar(NetConexao* c)
+void net_release(NetConnection* c)
 {
     if (atomic_add_inline(&c->Refs, -1) != 1) return;   // devolve o valor ANTERIOR
-    NetServidor* s = c->Srv;
-    if (c->Ctx && s->Proto.AoLiberar) s->Proto.AoLiberar(c->Ctx);
-    fila_libera(c);
+    NetServer* s = c->Srv;
+    if (c->Ctx && s->Proto.OnRelease) s->Proto.OnRelease(c->Ctx);
+    queue_free(c);
     thread_mutex_destroy_inline(&c->Lock);
     memop_free_raw(c);
-    thread_mutex_lock_inline(&s->VidaLock);
-    s->ConexVivas--;
-    thread_cond_signal_inline(&s->VidaCond);
-    thread_mutex_unlock_inline(&s->VidaLock);
+    thread_mutex_lock_inline(&s->LifeLock);
+    s->LiveConnections--;
+    thread_cond_signal_inline(&s->LifeCond);
+    thread_mutex_unlock_inline(&s->LifeLock);
 }
 
 // ---- comandos para o reator --------------------------------------------------------------
 
-static void posta(NetServidor* s, NetConexao* c, int tipo)
+static void post_command(NetServer* s, NetConnection* c, int type)
 {
-    net_segurar(c);   // o comando segura a conexao ate ser processado
+    net_hold(c);   // o comando segura a conexao ate ser processado
     thread_mutex_lock_inline(&s->CmdLock);
-    if (s->Finalizado) { thread_mutex_unlock_inline(&s->CmdLock); net_soltar(c); return; }
+    if (s->Finished) { thread_mutex_unlock_inline(&s->CmdLock); net_release(c); return; }
     if (s->NCmd == s->CapCmd)
     {
         int cap = s->CapCmd ? s->CapCmd * 2 : 256;
         Cmd* n = (Cmd*)memop_realloc_raw(s->Cmds, (size_t)cap * sizeof(Cmd));
-        if (!n) { thread_mutex_unlock_inline(&s->CmdLock); net_soltar(c); return; }
+        if (!n) { thread_mutex_unlock_inline(&s->CmdLock); net_release(c); return; }
         s->Cmds = n; s->CapCmd = cap;
     }
     s->Cmds[s->NCmd].C = c;
-    s->Cmds[s->NCmd].Tipo = tipo;
+    s->Cmds[s->NCmd].Type = type;
     s->NCmd++;
     // Wake under the lock: destruction cannot free Poll between enqueue and wake.
-    net_poll_acordar(s->Poll);
+    net_poll_wake(s->Poll);
     thread_mutex_unlock_inline(&s->CmdLock);
 }
 
 // ---- acessores ---------------------------------------------------------------------------
 
-void*       net_contexto(NetConexao* c) { return c->Ctx; }
-const char* net_remoto(NetConexao* c)   { return c->Remoto; }
-const char* net_local(NetConexao* c)    { return c->Local; }
-int         net_id(NetConexao* c)       { return c->Id; }
-int         net_servidor_porta(NetServidor* s) { return s->Porta; }
-int         net_servidor_conexoes(NetServidor* s) { return s->NConex; }
+void*       net_context(NetConnection* c) { return c->Ctx; }
+const char* net_remote(NetConnection* c)   { return c->Remote; }
+const char* net_local(NetConnection* c)    { return c->Local; }
+int         net_id(NetConnection* c)       { return c->Id; }
+int         net_server_port(NetServer* s) { return s->Port; }
+int         net_server_connections(NetServer* s) { return s->ConnectionCount; }
 
-void net_ocupar(NetConexao* c, int delta)
+void net_add_busy(NetConnection* c, int delta)
 {
-    int antes = atomic_add_inline(&c->Ocupado, delta);
-    if (delta < 0 && antes + delta == 0) posta(c->Srv, c, CMD_REAVALIA);   // pode estar esperando para fechar
+    int before = atomic_add_inline(&c->Busy, delta);
+    if (delta < 0 && before + delta == 0) post_command(c->Srv, c, CMD_REEVALUATE);   // pode estar esperando para fechar
 }
 
-void net_pausar_leitura(NetConexao* c)  { c->PausaPedida = 1; }
+void net_pause_read(NetConnection* c)  { c->PauseRequested = 1; }
 
-void net_retomar_leitura(NetConexao* c)
+void net_resume_read(NetConnection* c)
 {
-    c->PausaPedida = 0;
-    posta(c->Srv, c, CMD_RETOMAR);
+    c->PauseRequested = 0;
+    post_command(c->Srv, c, CMD_RESUME);
 }
 
 // ---- saida -------------------------------------------------------------------------------
 
-// Tenta escoar a fila. Chamar com Lock. prazo_us > 0: para ao passar dele (ESC_ORCAMENTO) com
+// Tenta escoar a fila. Chamar com Lock. deadline_us > 0: para ao passar dele (FLUSH_BUDGET) com
 // o socket ainda aceitando. tarefa: chamada de uma tarefa de envio (no Linux, arquivo volta
-// ao reator: ESC_DEVOLVE). ESC_OK = fila vazia ou socket cheio; ESC_ERRO = socket deu erro.
-static int escoa_locked(NetConexao* c, long long prazo_us, bool tarefa)
+// ao reator: FLUSH_GIVE_BACK). FLUSH_OK = fila vazia ou socket cheio; FLUSH_ERROR = socket deu erro.
+static int flush_locked(NetConnection* c, long long deadline_us, bool in_task)
 {
-    (void)tarefa;
-    while (c->Cab)
+    (void)in_task;
+    while (c->Head)
     {
-        if (prazo_us > 0 && agora_us() > prazo_us) return ESC_ORCAMENTO;
-        NoSaida* n = c->Cab;
-        const char* p; int falta;
+        if (deadline_us > 0 && now_us() > deadline_us) return FLUSH_BUDGET;
+        OutputNode* n = c->Head;
+        const char* p; int missing;
 #if defined(__linux__)
-        if (n->Arquivo)
+        if (n->IsFile)
         {
             // sendfile: o kernel manda do cache de paginas direto para o socket -- sem bloco em
             // memoria, sem copia, sem o reator ler o disco. So o reator chama isto, e o SIGPIPE
             // esta bloqueado nele: sendfile nao aceita MSG_NOSIGNAL. Tarefa devolve ao reator.
-            if (tarefa) return ESC_DEVOLVE;
-            while (n->Restante > 0)
+            if (in_task) return FLUSH_GIVE_BACK;
+            while (n->Remaining > 0)
             {
                 off_t off = (off_t)n->Pos;
-                size_t quer = n->Restante > (1 << 20) ? (size_t)(1 << 20) : (size_t)n->Restante;
-                ssize_t k = sendfile(c->S, fileno(n->Arq), &off, quer);
-                if (k > 0) { n->Pos += k; n->Restante -= k; continue; }
-                if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return ESC_OK;   // socket cheio
+                size_t wanted = n->Remaining > (1 << 20) ? (size_t)(1 << 20) : (size_t)n->Remaining;
+                ssize_t k = sendfile(c->S, fileno(n->File), &off, wanted);
+                if (k > 0) { n->Pos += k; n->Remaining -= k; continue; }
+                if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return FLUSH_OK;   // socket cheio
                 if (k < 0 && errno == EINTR) continue;
-                return ESC_ERRO;   // erro, ou o arquivo encurtou (k == 0): resposta truncada, fecha
+                return FLUSH_ERROR;   // erro, ou o arquivo encurtou (k == 0): resposta truncada, fecha
             }
-            goto proximo;
+            goto next_node;
         }
 #endif
-        if (n->Arquivo)
+        if (n->IsFile)
         {
-            if (n->Off == n->Tam)
+            if (n->Off == n->Size)
             {
-                if (n->Restante == 0) goto proximo;
-                if (!n->Bloco) { n->Bloco = (char*)memop_alloc_raw(NET_ARQ_BLOCO); if (!n->Bloco) return ESC_ERRO; }
-                int quer = n->Restante > NET_ARQ_BLOCO ? NET_ARQ_BLOCO : (int)n->Restante;
-                size_t lidos = fread(n->Bloco, 1, (size_t)quer, n->Arq);
+                if (n->Remaining == 0) goto next_node;
+                if (!n->Block) { n->Block = (char*)memop_alloc_raw(NET_FILE_BLOCK); if (!n->Block) return FLUSH_ERROR; }
+                int wanted = n->Remaining > NET_FILE_BLOCK ? NET_FILE_BLOCK : (int)n->Remaining;
+                size_t n_read = fread(n->Block, 1, (size_t)wanted, n->File);
                 // arquivo encurtou no meio do envio: o Content-Length ja foi, a resposta
                 // ficaria truncada -- so resta fechar a conexao
-                if (lidos == 0) return ESC_ERRO;
-                n->Tam = (int)lidos; n->Off = 0; n->Restante -= (int64)lidos;
+                if (n_read == 0) return FLUSH_ERROR;
+                n->Size = (int)n_read; n->Off = 0; n->Remaining -= (int64)n_read;
             }
-            p = n->Bloco + n->Off; falta = n->Tam - n->Off;
+            p = n->Block + n->Off; missing = n->Size - n->Off;
         }
         else
         {
-            p = n->Dados + n->Off; falta = n->Tam - n->Off;
+            p = n->Data + n->Off; missing = n->Size - n->Off;
         }
-        while (falta > 0)
+        while (missing > 0)
         {
-            int k = send(c->S, p, falta, NET_SEND_FLAGS);
+            int k = send(c->S, p, missing, NET_SEND_FLAGS);
             if (k > 0)
             {
-                p += k; falta -= k; n->Off += k; if (!n->Arquivo) c->Pendente -= k; c->UltimoEnvio = agora_ms();
-                if (falta > 0 && prazo_us > 0 && agora_us() > prazo_us) return ESC_ORCAMENTO;
+                p += k; missing -= k; n->Off += k; if (!n->IsFile) c->Pending -= k; c->LastSend = now_ms();
+                if (missing > 0 && deadline_us > 0 && now_us() > deadline_us) return FLUSH_BUDGET;
                 continue;
             }
-            if (k < 0 && net_last_error_would_block()) return ESC_OK;   // socket cheio: o reator avisa
+            if (k < 0 && net_last_error_would_block()) return FLUSH_OK;   // socket cheio: o reator avisa
             if (k < 0 && WSAGetLastError() == WSAEINTR) continue;
-            return ESC_ERRO;
+            return FLUSH_ERROR;
         }
-        if (n->Arquivo && n->Restante > 0) continue;   // proximo bloco do mesmo arquivo
-    proximo:
-        c->Cab = n->Prox;
-        if (!c->Cab) c->Cauda = 0;
-        if (n->Arq) fclose(n->Arq);
-        memop_free_raw(n->Bloco);
+        if (n->IsFile && n->Remaining > 0) continue;   // proximo bloco do mesmo arquivo
+    next_node:
+        c->Head = n->Next;
+        if (!c->Head) c->Tail = 0;
+        if (n->File) fclose(n->File);
+        memop_free_raw(n->Block);
         memop_free_raw(n);
     }
-    return ESC_OK;
+    return FLUSH_OK;
 }
 
 // Solta o bloco de um envio de arquivo parado: volta no arquivo o que nao saiu, para reler
 // quando o socket aceitar de novo. Chamar com Lock. Sem conseguir voltar, mantem o bloco.
-static void solta_bloco_locked(NoSaida* n)
+static void release_block_locked(OutputNode* n)
 {
-    int falta = n->Tam - n->Off;
-    if (falta > 0 && fseek(n->Arq, -(long)falta, SEEK_CUR) != 0) return;
-    n->Restante += falta;
-    n->Tam = n->Off = 0;
-    memop_free_raw(n->Bloco);
-    n->Bloco = 0;
+    int missing = n->Size - n->Off;
+    if (missing > 0 && fseek(n->File, -(long)missing, SEEK_CUR) != 0) return;
+    n->Remaining += missing;
+    n->Size = n->Off = 0;
+    memop_free_raw(n->Block);
+    n->Block = 0;
 }
 
-static void enfileira_locked(NetConexao* c, NoSaida* n)
+static void enqueue_locked(NetConnection* c, OutputNode* n)
 {
-    n->Prox = 0;
-    if (c->Cauda) c->Cauda->Prox = n; else c->Cab = n;
-    c->Cauda = n;
+    n->Next = 0;
+    if (c->Tail) c->Tail->Next = n; else c->Head = n;
+    c->Tail = n;
 }
 
-bool net_enviar(NetConexao* c, const void* dados, int n)
+bool net_send(NetConnection* c, const void* data, int n)
 {
     if (n <= 0) return true;
-    const char* p = (const char*)dados;
-    bool acorda = false, ok = true;
+    const char* p = (const char*)data;
+    bool wake = false, ok = true;
 
     thread_mutex_lock_inline(&c->Lock);
-    if (c->Fechada || c->FechaPedido) { thread_mutex_unlock_inline(&c->Lock); return false; }
+    if (c->Closed || c->CloseRequested) { thread_mutex_unlock_inline(&c->Lock); return false; }
 
     // Fila vazia: tenta mandar direto, sem copiar. O comum (resposta pequena, socket com
     // espaco) termina aqui, sem passar pelo reator.
-    if (!c->Cab)
+    if (!c->Head)
     {
         while (n > 0)
         {
@@ -396,191 +397,191 @@ bool net_enviar(NetConexao* c, const void* dados, int n)
             if (k > 0) { p += k; n -= k; continue; }
             if (k < 0 && net_last_error_would_block()) break;
             if (k < 0 && WSAGetLastError() == WSAEINTR) continue;
-            c->FechaPedido = true; ok = false; acorda = true;
+            c->CloseRequested = true; ok = false; wake = true;
             break;
         }
     }
 
     if (ok && n > 0)
     {
-        if (c->Pendente + n > c->Srv->Cfg.MaxFilaSaida)
+        if (c->Pending + n > c->Srv->Cfg.MaxOutputQueue)
         {
             // Cliente que nao le (ou le muito devagar): segurar tudo em memoria derruba o
             // servidor. A conexao cai; ele reconecta se quiser.
-            c->FechaPedido = true; ok = false; acorda = true;
+            c->CloseRequested = true; ok = false; wake = true;
         }
         else
         {
-            NoSaida* no = (NoSaida*)memop_alloc_raw(sizeof(NoSaida) + (size_t)n);
-            if (!no) { c->FechaPedido = true; ok = false; acorda = true; }
+            OutputNode* no = (OutputNode*)memop_alloc_raw(sizeof(OutputNode) + (size_t)n);
+            if (!no) { c->CloseRequested = true; ok = false; wake = true; }
             else
             {
-                memset(no, 0, sizeof(NoSaida));
-                memcpy(no->Dados, p, (size_t)n);
-                no->Tam = n;
-                bool estava_vazia = c->Cab == 0;
-                enfileira_locked(c, no);
-                c->Pendente += n;
-                acorda = estava_vazia;   // o reator precisa armar a escrita
+                memset(no, 0, sizeof(OutputNode));
+                memcpy(no->Data, p, (size_t)n);
+                no->Size = n;
+                bool was_empty = c->Head == 0;
+                enqueue_locked(c, no);
+                c->Pending += n;
+                wake = was_empty;   // o reator precisa armar a escrita
             }
         }
     }
     thread_mutex_unlock_inline(&c->Lock);
-    if (acorda) posta(c->Srv, c, CMD_REAVALIA);
+    if (wake) post_command(c->Srv, c, CMD_REEVALUATE);
     return ok;
 }
 
-bool net_enviar_arquivo(NetConexao* c, const char* caminho, int64 inicio, int64 tam)
+bool net_send_file(NetConnection* c, const char* path_text, int64 start_pos, int64 length)
 {
-    FILE* f = fopen(caminho, "rb");
+    FILE* f = fopen(path_text, "rb");
     if (!f) return false;
 #ifdef _WIN32
     _fseeki64(f, 0, SEEK_END); int64 total = _ftelli64(f);
-    _fseeki64(f, inicio, SEEK_SET);
+    _fseeki64(f, start_pos, SEEK_SET);
 #else
     fseeko(f, 0, SEEK_END); int64 total = (int64)ftello(f);
-    fseeko(f, (off_t)inicio, SEEK_SET);
+    fseeko(f, (off_t)start_pos, SEEK_SET);
 #endif
-    if (inicio < 0 || inicio > total) { fclose(f); return false; }
-    if (tam < 0 || inicio + tam > total) tam = total - inicio;
+    if (start_pos < 0 || start_pos > total) { fclose(f); return false; }
+    if (length < 0 || start_pos + length > total) length = total - start_pos;
 
-    NoSaida* no = (NoSaida*)memop_calloc_raw(1, sizeof(NoSaida));
+    OutputNode* no = (OutputNode*)memop_calloc_raw(1, sizeof(OutputNode));
     if (!no) { fclose(f); return false; }
-    no->Arquivo = 1; no->Arq = f; no->Pos = inicio; no->Restante = tam;
+    no->IsFile = 1; no->File = f; no->Pos = start_pos; no->Remaining = length;
 
-    bool ok = true, acorda = false;
+    bool ok = true, wake = false;
     thread_mutex_lock_inline(&c->Lock);
-    if (c->Fechada || c->FechaPedido) ok = false;
+    if (c->Closed || c->CloseRequested) ok = false;
     else
     {
-        enfileira_locked(c, no);
-        acorda = true;   // arquivo sai pela fila, em blocos: reator, ou tarefa de envio se for grande
+        enqueue_locked(c, no);
+        wake = true;   // arquivo sai pela fila, em blocos: reator, ou tarefa de envio se for grande
     }
     thread_mutex_unlock_inline(&c->Lock);
     if (!ok) { fclose(f); memop_free_raw(no); return false; }
-    if (acorda) posta(c->Srv, c, CMD_REAVALIA);
+    if (wake) post_command(c->Srv, c, CMD_REEVALUATE);
     return true;
 }
 
-void net_fechar(NetConexao* c, bool depois_de_enviar)
+void net_close(NetConnection* c, bool after_send)
 {
     thread_mutex_lock_inline(&c->Lock);
-    if (depois_de_enviar) c->FechaDepois = true; else c->FechaPedido = true;
+    if (after_send) c->CloseAfterSend = true; else c->CloseRequested = true;
     thread_mutex_unlock_inline(&c->Lock);
-    posta(c->Srv, c, CMD_REAVALIA);
+    post_command(c->Srv, c, CMD_REEVALUATE);
 }
 
 // ---- tarefa de envio (pool) --------------------------------------------------------------
 
-// Escoa a fila fora do reator, ate o socket encher, a fila acabar ou NET_ESCOA_TAREFA_US; e
+// Escoa a fila fora do reator, ate o socket encher, a fila acabar ou NET_FLUSH_TASK_US; e
 // devolve a conexao ao reator (que rearma a escrita, continua ou fecha). Enquanto ela roda,
 // Escoando impede o reator de escoar a mesma conexao: os bytes saem na ordem.
-static void tarefa_escoa(void* arg)
+static void flush_task(void* arg)
 {
-    NetConexao* c = (NetConexao*)arg;
+    NetConnection* c = (NetConnection*)arg;
     thread_mutex_lock_inline(&c->Lock);
-    int r = c->Fechada ? ESC_OK : escoa_locked(c, agora_us() + NET_ESCOA_TAREFA_US, true);
-    if (r == ESC_ERRO) c->FechaPedido = true;
-    c->Escoando = false;
+    int r = c->Closed ? FLUSH_OK : flush_locked(c, now_us() + NET_FLUSH_TASK_US, true);
+    if (r == FLUSH_ERROR) c->CloseRequested = true;
+    c->Flushing = false;
     thread_mutex_unlock_inline(&c->Lock);
-    posta(c->Srv, c, CMD_REAVALIA);
-    net_soltar(c);   // a referencia da tarefa
+    post_command(c->Srv, c, CMD_REEVALUATE);
+    net_release(c);   // a referencia da tarefa
 }
 
-static void submete_escoa(NetServidor* s, NetConexao* c)
+static void submit_flush(NetServer* s, NetConnection* c)
 {
-    net_segurar(c);
-    atomic_add_inline(&s->ContEscoa, 1);
-    bool ok = s->Pool ? pool_submit_relative(s->Pool, tarefa_escoa, c) : pool_submit(tarefa_escoa, c);
-    if (!ok) tarefa_escoa(c);   // pool recusou: escoa aqui mesmo (degradado, mas nao perde)
+    net_hold(c);
+    atomic_add_inline(&s->FlushCount, 1);
+    bool ok = s->Pool ? pool_submit_relative(s->Pool, flush_task, c) : pool_submit(flush_task, c);
+    if (!ok) flush_task(c);   // pool recusou: escoa aqui mesmo (degradado, mas nao perde)
 }
 
-long long net_servidor_escoamentos(NetServidor* s) { return atomic_get_inline(&s->ContEscoa); }
+long long net_server_flushes(NetServer* s) { return atomic_get_inline(&s->FlushCount); }
 
 // ---- reator: interesse, encerramento -----------------------------------------------------
 
-static void atualiza_interesse(NetServidor* s, NetConexao* c)
+static void update_interest(NetServer* s, NetConnection* c)
 {
-    if (c->Encerrada) return;
+    if (c->Ended) return;
     unsigned in = 0;
-    if (c->Estado == EST_ARMADO && !c->FimLeitura) in |= NET_POLL_LER;
+    if (c->State == STATE_ARMED && !c->ReadEnded) in |= NET_POLL_READ;
     thread_mutex_lock_inline(&c->Lock);
-    if (c->Cab && !c->Fechada && !c->Escoando) in |= NET_POLL_ESCREVER;
+    if (c->Head && !c->Closed && !c->Flushing) in |= NET_POLL_WRITE;
     thread_mutex_unlock_inline(&c->Lock);
-    if (in != c->Interesse)
+    if (in != c->Interest)
     {
-        net_poll_definir(s->Poll, c->S, in, c);
-        c->Interesse = in;
+        net_poll_set(s->Poll, c->S, in, c);
+        c->Interest = in;
     }
 }
 
-static void encerra(NetServidor* s, NetConexao* c)
+static void end_connection(NetServer* s, NetConnection* c)
 {
-    if (c->Encerrada) return;
-    c->Encerrada = true;
-    net_poll_remover(s->Poll, c->S);
+    if (c->Ended) return;
+    c->Ended = true;
+    net_poll_remove(s->Poll, c->S);
 
     thread_mutex_lock_inline(&c->Lock);
-    c->Fechada = true;
-    fila_libera(c);
+    c->Closed = true;
+    queue_free(c);
     closesocket(c->S);
     thread_mutex_unlock_inline(&c->Lock);
 
-    if (c->Ant) c->Ant->Prox = c->Prox; else s->Lista = c->Prox;
-    if (c->Prox) c->Prox->Ant = c->Ant;
-    c->Prox = c->Ant = 0;
-    s->NConex--;
+    if (c->Prev) c->Prev->Next = c->Next; else s->List = c->Next;
+    if (c->Next) c->Next->Prev = c->Prev;
+    c->Next = c->Prev = 0;
+    s->ConnectionCount--;
     atomic_add_inline(&g_total, -1);
 
-    if (c->Ctx && s->Proto.AoFechar) s->Proto.AoFechar(c);
+    if (c->Ctx && s->Proto.OnClose) s->Proto.OnClose(c);
 
     // A referencia do reator so e solta no fim do lote de eventos: um evento posterior do
     // mesmo lote ainda pode apontar para esta conexao.
-    c->ProxMorta = s->Mortas;
-    s->Mortas = c;
+    c->NextDead = s->Dead;
+    s->Dead = c;
 }
 
 // Decide o que fazer com a conexao depois de qualquer mudanca. So no reator.
-static void reavalia(NetServidor* s, NetConexao* c)
+static void reevaluate(NetServer* s, NetConnection* c)
 {
-    if (c->Encerrada) return;
+    if (c->Ended) return;
     thread_mutex_lock_inline(&c->Lock);
-    int r = ESC_OK;
-    if (c->Fechada || c->FechaPedido) r = ESC_ERRO;
-    else if (!c->Escoando) r = escoa_locked(c, agora_us() + NET_VOLTA_US, false);   // tarefa de envio rodando: ela escoa
-    if (r == ESC_ERRO) c->FechaPedido = true;
-    bool envia_fora = r == ESC_ORCAMENTO;   // muito a mandar: o resto vai para uma tarefa
-    if (envia_fora) c->Escoando = true;
-    bool escoando = c->Escoando;
-    bool vazia   = c->Cab == 0;
-    bool ja      = c->FechaPedido || c->Fechada;
-    bool depois  = c->FechaDepois;
-    bool bloco   = !escoando && c->Cab && c->Cab->Arquivo && c->Cab->Bloco;   // arquivo com bloco esperando o socket
-    long long ult = c->UltimoEnvio;
+    int r = FLUSH_OK;
+    if (c->Closed || c->CloseRequested) r = FLUSH_ERROR;
+    else if (!c->Flushing) r = flush_locked(c, now_us() + NET_TURN_US, false);   // tarefa de envio rodando: ela escoa
+    if (r == FLUSH_ERROR) c->CloseRequested = true;
+    bool send_outside = r == FLUSH_BUDGET;   // muito a mandar: o resto vai para uma tarefa
+    if (send_outside) c->Flushing = true;
+    bool flushing = c->Flushing;
+    bool is_empty   = c->Head == 0;
+    bool ja      = c->CloseRequested || c->Closed;
+    bool close_after  = c->CloseAfterSend;
+    bool has_block   = !flushing && c->Head && c->Head->IsFile && c->Head->Block;   // arquivo com bloco esperando o socket
+    long long ult = c->LastSend;
     thread_mutex_unlock_inline(&c->Lock);
-    if (bloco) prazo_varre(s, ult + NET_ARQ_SOLTA_MS);
-    if (envia_fora) submete_escoa(s, c);
+    if (has_block) set_sweep_deadline(s, ult + NET_FILE_RELEASE_MS);
+    if (send_outside) submit_flush(s, c);
 
     if (ja)
     {
-        if (c->Estado != EST_TAREFA && !escoando) { encerra(s, c); return; }
+        if (c->State != STATE_TASK && !flushing) { end_connection(s, c); return; }
         // tarefa (de leitura ou de envio) rodando: sai do poll e espera ela devolver, ai encerra
-        if (c->Interesse) { net_poll_definir(s->Poll, c->S, 0, c); c->Interesse = 0; }
+        if (c->Interest) { net_poll_set(s->Poll, c->S, 0, c); c->Interest = 0; }
         return;
     }
-    if (depois && vazia && !escoando && atomic_get_inline(&c->Ocupado) == 0 && c->Estado != EST_TAREFA)
+    if (close_after && is_empty && !flushing && atomic_get_inline(&c->Busy) == 0 && c->State != STATE_TASK)
     {
-        if (c->FimLeitura) { encerra(s, c); return; }
-        if (!c->Drenando)
+        if (c->ReadEnded) { end_connection(s, c); return; }
+        if (!c->Draining)
         {
             shutdown(c->S, SD_SEND);
-            c->Drenando = true;
-            c->DrenoFim = agora_ms() + NET_DRENO_MS;
-            prazo_varre(s, c->DrenoFim);
-            c->Estado = EST_ARMADO;   // le (e descarta) ate o cliente fechar
+            c->Draining = true;
+            c->DrainEnd = now_ms() + NET_DRAIN_MS;
+            set_sweep_deadline(s, c->DrainEnd);
+            c->State = STATE_ARMED;   // le (e descarta) ate o cliente fechar
         }
     }
-    atualiza_interesse(s, c);
+    update_interest(s, c);
 }
 
 // ---- tarefa de leitura (pool) ------------------------------------------------------------
@@ -589,8 +590,8 @@ static void reavalia(NetServidor* s, NetConexao* c)
 //
 // O reator decide a cada volta, pelo TEMPO:
 //
-//   SINCRONO (o normal): as conexoes prontas sao lidas e despachadas (AoReceber) pelo proprio
-//     reator, uma depois da outra, enquanto a volta couber em NET_VOLTA_US. Sem tarefa, sem
+//   SINCRONO (o normal): as conexoes prontas sao lidas e despachadas (OnReceive) pelo proprio
+//     reator, uma depois da outra, enquanto a volta couber em NET_TURN_US. Sem tarefa, sem
 //     acordar outra thread: com requisicoes curtas, mesmo varios clientes cabem aqui.
 //   ASSINCRONO (por demanda): o que nao couber no orcamento da volta -- muito trabalho de uma
 //     vez -- vai para tarefas do pool, em paralelo.
@@ -598,289 +599,289 @@ static void reavalia(NetServidor* s, NetConexao* c)
 // O pool so trabalha quando o volume justifica. Nos dois modos continua valendo: uma conexao
 // e lida por um so de cada vez, e os bytes chegam ao protocolo na ordem.
 
-enum { LEU_VAZIO, LEU_FIM, LEU_ORCAMENTO };
+enum { READ_EMPTY, READ_END, READ_BUDGET };
 
 // Le o que houver (sem bloquear) e entrega ao protocolo, ate esvaziar, o outro lado fechar,
-// ou acabar o orcamento (bytes; tempo, se prazo_us > 0).
-static int le_conexao(NetServidor* s, NetConexao* c, char* buf, int64 max_bytes, long long prazo_us)
+// ou acabar o orcamento (bytes; tempo, se deadline_us > 0).
+static int read_connection(NetServer* s, NetConnection* c, char* buf, int64 max_bytes, long long deadline_us)
 {
     int64 total = 0;
     for (;;)
     {
-        int k = recv(c->S, buf, NET_LER_BLOCO, 0);
+        int k = recv(c->S, buf, NET_READ_BLOCK, 0);
         if (k > 0)
         {
-            c->Atividade = agora_ms();
-            if (c->Drenando)
+            c->LastActivity = now_ms();
+            if (c->Draining)
             {
-                c->Drenado += k;
-                if (c->Drenado > NET_DRENO_MAX) return LEU_FIM;
+                c->Drained += k;
+                if (c->Drained > NET_DRAIN_MAX) return READ_END;
                 continue;
             }
-            s->Proto.AoReceber(c, (const byte*)buf, k);
+            s->Proto.OnReceive(c, (const byte*)buf, k);
             total += k;
-            if (c->PausaPedida || c->FechaPedido) return LEU_VAZIO;
-            if (total >= max_bytes) return LEU_ORCAMENTO;          // ainda pode haver dado
-            if (prazo_us > 0 && agora_us() > prazo_us) return LEU_ORCAMENTO;
+            if (c->PauseRequested || c->CloseRequested) return READ_EMPTY;
+            if (total >= max_bytes) return READ_BUDGET;          // ainda pode haver dado
+            if (deadline_us > 0 && now_us() > deadline_us) return READ_BUDGET;
             continue;
         }
-        if (k == 0) return LEU_FIM;
-        if (net_last_error_would_block()) return LEU_VAZIO;
+        if (k == 0) return READ_END;
+        if (net_last_error_would_block()) return READ_EMPTY;
         if (WSAGetLastError() == WSAEINTR) continue;
-        return LEU_FIM;   // erro de conexao
+        return READ_END;   // erro de conexao
     }
 }
 
 static NET_TLS char* t_buf;
-static NET_TLS int   t_reator;   // 1 na thread do reator
+static NET_TLS int   t_reactor;   // 1 na thread do reator
 
-bool net_no_reator(void) { return t_reator != 0; }
+bool net_in_reactor(void) { return t_reactor != 0; }
 
-static void tarefa_leitura(void* arg)
+static void read_task(void* arg)
 {
-    NetConexao* c = (NetConexao*)arg;
-    NetServidor* s = c->Srv;
-    if (!t_buf) t_buf = (char*)memop_alloc_raw(NET_LER_BLOCO);
-    int r = t_buf ? le_conexao(s, c, t_buf, NET_LER_MAX_TAREFA, 0) : LEU_FIM;
-    // LEU_ORCAMENTO: ainda ha dado; o reator rearma e, por nivel, a conexao volta ja
-    posta(s, c, r == LEU_FIM ? CMD_FIM_LEITURA : CMD_FIM_TAREFA);
-    net_soltar(c);   // a referencia da tarefa
+    NetConnection* c = (NetConnection*)arg;
+    NetServer* s = c->Srv;
+    if (!t_buf) t_buf = (char*)memop_alloc_raw(NET_READ_BLOCK);
+    int r = t_buf ? read_connection(s, c, t_buf, NET_READ_MAX_TASK, 0) : READ_END;
+    // READ_BUDGET: ainda ha dado; o reator rearma e, por nivel, a conexao volta ja
+    post_command(s, c, r == READ_END ? CMD_READ_END : CMD_TASK_END);
+    net_release(c);   // a referencia da tarefa
 }
 
-static void submete_leitura(NetServidor* s, NetConexao* c)
+static void submit_read(NetServer* s, NetConnection* c)
 {
-    c->Estado = EST_TAREFA;
-    atualiza_interesse(s, c);   // tira a leitura do poll enquanto a tarefa roda
-    net_segurar(c);
-    s->TarefasVivas++;
-    atomic_add_inline(&s->ContTarefas, 1);
-    bool ok = s->Pool ? pool_submit_relative(s->Pool, tarefa_leitura, c) : pool_submit(tarefa_leitura, c);
-    if (!ok) tarefa_leitura(c);   // pool recusou: le aqui mesmo (degradado, mas nao perde)
+    c->State = STATE_TASK;
+    update_interest(s, c);   // tira a leitura do poll enquanto a tarefa roda
+    net_hold(c);
+    s->LiveTasks++;
+    atomic_add_inline(&s->TaskCount, 1);
+    bool ok = s->Pool ? pool_submit_relative(s->Pool, read_task, c) : pool_submit(read_task, c);
+    if (!ok) read_task(c);   // pool recusou: le aqui mesmo (degradado, mas nao perde)
 }
 
-static void conclui_leitura(NetServidor* s, NetConexao* c, bool fim);
+static void finish_read(NetServer* s, NetConnection* c, bool read_ended);
 
 // Modo sincrono: o proprio reator le e despacha.
-static void le_inline(NetServidor* s, NetConexao* c)
+static void read_inline(NetServer* s, NetConnection* c)
 {
-    atomic_add_inline(&s->ContInline, 1);
-    c->Estado = EST_TAREFA;   // durante o despacho nada encerra a conexao
-    long long t0 = agora_us();
+    atomic_add_inline(&s->InlineCount, 1);
+    c->State = STATE_TASK;   // durante o despacho nada encerra a conexao
+    long long t0 = now_us();
     // Limite de BYTES e de TEMPO. So bytes nao bastava: pedidos tem dezenas de bytes, e um
     // cliente rapido (manda o proximo assim que recebe a resposta) prendia o reator nesta
     // conexao por dezenas de ms enquanto as outras esperavam -- medido: p99 de ~30 ms no
     // arquivo de 64 KB, atendimento no reator de ate 68 ms.
-    int r = le_conexao(s, c, s->BufInline, NET_INLINE_BYTES, t0 + NET_VOLTA_US);
-    long long dur = agora_us() - t0;
+    int r = read_connection(s, c, s->BufInline, NET_INLINE_BYTES, t0 + NET_TURN_US);
+    long long dur = now_us() - t0;
     if (dur > s->MaxInlineUs) s->MaxInlineUs = dur;
-    if (dur > NET_INLINE_US) s->InlineLentos++;
-    if (r == LEU_ORCAMENTO)
+    if (dur > NET_INLINE_US) s->SlowInline++;
+    if (r == READ_BUDGET)
     {
         // Muito dado de uma vez (upload) ou a conexao segue mandando (cliente rapido): o resto
         // vai para uma tarefa -- o reator nao pode ficar preso numa conexao so.
-        if (dur > NET_VOLTA_US) s->MotivoTempo++; else s->MotivoBytes++;
-        c->Estado = EST_ARMADO;
-        submete_leitura(s, c);
+        if (dur > NET_TURN_US) s->ReasonTime++; else s->ReasonBytes++;
+        c->State = STATE_ARMED;
+        submit_read(s, c);
         return;
     }
-    conclui_leitura(s, c, r == LEU_FIM);
+    finish_read(s, c, r == READ_END);
 }
 
-void net_pedir_relogio(NetConexao* c) { posta(c->Srv, c, CMD_RELOGIO); }
+void net_request_tick(NetConnection* c) { post_command(c->Srv, c, CMD_TICK); }
 
-bool net_submeter(NetConexao* c, void (*fn)(void*), void* arg)
+bool net_submit(NetConnection* c, void (*fn)(void*), void* arg)
 {
-    NetServidor* s = c->Srv;
+    NetServer* s = c->Srv;
     return s->Pool ? pool_submit_relative(s->Pool, fn, arg) : pool_submit(fn, arg);
 }
 
-long long net_servidor_acordadas(NetServidor* s) { return atomic_get_inline(&s->Acordadas); }
+long long net_server_wakeups(NetServer* s) { return atomic_get_inline(&s->Wakeups); }
 
-void net_servidor_contadores(NetServidor* s, long long* inline_, long long* tarefas)
+void net_server_counters(NetServer* s, long long* inline_, long long* task_count)
 {
-    if (inline_) *inline_ = atomic_get_inline(&s->ContInline);
-    if (tarefas) *tarefas = atomic_get_inline(&s->ContTarefas);
+    if (inline_) *inline_ = atomic_get_inline(&s->InlineCount);
+    if (task_count) *task_count = atomic_get_inline(&s->TaskCount);
 }
 
 // ---- reator ------------------------------------------------------------------------------
 
-static void endereco(struct sockaddr_in* a, char* out, int cap)
+static void format_address(struct sockaddr_in* a, char* out, int cap)
 {
     char ip[INET_ADDRSTRLEN] = "?";
     InetNtop(AF_INET, &a->sin_addr, ip, sizeof(ip));
     snprintf(out, (size_t)cap, "%s:%d", ip, ntohs(a->sin_port));
 }
 
-static void aceita(NetServidor* s)
+static void accept_connections(NetServer* s)
 {
     for (;;)
     {
         struct sockaddr_in a; socklen_t al = sizeof(a);
-        SOCKET k = accept(s->Escuta, (struct sockaddr*)&a, &al);
+        SOCKET k = accept(s->Listener, (struct sockaddr*)&a, &al);
         if (k == INVALID_SOCKET) return;   // would-block (fila de accept vazia) ou erro passageiro
 
         net_set_nonblocking(k, 1);
         net_set_nodelay(k);
 
-        if (s->NConex >= s->Cfg.MaxConexoes)
+        if (s->ConnectionCount >= s->Cfg.MaxConnections)
         {
-            if (s->RecusaLen > 0) send(k, s->Recusa, s->RecusaLen, NET_SEND_FLAGS);
+            if (s->RefusalLen > 0) send(k, s->Refusal, s->RefusalLen, NET_SEND_FLAGS);
             closesocket(k);
             continue;
         }
 
-        NetConexao* c = (NetConexao*)memop_calloc_raw(1, sizeof(NetConexao));
+        NetConnection* c = (NetConnection*)memop_calloc_raw(1, sizeof(NetConnection));
         if (!c) { closesocket(k); continue; }
         c->Srv = s; c->S = k; c->Id = (int)k;
-        thread_mutex_lock_inline(&s->VidaLock);
-        s->ConexVivas++;
-        thread_mutex_unlock_inline(&s->VidaLock);
+        thread_mutex_lock_inline(&s->LifeLock);
+        s->LiveConnections++;
+        thread_mutex_unlock_inline(&s->LifeLock);
         thread_mutex_init_inline(&c->Lock);
         atomic_set_inline(&c->Refs, 1);   // a do reator
-        endereco(&a, c->Remoto, sizeof(c->Remoto));
+        format_address(&a, c->Remote, sizeof(c->Remote));
         struct sockaddr_in l; socklen_t ll = sizeof(l);
-        if (getsockname(k, (struct sockaddr*)&l, &ll) == 0) endereco(&l, c->Local, sizeof(c->Local));
-        c->Estado = EST_ARMADO;
-        c->Atividade = agora_ms();
-        c->UltimoEnvio = c->Atividade;
-        if (s->Cfg.OciosoMs > 0) prazo_varre(s, c->Atividade + s->Cfg.OciosoMs);
+        if (getsockname(k, (struct sockaddr*)&l, &ll) == 0) format_address(&l, c->Local, sizeof(c->Local));
+        c->State = STATE_ARMED;
+        c->LastActivity = now_ms();
+        c->LastSend = c->LastActivity;
+        if (s->Cfg.IdleMs > 0) set_sweep_deadline(s, c->LastActivity + s->Cfg.IdleMs);
 
-        c->Prox = s->Lista; if (s->Lista) s->Lista->Ant = c; s->Lista = c;
-        s->NConex++;
+        c->Next = s->List; if (s->List) s->List->Prev = c; s->List = c;
+        s->ConnectionCount++;
         atomic_add_inline(&g_total, 1);
 
-        c->Ctx = s->Proto.AoAbrir ? s->Proto.AoAbrir(c, s->Ctx) : 0;
-        if (!c->Ctx) { encerra(s, c); continue; }
-        atualiza_interesse(s, c);
+        c->Ctx = s->Proto.OnOpen ? s->Proto.OnOpen(c, s->Ctx) : 0;
+        if (!c->Ctx) { end_connection(s, c); continue; }
+        update_interest(s, c);
     }
 }
 
-static void processa_comandos(NetServidor* s)
+static void process_commands(NetServer* s)
 {
     // Troca os dois vetores: quem posta passa a escrever no outro enquanto este e processado
     // sem lock. Nenhum dos dois e liberado; so crescem.
     thread_mutex_lock_inline(&s->CmdLock);
-    Cmd* lote = s->Cmds; int n = s->NCmd; int cap = s->CapCmd;
+    Cmd* batch = s->Cmds; int n = s->NCmd; int cap = s->CapCmd;
     s->Cmds = s->Proc; s->CapCmd = s->CapProc; s->NCmd = 0;
-    s->Proc = lote; s->CapProc = cap;
+    s->Proc = batch; s->CapProc = cap;
     thread_mutex_unlock_inline(&s->CmdLock);
 
     for (int i = 0; i < n; i++)
     {
-        NetConexao* c = lote[i].C;
-        switch (lote[i].Tipo)
+        NetConnection* c = batch[i].C;
+        switch (batch[i].Type)
         {
-        case CMD_FIM_TAREFA:
-        case CMD_FIM_LEITURA:
-            s->TarefasVivas--;   // so tarefas postam FIM_*; o modo sincrono conclui direto
-            conclui_leitura(s, c, lote[i].Tipo == CMD_FIM_LEITURA);
+        case CMD_TASK_END:
+        case CMD_READ_END:
+            s->LiveTasks--;   // so tarefas postam FIM_*; o modo sincrono conclui direto
+            finish_read(s, c, batch[i].Type == CMD_READ_END);
             break;
-        case CMD_RELOGIO:
-            s->TickPedido = true;
+        case CMD_TICK:
+            s->TickRequested = true;
             break;
-        case CMD_RETOMAR:
-            if (!c->Encerrada && c->Estado == EST_PAUSADO && !c->FimLeitura && !c->PausaPedida) c->Estado = EST_ARMADO;
-            reavalia(s, c);
+        case CMD_RESUME:
+            if (!c->Ended && c->State == STATE_PAUSED && !c->ReadEnded && !c->PauseRequested) c->State = STATE_ARMED;
+            reevaluate(s, c);
             break;
         default:
-            reavalia(s, c);
+            reevaluate(s, c);
             break;
         }
-        net_soltar(c);   // a referencia do comando
+        net_release(c);   // a referencia do comando
     }
 }
 
 // A leitura (tarefa ou sincrona) terminou. fim = o outro lado fechou ou deu erro: nao ha
 // mais o que ler; termina o que estiver em andamento e o que estiver na fila, depois fecha.
-static void conclui_leitura(NetServidor* s, NetConexao* c, bool fim)
+static void finish_read(NetServer* s, NetConnection* c, bool read_ended)
 {
-    if (!c->Encerrada)
+    if (!c->Ended)
     {
-        if (!fim) c->Estado = c->PausaPedida ? EST_PAUSADO : EST_ARMADO;
+        if (!read_ended) c->State = c->PauseRequested ? STATE_PAUSED : STATE_ARMED;
         else
         {
-            c->Estado = EST_PAUSADO;
-            c->FimLeitura = true;
-            thread_mutex_lock_inline(&c->Lock); c->FechaDepois = true; thread_mutex_unlock_inline(&c->Lock);
-            if (c->Ctx && s->Proto.AoFimLeitura) s->Proto.AoFimLeitura(c);
+            c->State = STATE_PAUSED;
+            c->ReadEnded = true;
+            thread_mutex_lock_inline(&c->Lock); c->CloseAfterSend = true; thread_mutex_unlock_inline(&c->Lock);
+            if (c->Ctx && s->Proto.OnReadEnd) s->Proto.OnReadEnd(c);
         }
     }
-    reavalia(s, c);
+    reevaluate(s, c);
 }
 
 // Encerra o que venceu (dreno, ociosidade) e recalcula o proximo prazo. A atividade de uma
 // conexao so EMPURRA o prazo dela para frente: o prazo guardado pode estar cedo (o reator
 // acorda, nada venceu, recalcula) mas nunca tarde.
-static void varre(NetServidor* s)
+static void sweep(NetServer* s)
 {
-    long long agora = agora_ms();
-    long long prox = NET_SEM_PRAZO;
-    NetConexao* c = s->Lista;
+    long long now = now_ms();
+    long long next_due = NET_NO_DEADLINE;
+    NetConnection* c = s->List;
     while (c)
     {
-        NetConexao* proxc = c->Prox;
-        bool escoando;
+        NetConnection* proxc = c->Next;
+        bool flushing;
         {   // envio de arquivo parado (cliente que nao le): solta o bloco
             thread_mutex_lock_inline(&c->Lock);
-            escoando = c->Escoando;   // tarefa de envio rodando: o bloco e dela
-            NoSaida* n = c->Cab;
-            if (!escoando && n && n->Arquivo && n->Bloco)
+            flushing = c->Flushing;   // tarefa de envio rodando: o bloco e dela
+            OutputNode* n = c->Head;
+            if (!flushing && n && n->IsFile && n->Block)
             {
-                long long vence = c->UltimoEnvio + NET_ARQ_SOLTA_MS;
-                if (agora >= vence) solta_bloco_locked(n);
-                else if (vence < prox) prox = vence;
+                long long release_at = c->LastSend + NET_FILE_RELEASE_MS;
+                if (now >= release_at) release_block_locked(n);
+                else if (release_at < next_due) next_due = release_at;
             }
             thread_mutex_unlock_inline(&c->Lock);
         }
-        if (c->Drenando)
+        if (c->Draining)
         {
-            if (agora > c->DrenoFim)
+            if (now > c->DrainEnd)
             {
                 // com tarefa rodando o socket nao pode fechar debaixo do recv/send dela: pede, e o
                 // fim da tarefa (CMD_FIM_* ou o reavalia da tarefa de envio) encerra
-                if (c->Estado != EST_TAREFA && !escoando) encerra(s, c);
-                else { thread_mutex_lock_inline(&c->Lock); c->FechaPedido = true; thread_mutex_unlock_inline(&c->Lock); }
+                if (c->State != STATE_TASK && !flushing) end_connection(s, c);
+                else { thread_mutex_lock_inline(&c->Lock); c->CloseRequested = true; thread_mutex_unlock_inline(&c->Lock); }
             }
-            else if (c->DrenoFim < prox) prox = c->DrenoFim;
+            else if (c->DrainEnd < next_due) next_due = c->DrainEnd;
         }
-        else if (c->Estado == EST_ARMADO && atomic_get_inline(&c->Ocupado) == 0 && s->Cfg.OciosoMs > 0)
+        else if (c->State == STATE_ARMED && atomic_get_inline(&c->Busy) == 0 && s->Cfg.IdleMs > 0)
         {
-            long long vence = c->Atividade + s->Cfg.OciosoMs;
-            if (agora > vence)
+            long long release_at = c->LastActivity + s->Cfg.IdleMs;
+            if (now > release_at)
             {
                 thread_mutex_lock_inline(&c->Lock);
-                bool vazia = c->Cab == 0 && !c->Escoando;
+                bool is_empty = c->Head == 0 && !c->Flushing;
                 thread_mutex_unlock_inline(&c->Lock);
-                if (vazia) { encerra(s, c); c = proxc; continue; }
+                if (is_empty) { end_connection(s, c); c = proxc; continue; }
             }
-            if (vence < prox) prox = vence;
+            if (release_at < next_due) next_due = release_at;
         }
-        else if (s->Cfg.OciosoMs > 0)
+        else if (s->Cfg.IdleMs > 0)
         {
             // ocupada, em tarefa ou pausada: volta a ser candidata quando liberar; revisita
             // no prazo de ociosidade a partir de agora
-            long long vence = agora + s->Cfg.OciosoMs;
-            if (vence < prox) prox = vence;
+            long long release_at = now + s->Cfg.IdleMs;
+            if (release_at < next_due) next_due = release_at;
         }
         c = proxc;
     }
-    s->PrazoVarre = prox;
+    s->SweepDeadline = next_due;
 }
 
-static void libera_mortas(NetServidor* s)
+static void free_dead(NetServer* s)
 {
-    while (s->Mortas)
+    while (s->Dead)
     {
-        NetConexao* c = s->Mortas;
-        s->Mortas = c->ProxMorta;
-        net_soltar(c);   // a referencia do reator
+        NetConnection* c = s->Dead;
+        s->Dead = c->NextDead;
+        net_release(c);   // a referencia do reator
     }
 }
 
-static xthread_result_t reator(void* arg)
+static xthread_result_t reactor_main(void* arg)
 {
-    NetServidor* s = (NetServidor*)arg;
-    t_reator = 1;
+    NetServer* s = (NetServer*)arg;
+    t_reactor = 1;
 #ifndef _WIN32
     {
         // sendfile (escoa) pode escrever num socket que o cliente fechou: sem isto, SIGPIPE
@@ -889,200 +890,200 @@ static xthread_result_t reator(void* arg)
         pthread_sigmask(SIG_BLOCK, &ss, 0);
     }
 #endif
-    NetPollEvento ev[256];
-    NetConexao* prontas[256];
-    long long prox_debug = agora_ms() + NET_DEBUG_MS;
-    s->PrazoVarre = NET_SEM_PRAZO;
-    s->TickPedido = true;   // pergunta ao protocolo se ele precisa de relogio
+    NetPollEvent ev[256];
+    NetConnection* ready_list[256];
+    long long next_debug = now_ms() + NET_DEBUG_MS;
+    s->SweepDeadline = NET_NO_DEADLINE;
+    s->TickRequested = true;   // pergunta ao protocolo se ele precisa de relogio
 
-    while (!s->Parar)
+    while (!s->Stop)
     {
         // Dorme ate o menor prazo pendente -- ou para sempre, se nao ha nenhum. Parado e sem
         // conexao ociosa a vencer, o reator nao acorda (bateria).
-        long long alvo = s->PrazoVarre < s->PrazoTick ? s->PrazoVarre : s->PrazoTick;
-        if (s->Debug && prox_debug < alvo) alvo = prox_debug;
-        if (s->TickPedido) alvo = 0;
-        int espera;
-        if (alvo == NET_SEM_PRAZO) espera = -1;
+        long long target = s->SweepDeadline < s->TickDeadline ? s->SweepDeadline : s->TickDeadline;
+        if (s->Debug && next_debug < target) target = next_debug;
+        if (s->TickRequested) target = 0;
+        int wait_ms;
+        if (target == NET_NO_DEADLINE) wait_ms = -1;
         else
         {
-            long long d = alvo - agora_ms();
-            espera = d <= 0 ? 0 : (d > 0x7fffffff ? 0x7fffffff : (int)d);
+            long long d = target - now_ms();
+            wait_ms = d <= 0 ? 0 : (d > 0x7fffffff ? 0x7fffffff : (int)d);
         }
-        int n = net_poll_esperar(s->Poll, ev, 256, espera);
-        atomic_add_inline(&s->Acordadas, 1);
-        processa_comandos(s);
+        int n = net_poll_wait(s->Poll, ev, 256, wait_ms);
+        atomic_add_inline(&s->Wakeups, 1);
+        process_commands(s);
         int np = 0;
         for (int i = 0; i < n; i++)
         {
-            if (ev[i].Dado == &g_marca_escuta) { aceita(s); continue; }
-            NetConexao* c = (NetConexao*)ev[i].Dado;
-            if (c->Encerrada) continue;
-            if (ev[i].Eventos & NET_POLL_ESCREVER) reavalia(s, c);   // escoa a fila
-            if (c->Encerrada) continue;
-            if ((ev[i].Eventos & (NET_POLL_LER | NET_POLL_FIM)) && c->Estado == EST_ARMADO) prontas[np++] = c;
-            else if ((ev[i].Eventos & NET_POLL_FIM) && c->Estado != EST_TAREFA) encerra(s, c);
+            if (ev[i].Data == &g_listener_tag) { accept_connections(s); continue; }
+            NetConnection* c = (NetConnection*)ev[i].Data;
+            if (c->Ended) continue;
+            if (ev[i].Events & NET_POLL_WRITE) reevaluate(s, c);   // escoa a fila
+            if (c->Ended) continue;
+            if ((ev[i].Events & (NET_POLL_READ | NET_POLL_END)) && c->State == STATE_ARMED) ready_list[np++] = c;
+            else if ((ev[i].Events & NET_POLL_END) && c->State != STATE_TASK) end_connection(s, c);
         }
         // O EXCEDENTE vai primeiro para o pool (comeca a trabalhar em paralelo ja); depois o
-        // reator atende as suas, ate MaxSincronoVolta e dentro do orcamento de tempo. Tarefas
+        // reator atende as suas, ate MaxInlinePerTurn e dentro do orcamento de tempo. Tarefas
         // ja rodando nao impedem: sao outras conexoes.
         if (np > 0)
         {
-            int nsinc = np < s->Cfg.MaxSincronoVolta ? np : s->Cfg.MaxSincronoVolta;
-            for (int i = nsinc; i < np; i++)
+            int inline_n = np < s->Cfg.MaxInlinePerTurn ? np : s->Cfg.MaxInlinePerTurn;
+            for (int i = inline_n; i < np; i++)
             {
-                NetConexao* c = prontas[i];
-                if (c->Encerrada || c->Estado != EST_ARMADO) continue;
-                s->MotivoQtd++;
-                submete_leitura(s, c);
+                NetConnection* c = ready_list[i];
+                if (c->Ended || c->State != STATE_ARMED) continue;
+                s->ReasonCount++;
+                submit_read(s, c);
             }
-            long long ini = agora_us();
-            for (int i = 0; i < nsinc; i++)
+            long long start_us = now_us();
+            for (int i = 0; i < inline_n; i++)
             {
-                NetConexao* c = prontas[i];
-                if (c->Encerrada || c->Estado != EST_ARMADO) continue;
-                if (agora_us() - ini < NET_VOLTA_US) le_inline(s, c);
-                else { s->MotivoTempo++; submete_leitura(s, c); }
+                NetConnection* c = ready_list[i];
+                if (c->Ended || c->State != STATE_ARMED) continue;
+                if (now_us() - start_us < NET_TURN_US) read_inline(s, c);
+                else { s->ReasonTime++; submit_read(s, c); }
             }
         }
-        long long agora = agora_ms();
-        if (agora >= s->PrazoVarre) varre(s);
-        if (s->TickPedido || agora >= s->PrazoTick)
+        long long now = now_ms();
+        if (now >= s->SweepDeadline) sweep(s);
+        if (s->TickRequested || now >= s->TickDeadline)
         {
-            s->TickPedido = false;
-            int r = s->Proto.AoTick ? s->Proto.AoTick(s->Ctx) : -1;
-            s->PrazoTick = r < 0 ? NET_SEM_PRAZO : agora + r;
+            s->TickRequested = false;
+            int r = s->Proto.OnTick ? s->Proto.OnTick(s->Ctx) : -1;
+            s->TickDeadline = r < 0 ? NET_NO_DEADLINE : now + r;
         }
-        if (s->Debug && agora >= prox_debug)
+        if (s->Debug && now >= next_debug)
         {
-            fprintf(stderr, "[reator] acordadas=%d sincronas=%d tarefas=%d | para o pool: excedente=%lld tempo=%lld bytes=%lld | inline >%d us: %lld, max %lld us\n",
-                    atomic_get_inline(&s->Acordadas), atomic_get_inline(&s->ContInline), atomic_get_inline(&s->ContTarefas),
-                    s->MotivoQtd, s->MotivoTempo, s->MotivoBytes, NET_INLINE_US, s->InlineLentos, s->MaxInlineUs);
-            prox_debug = agora + NET_DEBUG_MS;
+            fprintf(stderr, "[reactor] wakeups=%d inline=%d tasks=%d | to the pool: excess=%lld time=%lld bytes=%lld | inline >%d us: %lld, max %lld us\n",
+                    atomic_get_inline(&s->Wakeups), atomic_get_inline(&s->InlineCount), atomic_get_inline(&s->TaskCount),
+                    s->ReasonCount, s->ReasonTime, s->ReasonBytes, NET_INLINE_US, s->SlowInline, s->MaxInlineUs);
+            next_debug = now + NET_DEBUG_MS;
         }
-        libera_mortas(s);
+        free_dead(s);
     }
 
-    // Stop accepts first. A protocol callback must never race AoFechar: wait for each
+    // Stop accepts first. A protocol callback must never race OnClose: wait for each
     // read/send task before closing its socket. Long handlers retain the closed connection.
-    closesocket(s->Escuta); s->Escuta = INVALID_SOCKET;
-    while (s->Lista)
+    closesocket(s->Listener); s->Listener = INVALID_SOCKET;
+    while (s->List)
     {
-        processa_comandos(s);
-        for (NetConexao* c = s->Lista; c; )
+        process_commands(s);
+        for (NetConnection* c = s->List; c; )
         {
-            NetConexao* prox = c->Prox;
+            NetConnection* next_due = c->Next;
             thread_mutex_lock_inline(&c->Lock);
-            c->FechaPedido = true;
-            bool espera = c->Estado == EST_TAREFA || c->Escoando;
+            c->CloseRequested = true;
+            bool busy = c->State == STATE_TASK || c->Flushing;
             thread_mutex_unlock_inline(&c->Lock);
-            if (!espera) encerra(s, c);
-            else if (c->Interesse) { net_poll_definir(s->Poll, c->S, 0, c); c->Interesse = 0; }
-            c = prox;
+            if (!busy) end_connection(s, c);
+            else if (c->Interest) { net_poll_set(s->Poll, c->S, 0, c); c->Interest = 0; }
+            c = next_due;
         }
-        libera_mortas(s);
-        if (s->Lista) net_poll_esperar(s->Poll, ev, 256, 20);
+        free_dead(s);
+        if (s->List) net_poll_wait(s->Poll, ev, 256, 20);
     }
     // A late continuation can still own a connection. It no longer needs a reactor;
     // commands after this point are discarded while its own reference keeps Srv alive.
     thread_mutex_lock_inline(&s->CmdLock);
-    s->Finalizado = true;
-    int pendentes = s->NCmd; s->NCmd = 0;
+    s->Finished = true;
+    int n_pending = s->NCmd; s->NCmd = 0;
     thread_mutex_unlock_inline(&s->CmdLock);
-    for (int i = 0; i < pendentes; i++) net_soltar(s->Cmds[i].C);
-    libera_mortas(s);
+    for (int i = 0; i < n_pending; i++) net_release(s->Cmds[i].C);
+    free_dead(s);
     return (xthread_result_t)0;
 }
 
-NetServidor* net_servidor_criar(const NetConfig* cfg, const NetProtocolo* proto, void* ctx)
+NetServer* net_server_create(const NetConfig* cfg, const NetProtocol* proto, void* ctx)
 {
-    NetServidor* s = (NetServidor*)memop_calloc_raw(1, sizeof(NetServidor));
+    NetServer* s = (NetServer*)memop_calloc_raw(1, sizeof(NetServer));
     if (!s) return 0;
     s->Cfg = *cfg;
-    if (s->Cfg.MaxConexoes <= 0) s->Cfg.MaxConexoes = 512;
-    if (s->Cfg.MaxFilaSaida <= 0) s->Cfg.MaxFilaSaida = 8LL * 1024 * 1024;
-    if (s->Cfg.MaxSincronoVolta <= 0) s->Cfg.MaxSincronoVolta = NET_SINCRONO_VOLTA;
-    if (cfg->RecusaCheio)
+    if (s->Cfg.MaxConnections <= 0) s->Cfg.MaxConnections = 512;
+    if (s->Cfg.MaxOutputQueue <= 0) s->Cfg.MaxOutputQueue = 8LL * 1024 * 1024;
+    if (s->Cfg.MaxInlinePerTurn <= 0) s->Cfg.MaxInlinePerTurn = NET_INLINE_PER_TURN;
+    if (cfg->FullRefusal)
     {
-        snprintf(s->Recusa, sizeof(s->Recusa), "%s", cfg->RecusaCheio);
-        s->RecusaLen = (int)strlen(s->Recusa);
+        snprintf(s->Refusal, sizeof(s->Refusal), "%s", cfg->FullRefusal);
+        s->RefusalLen = (int)strlen(s->Refusal);
     }
-    s->Cfg.RecusaCheio = s->Recusa;
+    s->Cfg.FullRefusal = s->Refusal;
     s->Proto = *proto;
     s->Ctx = ctx;
     s->Pool = cfg->Pool;
-    s->PrazoVarre = NET_SEM_PRAZO;
-    s->PrazoTick  = NET_SEM_PRAZO;
+    s->SweepDeadline = NET_NO_DEADLINE;
+    s->TickDeadline  = NET_NO_DEADLINE;
     thread_mutex_init_inline(&s->CmdLock);
-    thread_mutex_init_inline(&s->VidaLock);
-    thread_cond_init_inline(&s->VidaCond);
-    s->Escuta = INVALID_SOCKET;
-    s->BufInline = (char*)memop_alloc_raw(NET_LER_BLOCO);
+    thread_mutex_init_inline(&s->LifeLock);
+    thread_cond_init_inline(&s->LifeCond);
+    s->Listener = INVALID_SOCKET;
+    s->BufInline = (char*)memop_alloc_raw(NET_READ_BLOCK);
     {
-        const char* d = getenv("APPSERVER_DEBUG_REATOR");
+        const char* d = getenv("APPSERVER_DEBUG_REACTOR");
         s->Debug = d && d[0] == '1';
     }
-    if (!s->BufInline) goto falhou;
+    if (!s->BufInline) goto failed;
 
-    s->Escuta = socket(AF_INET, SOCK_STREAM, 0);
-    if (s->Escuta == INVALID_SOCKET) { printf("Erro ao criar o socket. Codigo: %d\n", WSAGetLastError()); goto falhou; }
-    net_set_listen_reuse(s->Escuta);
+    s->Listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (s->Listener == INVALID_SOCKET) { app_log(APPLOG_WARN, "server", NULL, NULL, "Failed to create the socket. Code: %d\n", WSAGetLastError()); goto failed; }
+    net_set_listen_reuse(s->Listener);
     struct sockaddr_in a; memset(&a, 0, sizeof(a));
-    a.sin_family = AF_INET; a.sin_addr.s_addr = INADDR_ANY; a.sin_port = htons((unsigned short)cfg->Porta);
-    if (bind(s->Escuta, (struct sockaddr*)&a, sizeof(a)) == SOCKET_ERROR)
+    a.sin_family = AF_INET; a.sin_addr.s_addr = INADDR_ANY; a.sin_port = htons((unsigned short)cfg->Port);
+    if (bind(s->Listener, (struct sockaddr*)&a, sizeof(a)) == SOCKET_ERROR)
     {
-        printf("Erro no bind da porta para servidor. Porta: %d. Codigo: %d\n", cfg->Porta, WSAGetLastError());
-        goto falhou;
+        app_log(APPLOG_WARN, "server", NULL, NULL, "Failed to bind the server port. Port: %d. Code: %d\n", cfg->Port, WSAGetLastError());
+        goto failed;
     }
-    if (listen(s->Escuta, SOMAXCONN) == SOCKET_ERROR)
+    if (listen(s->Listener, SOMAXCONN) == SOCKET_ERROR)
     {
-        printf("Erro ao colocar em escuta. Codigo: %d\n", WSAGetLastError());
-        goto falhou;
+        app_log(APPLOG_WARN, "server", NULL, NULL, "Failed to start listening. Code: %d\n", WSAGetLastError());
+        goto failed;
     }
     socklen_t al = sizeof(a);
-    getsockname(s->Escuta, (struct sockaddr*)&a, &al);
-    s->Porta = ntohs(a.sin_port);
-    net_set_nonblocking(s->Escuta, 1);
+    getsockname(s->Listener, (struct sockaddr*)&a, &al);
+    s->Port = ntohs(a.sin_port);
+    net_set_nonblocking(s->Listener, 1);
 
-    s->Poll = net_poll_criar();
-    if (!s->Poll) { goto falhou; }
-    net_poll_definir(s->Poll, s->Escuta, NET_POLL_LER, &g_marca_escuta);
+    s->Poll = net_poll_create();
+    if (!s->Poll) { goto failed; }
+    net_poll_set(s->Poll, s->Listener, NET_POLL_READ, &g_listener_tag);
 
     int st = 0;
-    s->Reator = thread_create(reator, s, &st);
-    if (!s->Reator) goto falhou;
+    s->Reactor = thread_create(reactor_main, s, &st);
+    if (!s->Reactor) goto failed;
     return s;
-falhou:
-    if (s->Poll) net_poll_destruir(s->Poll);
-    if (s->Escuta != INVALID_SOCKET) closesocket(s->Escuta);
+failed:
+    if (s->Poll) net_poll_destroy(s->Poll);
+    if (s->Listener != INVALID_SOCKET) closesocket(s->Listener);
     memop_free_raw(s->BufInline);
-    thread_cond_destroy_inline(&s->VidaCond);
-    thread_mutex_destroy_inline(&s->VidaLock);
+    thread_cond_destroy_inline(&s->LifeCond);
+    thread_mutex_destroy_inline(&s->LifeLock);
     thread_mutex_destroy_inline(&s->CmdLock);
     memop_free_raw(s);
     return 0;
 }
 
-void net_servidor_parar(NetServidor* s)
+void net_server_stop(NetServer* s)
 {
-    if (!s || s->Parar) return;
-    s->Parar = 1;
-    net_poll_acordar(s->Poll);
-    thread_join(&s->Reator);
+    if (!s || s->Stop) return;
+    s->Stop = 1;
+    net_poll_wake(s->Poll);
+    thread_join(&s->Reactor);
     // Protocol-held references can outlive the reactor; destroy after releasing them.
 }
 
-void net_servidor_destruir(NetServidor* s)
+void net_server_destroy(NetServer* s)
 {
     if (!s) return;
-    net_servidor_parar(s);
-    thread_mutex_lock_inline(&s->VidaLock);
-    while (s->ConexVivas != 0) thread_cond_wait_inline(&s->VidaCond, &s->VidaLock);
-    thread_mutex_unlock_inline(&s->VidaLock);
-    net_poll_destruir(s->Poll);
+    net_server_stop(s);
+    thread_mutex_lock_inline(&s->LifeLock);
+    while (s->LiveConnections != 0) thread_cond_wait_inline(&s->LifeCond, &s->LifeLock);
+    thread_mutex_unlock_inline(&s->LifeLock);
+    net_poll_destroy(s->Poll);
     memop_free_raw(s->Cmds); memop_free_raw(s->Proc); memop_free_raw(s->BufInline);
-    thread_cond_destroy_inline(&s->VidaCond);
-    thread_mutex_destroy_inline(&s->VidaLock);
+    thread_cond_destroy_inline(&s->LifeCond);
+    thread_mutex_destroy_inline(&s->LifeLock);
     thread_mutex_destroy_inline(&s->CmdLock);
     memop_free_raw(s);
 }

@@ -19,9 +19,10 @@
 #endif
 #include "http_parser.h"
 #include "../utils/xpb_compat.h"
-#include "../../include/appserver.h"   // app_corpo_* (API publica implementada aqui)
+#include "../../include/appserver.h"   // app_body_* (API publica implementada aqui)
 #include "../utils/net_compat.h"   // getpid/_getpid via process.h / unistd.h
 #include "atomics.h"
+#include "../utils/app_disk.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,7 +56,7 @@ const char* message_command_titule(MessageCommand cmd)
 	// Sem isto o valor de retorno era lixo de registrador para qualquer cmd fora da lista --
 	// a mesma classe de defeito do string_equals_c, que derrubou os arquivos estaticos.
 	// Quem chama faz printf("%s") com o resultado: lixo aqui e ponteiro invalido la.
-	return "<desconhecido>";
+	return "<unknown>";
 }
 const MessageCommand message_command_enum(StringX* cmd)
 {
@@ -165,10 +166,10 @@ int message_parser_field(byte* data, int length, MessageFieldList* fields, int* 
 
 
 // Decodifica [ini, fim) de 'src' (percent-encoding e '+') para dentro de 'dst'.
-static void query_decode_into(const char* src, int ini, int fim, StringX* dst)
+static void query_decode_into(const char* src, int start_pos, int end_pos, StringX* dst)
 {
 	int n = 0;
-	char* d = string_http_url_decode_s(src + ini, (size_t)(fim > ini ? fim - ini : 0), &n);
+	char* d = string_http_url_decode_s(src + start_pos, (size_t)(end_pos > start_pos ? end_pos - start_pos : 0), &n);
 	dst->Content = d;
 	dst->Length  = (uint64)(n > 0 ? n : 0);
 	dst->Max     = dst->Length + 1;   // + 1: vazio tambem tem buffer, e precisa ser liberado
@@ -359,21 +360,21 @@ static HttpStatusCode validate_request_headers(const Message* message)
 
 struct HttpParser
 {
-	HttpParserLimites Lim;
+	HttpParserLimits Limits;
 	char              TempDir[1024];
-	HttpAoMensagem    AoMensagem;
-	HttpAoErro        AoErro;
+	HttpOnMessage    OnMessage;
+	HttpOnError        OnError;
 	void*             Ctx;
 	StringX*          Buffer;      // cabecalhos (e o que vier atras deles) ainda nao consumidos
 	Message*          Partial;     // requisicao com o corpo chegando
-	FILE*             Arquivo;     // corpo de Partial indo para disco (acima de BodyToDiskBytes)
-	int64             Recebido;    // bytes do corpo de Partial ja recebidos
-	bool              Erro;
+	FILE*             BodyFile;     // corpo de Partial indo para disco (acima de BodyToDiskBytes)
+	int64             Received;    // bytes do corpo de Partial ja recebidos
+	bool              Error;
 };
 
-HttpParserLimites http_parser_limites(const AppServerConfig* cfg)
+HttpParserLimits http_parser_limits(const AppServerConfig* cfg)
 {
-	HttpParserLimites l;
+	HttpParserLimits l;
 	l.MaxHeaderBytes  = cfg ? cfg->MaxHeaderBytes  : 64 * 1024;
 	l.MaxBodyBytes    = cfg ? cfg->MaxBodyBytes    : (int64)1024 * 1024 * 1024;
 	l.BodyToDiskBytes = cfg ? cfg->BodyToDiskBytes : (int64)8 * 1024 * 1024;
@@ -381,71 +382,71 @@ HttpParserLimites http_parser_limites(const AppServerConfig* cfg)
 	return l;
 }
 
-HttpParser* http_parser_criar(const HttpParserLimites* lim, HttpAoMensagem ao_mensagem, HttpAoErro ao_erro, void* ctx)
+HttpParser* http_parser_create(const HttpParserLimits* limits, HttpOnMessage on_message, HttpOnError on_error, void* ctx)
 {
 	HttpParser* p = (HttpParser*)memop_calloc_raw(1, sizeof(HttpParser));
 	if (!p) return 0;
-	p->Lim = *lim;
-	snprintf(p->TempDir, sizeof(p->TempDir), "%s", (lim->TempDir && lim->TempDir[0]) ? lim->TempDir : ".");
-	p->Lim.TempDir = p->TempDir;
-	p->AoMensagem  = ao_mensagem;
-	p->AoErro      = ao_erro;
+	p->Limits = *limits;
+	snprintf(p->TempDir, sizeof(p->TempDir), "%s", (limits->TempDir && limits->TempDir[0]) ? limits->TempDir : ".");
+	p->Limits.TempDir = p->TempDir;
+	p->OnMessage  = on_message;
+	p->OnError      = on_error;
 	p->Ctx         = ctx;
 	p->Buffer      = string_new();
 	return p;
 }
 
 // Solta a requisicao pela metade; o temporario dela (se houver) e apagado por message_release.
-static void descarta_parcial(HttpParser* p)
+static void discard_partial(HttpParser* p)
 {
-	if (p->Arquivo) { fclose(p->Arquivo); p->Arquivo = 0; }
+	if (p->BodyFile) { fclose(p->BodyFile); p->BodyFile = 0; }
 	if (p->Partial) { message_release(p->Partial); p->Partial = 0; }
-	p->Recebido = 0;
+	p->Received = 0;
 }
 
-void http_parser_destruir(HttpParser* p)
+void http_parser_destroy(HttpParser* p)
 {
 	if (!p) return;
-	descarta_parcial(p);
+	discard_partial(p);
 	// A StringX do buffer veio de string_new (struct no pool): liberar o conteudo E a struct.
 	if (p->Buffer) { string_release(p->Buffer); memop_free_raw(p->Buffer); }
 	memop_free_raw(p);
 }
 
-bool http_parser_ocupado(const HttpParser* p)
+bool http_parser_busy(const HttpParser* p)
 {
 	return p && (p->Partial != 0 || (p->Buffer && p->Buffer->Length > 0));
 }
 
-const char* http_parser_arquivo_parcial(const HttpParser* p)
+const char* http_parser_partial_file(const HttpParser* p)
 {
-	return (p && p->Partial && p->Arquivo) ? app_corpo_arquivo(p->Partial) : 0;
+	return (p && p->Partial && p->BodyFile) ? app_body_file(p->Partial) : 0;
 }
 
-static void falha(HttpParser* p, HttpStatusCode st)
+static void fail(HttpParser* p, HttpStatusCode st)
 {
-	if (p->Erro) return;
-	p->Erro = true;
-	descarta_parcial(p);
+	if (p->Error) return;
+	p->Error = true;
+	discard_partial(p);
 	p->Buffer->Length = 0;
 	if (p->Buffer->Content) p->Buffer->Content[0] = 0;
-	if (p->AoErro) p->AoErro(p->Ctx, st);
+	if (p->OnError) p->OnError(p->Ctx, st);
 }
 
 // Nome unico do temporario: pid + sequencia do processo. Dois servidores no mesmo TempDir
 // (ou duas execucoes seguidas) nao colidem.
 static xatomic_int g_seq_temp;
 
-static bool abre_temporario(HttpParser* p, Message* msg)
+static bool open_temporary(HttpParser* p, Message* msg)
 {
 	char cam[1200];
 	int seq = atomic_add_inline(&g_seq_temp, 1) + 1;
-	snprintf(cam, sizeof(cam), "%s/appsrv_%d_%d.corpo", p->TempDir, http_getpid(), seq);
-	p->Arquivo = fopen(cam, "wb");
-	if (!p->Arquivo) return false;
+	snprintf(cam, sizeof(cam), "%s/appsrv_%d_%d.body", p->TempDir, http_getpid(), seq);
+	p->BodyFile = fopen(cam, "wb");
+	if (!p->BodyFile) return false;
 	// Buffer grande: recv entrega pedacos de poucos KB; gravar cada um direto no disco custa
 	// uma chamada ao sistema por pedaco.
-	setvbuf(p->Arquivo, 0, _IOFBF, 256 * 1024);
+	setvbuf(p->BodyFile, 0, _IOFBF, 256 * 1024);
 	string_init(&msg->ContentFile);
 	string_appends(&msg->ContentFile, cam, (int)strlen(cam), 0, (int)strlen(cam));
 	return true;
@@ -455,7 +456,7 @@ static bool abre_temporario(HttpParser* p, Message* msg)
 // final e os pedacos sao copiados direto. Crescer aos poucos (dobrando) realocava e recopiava o
 // corpo a cada dobra, e cada realocacao grande ia ao sistema (VirtualAlloc/VirtualFree):
 // medido, ~40% da CPU de um POST de 1 MB.
-static bool corpo_reserva(StringX* s, int64 cl)
+static bool body_reserve(StringX* s, int64 cl)
 {
 	if (s->Content && s->Max >= (uint64)cl) return true;
 	char* c = (char*)memop_realloc_raw(s->Content, (size_t)cl + 1);
@@ -467,12 +468,12 @@ static bool corpo_reserva(StringX* s, int64 cl)
 	return true;
 }
 
-static bool corpo_acrescenta(HttpParser* p, const byte* d, int n)
+static bool body_append(HttpParser* p, const byte* d, int n)
 {
 	if (n <= 0) return true;
-	if (p->Arquivo)
+	if (p->BodyFile)
 	{
-		if (fwrite(d, 1, (size_t)n, p->Arquivo) != (size_t)n) return false;
+		if (fwrite(d, 1, (size_t)n, p->BodyFile) != (size_t)n) return false;
 	}
 	else
 	{
@@ -485,56 +486,56 @@ static bool corpo_acrescenta(HttpParser* p, const byte* d, int n)
 		}
 		else string_append_sub(s, (const char*)d, n, 0, n);   // nao acontece: o parser nao passa do Content-Length
 	}
-	p->Recebido += n;
+	p->Received += n;
 	return true;
 }
 
-static bool corpo_completo(HttpParser* p)
+static bool body_complete(HttpParser* p)
 {
 	Message* msg = p->Partial;
-	if (p->Arquivo)
+	if (p->BodyFile)
 	{
 		// fclose descarrega o buffer: disco cheio aparece AQUI, nao no fwrite
-		int ok = fclose(p->Arquivo) == 0;
-		p->Arquivo = 0;
+		int ok = fclose(p->BodyFile) == 0;
+		p->BodyFile = 0;
 		if (!ok) return false;
 	}
 	p->Partial = 0;
-	p->Recebido = 0;
+	p->Received = 0;
 	msg->IsMatch = true;
-	p->AoMensagem(p->Ctx, msg);
+	p->OnMessage(p->Ctx, msg);
 	return true;
 }
 
 // Consome do inicio de (d, n) o que falta do corpo em andamento. Devolve quantos usou, ou -1.
-static int consome_corpo(HttpParser* p, const byte* d, int n)
+static int consume_body(HttpParser* p, const byte* d, int n)
 {
-	int64 falta = p->Partial->ContentLength - p->Recebido;
-	int usa = (int64)n < falta ? n : (int)falta;
-	if (!corpo_acrescenta(p, d, usa)) { falha(p, HTTP_STATUS_INTERNAL_ERROR); return -1; }
-	if (p->Recebido >= p->Partial->ContentLength && !corpo_completo(p)) { falha(p, HTTP_STATUS_INTERNAL_ERROR); return -1; }
-	return usa;
+	int64 remaining = p->Partial->ContentLength - p->Received;
+	int use_len = (int64)n < remaining ? n : (int)remaining;
+	if (!body_append(p, d, use_len)) { fail(p, HTTP_STATUS_INTERNAL_ERROR); return -1; }
+	if (p->Received >= p->Partial->ContentLength && !body_complete(p)) { fail(p, HTTP_STATUS_INTERNAL_ERROR); return -1; }
+	return use_len;
 }
 
 // Junta os bytes recebidos e entrega cada requisicao COMPLETA.
 //
 // Nada e analisado ate o "\r\n\r\n" estar no buffer, e tudo sai do buffer. O corpo em
 // andamento NAO passa pelo buffer: vai direto do pedaco recebido para a mensagem (ou disco).
-bool http_parser_alimentar(HttpParser* p, const byte* dados, int n)
+bool http_parser_feed(HttpParser* p, const byte* data, int n)
 {
-	if (p->Erro) return false;
+	if (p->Error) return false;
 
 	/* 1) corpo em andamento: direto do pedaco recebido, sem copiar para o buffer */
 	if (p->Partial && p->Buffer->Length == 0)
 	{
-		int usa = consome_corpo(p, dados, n);
-		if (usa < 0) return false;
-		dados += usa; n -= usa;
+		int use_len = consume_body(p, data, n);
+		if (use_len < 0) return false;
+		data += use_len; n -= use_len;
 		if (n == 0) return true;
 	}
 
 	/* 2) acumula */
-	if (n > 0) string_append_sub(p->Buffer, (const char*)dados, n, 0, n);
+	if (n > 0) string_append_sub(p->Buffer, (const char*)data, n, 0, n);
 
 	/* 3) entrega toda requisicao que ja esteja inteira no buffer */
 	for (;;)
@@ -543,26 +544,26 @@ bool http_parser_alimentar(HttpParser* p, const byte* dados, int n)
 
 		if (p->Partial)   /* corpo que comecou a chegar junto com os cabecalhos */
 		{
-			int usa = consome_corpo(p, (const byte*)buf->Content, (int)buf->Length);
-			if (usa < 0) return false;
-			string_resize_forward(buf, usa);
+			int use_len = consume_body(p, (const byte*)buf->Content, (int)buf->Length);
+			if (use_len < 0) return false;
+			string_resize_forward(buf, use_len);
 			if (p->Partial) break;   /* corpo ainda incompleto: o resto vem no proximo recv */
 			continue;
 		}
 
 		if (buf->Length == 0) break;
 
-		int fim = string_index_of(buf->Content, (int)buf->Length, "\r\n\r\n", 4, 0);
-		if (fim < 0)
+		int end_pos = string_index_of(buf->Content, (int)buf->Length, "\r\n\r\n", 4, 0);
+		if (end_pos < 0)
 		{
-			if ((int64)buf->Length > p->Lim.MaxHeaderBytes) { falha(p, HTTP_STATUS_HEADERS_TOO_LARGE); return false; }
+			if ((int64)buf->Length > p->Limits.MaxHeaderBytes) { fail(p, HTTP_STATUS_HEADERS_TOO_LARGE); return false; }
 			break;   /* cabecalho ainda incompleto: espera o proximo recv */
 		}
-		int hlen = fim + 4;
-		if ((int64)hlen > p->Lim.MaxHeaderBytes) { falha(p, HTTP_STATUS_HEADERS_TOO_LARGE); return false; }
+		int hlen = end_pos + 4;
+		if ((int64)hlen > p->Limits.MaxHeaderBytes) { fail(p, HTTP_STATUS_HEADERS_TOO_LARGE); return false; }
 
 		Message* msg = message_create();
-		if (!msg) { falha(p, HTTP_STATUS_INTERNAL_ERROR); return false; }
+		if (!msg) { fail(p, HTTP_STATUS_INTERNAL_ERROR); return false; }
 		int pos = 0;
 		MessageProtocol protocol = message_parser_start_line((byte*)buf->Content, hlen, &pos, msg);
 		int fields = protocol != PROTOCOL_NONE
@@ -570,7 +571,7 @@ bool http_parser_alimentar(HttpParser* p, const byte* dados, int n)
 		if (protocol == PROTOCOL_NONE || fields <= 0)
 		{
 			message_release(msg);
-			falha(p, fields == -2 ? HTTP_STATUS_INTERNAL_ERROR : HTTP_STATUS_BAD_REQUEST);
+			fail(p, fields == -2 ? HTTP_STATUS_INTERNAL_ERROR : HTTP_STATUS_BAD_REQUEST);
 			return false;
 		}
 		message_get_standard_header(msg);
@@ -578,38 +579,43 @@ bool http_parser_alimentar(HttpParser* p, const byte* dados, int n)
 		if (invalid != HTTP_STATUS_NONE)
 		{
 			message_release(msg);
-			falha(p, invalid);
+			fail(p, invalid);
 			return false;
 		}
 		string_resize_forward(buf, hlen);   /* consome o bloco de cabecalhos */
 
 		int64 cl = msg->ContentLength;
-		if (cl > p->Lim.MaxBodyBytes)
+		if (cl > p->Limits.MaxBodyBytes)
 		{
 			message_release(msg);
-			falha(p, HTTP_STATUS_PAYLOAD_TOO_LARGE);
+			fail(p, HTTP_STATUS_PAYLOAD_TOO_LARGE);
 			return false;
 		}
 
 		if (cl > 0)
 		{
 			p->Partial  = msg;
-			p->Recebido = 0;
-			if (cl > p->Lim.BodyToDiskBytes)
+			p->Received = 0;
+			if (cl > p->Limits.BodyToDiskBytes)
 			{
-				if (!abre_temporario(p, msg)) { falha(p, HTTP_STATUS_INTERNAL_ERROR); return false; }
+				// refused before a byte is written: a body that would fill the disk stops the
+				// library, the recordings and the log together
+				int64 free_bytes = -1;
+				if (app_disk_space(p->TempDir, &free_bytes, 0) && free_bytes >= 0 && cl + APP_DISK_BODY_MARGIN > free_bytes)
+				{ fail(p, HTTP_STATUS_INSUFFICIENT_STORAGE); return false; }
+				if (!open_temporary(p, msg)) { fail(p, HTTP_STATUS_INTERNAL_ERROR); return false; }
 			}
 			else
 			{
-				if (!corpo_reserva(&msg->Content, cl)) { falha(p, HTTP_STATUS_INTERNAL_ERROR); return false; }
+				if (!body_reserve(&msg->Content, cl)) { fail(p, HTTP_STATUS_INTERNAL_ERROR); return false; }
 			}
 			continue;   /* o laco consome do buffer o que ja chegou do corpo */
 		}
 
 		msg->IsMatch = true;
-		p->AoMensagem(p->Ctx, msg);
+		p->OnMessage(p->Ctx, msg);
 	}
-	return !p->Erro;
+	return !p->Error;
 }
 
 
@@ -617,16 +623,16 @@ bool http_parser_alimentar(HttpParser* p, const byte* dados, int n)
 //  Corpo da requisicao para a aplicacao (appserver.h)
 // =========================================================================================
 
-const char* app_corpo_arquivo(Message* m)
+const char* app_body_file(Message* m)
 {
 	return (m && m->ContentFile.Content && m->ContentFile.Length > 0) ? m->ContentFile.Content : 0;
 }
 
-static bool copia_arquivo(const char* de, const char* para)
+static bool copy_file(const char* from, const char* to)
 {
-	FILE* a = fopen(de, "rb");
+	FILE* a = fopen(from, "rb");
 	if (!a) return false;
-	FILE* b = fopen(para, "wb");
+	FILE* b = fopen(to, "wb");
 	if (!b) { fclose(a); return false; }
 	char* buf = (char*)malloc(256 * 1024);
 	bool ok = buf != 0;
@@ -635,33 +641,33 @@ static bool copia_arquivo(const char* de, const char* para)
 	free(buf);
 	fclose(a);
 	if (fclose(b) != 0) ok = false;
-	if (!ok) remove(para);
+	if (!ok) remove(to);
 	return ok;
 }
 
-bool app_corpo_salvar(Message* m, const char* destino)
+bool app_body_save(Message* m, const char* destination)
 {
-	if (!m || !destino) return false;
-	const char* tmp = app_corpo_arquivo(m);
+	if (!m || !destination) return false;
+	const char* tmp = app_body_file(m);
 	if (tmp)
 	{
 		// Mover e barato (mesmo volume: so renomeia). Em outro volume o SO copia.
 		bool ok;
 #ifdef _WIN32
-		ok = MoveFileExA(tmp, destino, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != 0;
+		ok = MoveFileExA(tmp, destination, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) != 0;
 #else
-		remove(destino);
-		ok = rename(tmp, destino) == 0;
-		if (!ok && errno == EXDEV && copia_arquivo(tmp, destino)) { remove(tmp); ok = true; }
+		remove(destination);
+		ok = rename(tmp, destination) == 0;
+		if (!ok && errno == EXDEV && copy_file(tmp, destination)) { remove(tmp); ok = true; }
 #endif
 		if (ok) { m->ContentFile.Length = 0; m->ContentFile.Content[0] = 0; }   // nao e mais nosso
 		return ok;
 	}
-	FILE* f = fopen(destino, "wb");
+	FILE* f = fopen(destination, "wb");
 	if (!f) return false;
 	size_t n = (m->Content.Content && m->Content.Length > 0) ? (size_t)m->Content.Length : 0;
 	bool ok = n == 0 || fwrite(m->Content.Content, 1, n, f) == n;
 	if (fclose(f) != 0) ok = false;
-	if (!ok) remove(destino);
+	if (!ok) remove(destination);
 	return ok;
 }

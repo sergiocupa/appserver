@@ -1,17 +1,17 @@
 //  MIT License - Modified for Mandatory Attribution
 //  Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
-//  Formatador unico de respostas HTTP. Ver http_resposta.h.
+//  Formatador unico de respostas HTTP. Ver http_response.h.
 
 // fopen/snprintf padrao C: o SDL do MSVC os trata como erro (C4996); o codigo e portavel.
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
 #endif
-#include "http_resposta.h"
+#include "http_response.h"
 #include <stdio.h>
 #include <string.h>
 
-const char* http_status_texto(HttpStatusCode st)
+const char* http_status_text(HttpStatusCode st)
 {
 	switch (st)
 	{
@@ -34,12 +34,13 @@ const char* http_status_texto(HttpStatusCode st)
 	case HTTP_STATUS_NOT_IMPLEMENTED:     return "Not Implemented";
 	case HTTP_STATUS_VERSION_NOT_SUPPORTED: return "HTTP Version Not Supported";
 	case HTTP_STATUS_SERVICE_UNAVAILABLE: return "Service Unavailable";
+	case HTTP_STATUS_INSUFFICIENT_STORAGE: return "Insufficient Storage";
 	case HTTP_STATUS_SWITCHING_PROTOCOLS: return "Switching Protocols";
 	}
 	return "Internal Server Error";
 }
 
-const char* http_tipo_texto(ContentTypeOption t)
+const char* http_content_type_text(ContentTypeOption t)
 {
 	switch (t)
 	{
@@ -70,62 +71,62 @@ const char* http_tipo_texto(ContentTypeOption t)
 	return "application/octet-stream";
 }
 
-HttpCabecalho http_cabecalho(HttpStatusCode st, const char* servidor)
+HttpResponseHeader http_response_header_init(HttpStatusCode st, const char* server_name)
 {
-	HttpCabecalho c;
+	HttpResponseHeader c;
 	memset(&c, 0, sizeof(c));
 	c.Status   = st;
-	c.Servidor = servidor;
-	c.Tipo     = CONTENT_TYPE_NONE;
-	c.Tamanho  = 0;
+	c.ServerName = server_name;
+	c.Type     = CONTENT_TYPE_NONE;
+	c.Length  = 0;
 	return c;
 }
 
-void http_resposta_cabecalho(ResourceBuffer* out, const HttpCabecalho* c)
+void http_response_header(ResourceBuffer* out, const HttpResponseHeader* c)
 {
-	resource_buffer_append_format(out, "HTTP/1.1 %d %s\r\n", (int)c->Status, http_status_texto(c->Status));
-	if (c->Servidor && c->Servidor[0]) resource_buffer_append_format(out, "Server: %s\r\n", c->Servidor);
+	resource_buffer_append_format(out, "HTTP/1.1 %d %s\r\n", (int)c->Status, http_status_text(c->Status));
+	if (c->ServerName && c->ServerName[0]) resource_buffer_append_format(out, "Server: %s\r\n", c->ServerName);
 	// O front e servido de outras origens em desenvolvimento (e o painel de saude tambem).
 	resource_buffer_append_string(out, "Access-Control-Allow-Origin: *\r\n");
 	if (c->Extra) c->Extra(c->ExtraArgs, out);
-	if (c->TipoTexto) resource_buffer_append_format(out, "Content-Type: %s\r\n", c->TipoTexto);
-	else if (c->Tipo != CONTENT_TYPE_NONE) resource_buffer_append_format(out, "Content-Type: %s\r\n", http_tipo_texto(c->Tipo));
-	if (c->AceitaFaixa) resource_buffer_append_string(out, "Accept-Ranges: bytes\r\n");
+	if (c->TypeText) resource_buffer_append_format(out, "Content-Type: %s\r\n", c->TypeText);
+	else if (c->Type != CONTENT_TYPE_NONE) resource_buffer_append_format(out, "Content-Type: %s\r\n", http_content_type_text(c->Type));
+	if (c->AcceptRanges) resource_buffer_append_string(out, "Accept-Ranges: bytes\r\n");
 	if (c->ETag) resource_buffer_append_format(out, "ETag: %s\r\n", c->ETag);
-	if (c->UltimaMod) resource_buffer_append_format(out, "Last-Modified: %s\r\n", c->UltimaMod);
-	// multipart/byteranges (TipoTexto): cada parte leva o proprio Content-Range, o topo nao
-	if (c->Status == HTTP_STATUS_PARTIAL_CONTENT && !c->TipoTexto)
-		resource_buffer_append_format(out, "Content-Range: bytes %lld-%lld/%lld\r\n", (long long)c->FaixaIni, (long long)c->FaixaFim, (long long)c->FaixaTotal);
+	if (c->LastModified) resource_buffer_append_format(out, "Last-Modified: %s\r\n", c->LastModified);
+	// multipart/byteranges (TypeText): cada parte leva o proprio Content-Range, o topo nao
+	if (c->Status == HTTP_STATUS_PARTIAL_CONTENT && !c->TypeText)
+		resource_buffer_append_format(out, "Content-Range: bytes %lld-%lld/%lld\r\n", (long long)c->RangeStart, (long long)c->RangeEnd, (long long)c->RangeTotal);
 	else if (c->Status == HTTP_STATUS_RANGE_NOT_SATISFIABLE)
-		resource_buffer_append_format(out, "Content-Range: bytes */%lld\r\n", (long long)c->FaixaTotal);
-	if (c->Tamanho >= 0) resource_buffer_append_format(out, "Content-Length: %lld\r\n", (long long)c->Tamanho);
-	if (c->Fechar) resource_buffer_append_string(out, "Connection: close\r\n");
+		resource_buffer_append_format(out, "Content-Range: bytes */%lld\r\n", (long long)c->RangeTotal);
+	if (c->Length >= 0) resource_buffer_append_format(out, "Content-Length: %lld\r\n", (long long)c->Length);
+	if (c->CloseConnection) resource_buffer_append_string(out, "Connection: close\r\n");
 	resource_buffer_append_string(out, "\r\n");
 }
 
-void http_resposta_montar(ResourceBuffer* out, HttpCabecalho c, const byte* corpo, int64 n, bool com_corpo)
+void http_response_build(ResourceBuffer* out, HttpResponseHeader c, const byte* body, int64 n, bool with_body)
 {
-	if (!corpo) n = 0;
-	c.Tamanho = n;
-	if (n == 0 && c.Tipo != CONTENT_TYPE_NONE) c.Tipo = CONTENT_TYPE_NONE;   // corpo vazio: sem tipo, como antes
-	http_resposta_cabecalho(out, &c);
-	if (com_corpo && n > 0) resource_buffer_append(out, (byte*)corpo, (int)n);
+	if (!body) n = 0;
+	c.Length = n;
+	if (n == 0 && c.Type != CONTENT_TYPE_NONE) c.Type = CONTENT_TYPE_NONE;   // corpo vazio: sem tipo, como antes
+	http_response_header(out, &c);
+	if (with_body && n > 0) resource_buffer_append(out, (byte*)body, (int)n);
 }
 
-int http_resposta_recusa(char* out, int cap, HttpStatusCode st)
+int http_response_refusal(char* out, int cap, HttpStatusCode st)
 {
 	int n = snprintf(out, (size_t)cap,
 		"HTTP/1.1 %d %s\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-		(int)st, http_status_texto(st));
+		(int)st, http_status_text(st));
 	return (n > 0 && n < cap) ? n : 0;
 }
 
-void http_resposta_sse(ResourceBuffer* out, const char* servidor)
+void http_response_sse(ResourceBuffer* out, const char* server_name)
 {
-	HttpCabecalho c = http_cabecalho(HTTP_STATUS_OK, servidor);
-	c.Tamanho = -1;   // fluxo aberto: termina quando a conexao fecha
+	HttpResponseHeader c = http_response_header_init(HTTP_STATUS_OK, server_name);
+	c.Length = -1;   // fluxo aberto: termina quando a conexao fecha
 	resource_buffer_append_format(out, "HTTP/1.1 200 OK\r\n");
-	if (c.Servidor && c.Servidor[0]) resource_buffer_append_format(out, "Server: %s\r\n", c.Servidor);
+	if (c.ServerName && c.ServerName[0]) resource_buffer_append_format(out, "Server: %s\r\n", c.ServerName);
 	resource_buffer_append_string(out,
 		"Access-Control-Allow-Origin: *\r\n"
 		"Content-Type: text/event-stream\r\n"

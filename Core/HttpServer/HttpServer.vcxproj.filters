@@ -16,9 +16,24 @@
     <Filter Include="src\utils">
       <UniqueIdentifier>{0058662a-fc2d-41d4-9972-4bc354d87d3e}</UniqueIdentifier>
     </Filter>
+    <Filter Include="src\realtime_video">
+      <UniqueIdentifier>{750d4679-0f1a-4169-9847-9ef674b62dda}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\realtime_video\core">
+      <UniqueIdentifier>{6ea054c7-1fc0-4f79-aab5-50a6a5d03e9c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\realtime_video\routes">
+      <UniqueIdentifier>{c24ce47c-ca9f-4d3f-a745-3228dd60c280}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\media">
+      <UniqueIdentifier>{511e81de-b35d-4c97-8471-242fcb5c4cbb}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\appserver.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\appserver_log.h">
       <Filter>include</Filter>
     </ClInclude>
     <ClInclude Include="src\server_type.h">
@@ -30,7 +45,7 @@
     <ClInclude Include="src\utils\message_assembler.h">
       <Filter>src\utils</Filter>
     </ClInclude>
-    <ClInclude Include="src\http\http_resposta.h">
+    <ClInclude Include="src\http\http_response.h">
       <Filter>src\http</Filter>
     </ClInclude>
     <ClInclude Include="src\http\http_parser.h">
@@ -42,19 +57,19 @@
     <ClInclude Include="src\utils\websocket_util.h">
       <Filter>src\utils</Filter>
     </ClInclude>
-    <ClInclude Include="src\net\net_servidor.h">
+    <ClInclude Include="src\net\net_server.h">
       <Filter>src\net</Filter>
     </ClInclude>
-    <ClInclude Include="src\http\http_conexao.h">
+    <ClInclude Include="src\http\http_connection.h">
       <Filter>src\http</Filter>
     </ClInclude>
-    <ClInclude Include="src\http\http_canal.h">
+    <ClInclude Include="src\http\http_channel.h">
       <Filter>src\http</Filter>
     </ClInclude>
     <ClInclude Include="src\http\http_ws.h">
       <Filter>src\http</Filter>
     </ClInclude>
-    <ClInclude Include="src\utils\pista.h">
+    <ClInclude Include="src\utils\lane.h">
       <Filter>src\utils</Filter>
     </ClInclude>
     <ClInclude Include="src\net\net_poll.h">
@@ -80,7 +95,7 @@
     <ClCompile Include="src\utils\message_assembler.c">
       <Filter>src\utils</Filter>
     </ClCompile>
-    <ClCompile Include="src\http\http_resposta.c">
+    <ClCompile Include="src\http\http_response.c">
       <Filter>src\http</Filter>
     </ClCompile>
     <ClCompile Include="src\http\http_parser.c">
@@ -89,22 +104,22 @@
     <ClCompile Include="src\utils\websocket_util.c">
       <Filter>src\utils</Filter>
     </ClCompile>
-    <ClCompile Include="src\net\net_servidor.c">
+    <ClCompile Include="src\net\net_server.c">
       <Filter>src\net</Filter>
     </ClCompile>
-    <ClCompile Include="src\http\http_conexao.c">
+    <ClCompile Include="src\http\http_connection.c">
       <Filter>src\http</Filter>
     </ClCompile>
-    <ClCompile Include="src\http\http_canal.c">
+    <ClCompile Include="src\http\http_channel.c">
       <Filter>src\http</Filter>
     </ClCompile>
     <ClCompile Include="src\http\http_ws.c">
       <Filter>src\http</Filter>
     </ClCompile>
-    <ClCompile Include="src\app_topico.c">
+    <ClCompile Include="src\app_topic.c">
       <Filter>src</Filter>
     </ClCompile>
-    <ClCompile Include="src\utils\pista.c">
+    <ClCompile Include="src\utils\lane.c">
       <Filter>src\utils</Filter>
     </ClCompile>
     <ClCompile Include="src\net\net_poll.c">
@@ -116,5 +131,11 @@
     <ClCompile Include="src\utils\callback_binder.c">
       <Filter>src\utils</Filter>
     </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="src\utils\app_log.c" />
+    <ClCompile Include="src\utils\app_disk.c" />
   </ItemGroup>
 </Project>

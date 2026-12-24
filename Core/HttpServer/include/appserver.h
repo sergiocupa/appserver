@@ -42,7 +42,7 @@ extern "C" {
      *
      *  O que o campo NAO muda: pdh.dll continua mapeada no processo nos dois casos,
      *  porque o import e estatico (ver a nota em health_monitor.c). d3d11.dll e dxgi.dll
-     *  tambem aparecem sempre, mas vem do encode por hardware em codecs/media/hw_dec_mf.c,
+     *  tambem aparecem sempre, mas vem do encode por hardware em Core/codecs/media/hw_dec_mf.c,
      *  nada a ver com este monitor. Em nenhum dos casos roda codigo de PDH com false.
      */
     AppServerConfig appserver_config_default(void);
@@ -51,7 +51,16 @@ extern "C" {
     // declarava esta funcao como IMPORTADA da DLL do xplatbase -- e ela e definida aqui, numa
     // biblioteca estatica. O MSVC avisava (C4273, vinculo de dll inconsistente).
     // bind_list belongs to the caller: release it after destroy/shutdown; do not mutate it while serving.
-    AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList* bind_list);
+    /* A part of the server outside this library adds its own block to GET /api/health: 'fn' writes one JSON
+ * value into out and returns its length (0 = nothing to say). NULL removes it; when this returns, fn is not
+ * running any more. One block. */
+typedef int (*AppHealthPart)(void* user, char* out, size_t cap);
+void appserver_health_part(const char* name, AppHealthPart fn, void* user);
+/* 1 = this request may see what is inside the process (the rule of /api/health: this machine only, or
+ * HealthAllowRemote); 0 = the answer is already the refusal. */
+int  appserver_health_allowed(Message* message);
+
+AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList* bind_list);
     // Para todos os servidores criados e libera o que eles usam. Estava so no .c: quem chamava
     // caia na declaracao implicita (C4013), que no C assume retorno int.
     void appserver_shutdown(void);
@@ -60,6 +69,9 @@ extern "C" {
     void appserver_destroy(AppServerInfo* server);
     int appserver_port(const AppServerInfo* server);
     AppServerInfo* app_request_server(const Message* request);
+    // Endereco de quem fez a requisicao (ex.: "127.0.0.1"); "" se desconhecido. Vale enquanto a
+    // requisicao viver.
+    const char* app_request_address(const Message* request);
 
     void app_add_receiver(FunctionBindList* list, const char* route, MessageMatchReceiverCalback function, bool with_callback);
     /* Rota LONGA: o handler pode demorar (processar video, esperar hardware, transmitir um
@@ -68,71 +80,71 @@ extern "C" {
      * conexao so sao atendidas depois, na ordem. As outras conexoes nao sentem nada.
      * Rota comum (app_add_receiver) deve ser curta: roda direto na tarefa que leu a
      * requisicao. */
-    void app_add_receiver_longa(FunctionBindList* list, const char* route, MessageMatchReceiverCalback function);
+    void app_add_receiver_long(FunctionBindList* list, const char* route, MessageMatchReceiverCalback function);
 
-    /* Rota comum que, MEDIDA, demora (acima de Config.RotaLentaUs em 3 execucoes seguidas)
+    /* Rota comum que, MEDIDA, demora (acima de Config.SlowRouteUs em 3 execucoes seguidas)
      * passa sozinha a rodar fora do reator (numa tarefa do pool), e volta quando fica rapida.
      * Diagnostico: 1 = aprendida como lenta, 0 = nao, -1 = rota nao existe. */
-    int  app_rota_lenta(AppServerInfo* server, const char* route);
+    int  app_route_is_slow(AppServerInfo* server, const char* route);
 
     /* Canal SSE: responde a requisicao com um fluxo text/event-stream. Os eventos saem pela
      * fila da conexao (cliente lento nao trava quem publica; cliente que nao le cai ao passar
      * de Config.MaxOutputQueueBytes). Quando o handler retorna, o canal e a conexao sao
      * fechados pelo servidor -- a rota tem de ser longa. */
-    AppCanal* app_canal_sse(Message* request);
-    bool      app_canal_evento(AppCanal* canal, const char* nome, const char* dados);   // nome pode ser 0
-    void      app_canal_fechar(AppCanal* canal);
-    bool      app_canal_ativo(AppCanal* canal);   // false = o cliente saiu (ou o envio falhou)
+    AppChannel* app_channel_sse(Message* request);
+    bool      app_channel_event(AppChannel* channel, const char* name, const char* data);   // name pode ser 0
+    void      app_channel_close(AppChannel* channel);
+    bool      app_channel_active(AppChannel* channel);   // false = o cliente saiu (ou o envio falhou)
 
     /* ---- Perfil do pool de tarefas (energia x vazao) --------------------------------------
      *
-     * Config.PerfilPool escolhe o perfil do pool de tarefas do xplatbase na criacao do
+     * Config.PoolProfile escolhe o perfil do pool de tarefas do xplatbase na criacao do
      * servidor (-1, o padrao, nao mexe). Com POOL_PERFIL_ECONOMIA, um trabalho que precisa
      * de vazao por um tempo pede performance; o ultimo a terminar devolve economia. Os jobs
-     * (app_job_iniciar) fazem isso sozinhos quando Config.JobsEmPerformance (padrao).
+     * (app_job_start) fazem isso sozinhos quando Config.JobsInPerformance (padrao).
      * Sem perfil economia configurado, as duas funcoes nao fazem nada.
      */
-    void app_perfil_performance_inicio(AppServerInfo* server);
-    void app_perfil_performance_fim(AppServerInfo* server);
+    void app_performance_profile_begin(AppServerInfo* server);
+    void app_performance_profile_end(AppServerInfo* server);
 
     /* ---- Topicos: publica / assina, com estado retido --------------------------------------
      *
-     * app_assinar: responde a requisicao com um fluxo SSE que recebe primeiro o RETIDO do
-     *   topico (ver app_publicar) e depois tudo o que for publicado. O handler retorna NA HORA
+     * app_subscribe: responde a requisicao com um fluxo SSE que recebe primeiro o RETIDO do
+     *   topico (ver app_publish) e depois tudo o que for publicado. O handler retorna NA HORA
      *   (a rota deve ser CURTA): a conexao fica aberta no reator sem ocupar thread nenhuma.
      *   O fluxo fecha quando o topico encerra.
      *
-     * app_publicar: slot = 0 -> ACUMULA (todo assinante novo recebe, em ordem: "start",
+     * app_publish: slot = 0 -> ACUMULA (todo assinante novo recebe, em ordem: "start",
      *   "done", "error"...); slot != 0 -> SUBSTITUI o ultimo valor daquele slot (progresso:
      *   quem chega so precisa do mais recente, por pista).
      *
-     * app_topico_encerrar: fecha os fluxos dos assinantes. O retido fica 5 min para quem
+     * app_topic_close: fecha os fluxos dos assinantes. O retido fica 5 min para quem
      *   reconectar logo depois do fim.
      *
-     * Entrega: quem publica manda aos assinantes ele mesmo ate Config.SseVoltaUs; o que sobra
-     *   vai em pistas (no maximo Config.SseMaxPorPista assinantes cada) para o pool, e quem
-     *   publica tambem pega pistas. app_publicar so retorna com o evento entregue a todos:
+     * Entrega: quem publica manda aos assinantes ele mesmo ate Config.SseTurnUs; o que sobra
+     *   vai em pistas (no maximo Config.SseMaxPerLane assinantes cada) para o pool, e quem
+     *   publica tambem pega pistas. app_publish so retorna com o evento entregue a todos:
      *   a ordem dos eventos se mantem e nao se acumula fila. Poucos assinantes: nenhuma
-     *   tarefa (nao acorda thread). app_topico_pistas: pistas mandadas ao pool (diagnostico).
+     *   tarefa (nao acorda thread). app_topic_lanes: pistas mandadas ao pool (diagnostico).
      */
-    bool app_assinar(Message* request, const char* topico);
-    void app_publicar(AppServerInfo* server, const char* topico, const char* slot, const char* dados);
-    void app_topico_encerrar(AppServerInfo* server, const char* topico);
-    int  app_topico_assinantes(AppServerInfo* server, const char* topico);
-    int  app_topico_pistas(AppServerInfo* server);
+    bool app_subscribe(Message* request, const char* topic);
+    void app_publish(AppServerInfo* server, const char* topic, const char* slot, const char* data);
+    void app_topic_close(AppServerInfo* server, const char* topic);
+    int  app_topic_subscribers(AppServerInfo* server, const char* topic);
+    int  app_topic_lanes(AppServerInfo* server);
 
     /* ---- Jobs: trabalho longo, UM por chave ---------------------------------------------------
      *
-     * Roda na pista longa e publica no topico de mesmo nome da chave (app_job_publicar). Ao
+     * Roda na pista longa e publica no topico de mesmo nome da chave (app_job_publish). Ao
      * terminar, o topico encerra. Se ja ha um job com a chave, nao inicia outro (devolve false
      * e libera 'arg'): quem pediu de novo so precisa assinar o topico.
      */
     typedef struct AppJob AppJob;
     typedef void (*AppJobFn)(AppJob* job, void* arg);
-    bool        app_job_iniciar(AppServerInfo* server, const char* chave, AppJobFn fn, void* arg, void (*liberar)(void*));
-    void        app_job_publicar(AppJob* job, const char* slot, const char* dados);
-    const char* app_job_chave(AppJob* job);
-    bool        app_job_rodando(AppServerInfo* server, const char* chave);
+    bool        app_job_start(AppServerInfo* server, const char* key, AppJobFn fn, void* arg, void (*release_arg)(void*));
+    void        app_job_publish(AppJob* job, const char* slot, const char* data);
+    const char* app_job_key(AppJob* job);
+    bool        app_job_running(AppServerInfo* server, const char* key);
 
     void app_add_receiver_extension(FunctionBindList* list, const char* extension, MessageMatchReceiverCalback function, bool with_callback);
     void app_add_web_resource(FunctionBindList* list, const char* route, MessageMatchReceiverCalback function);
@@ -143,14 +155,19 @@ extern "C" {
      * Config.TempDir, conforme chega, e request->Content fica vazio. request->ContentLength
      * vale nos dois casos.
      *
-     *   app_corpo_arquivo: caminho do temporario, ou 0 se o corpo esta em memoria. O arquivo
+     *   app_body_file: caminho do temporario, ou 0 se o corpo esta em memoria. O arquivo
      *                      e apagado quando a requisicao termina.
-     *   app_corpo_salvar : grava o corpo em 'destino' qualquer que seja o caso. Do temporario
+     *   app_body_save : grava o corpo em 'destination' qualquer que seja o caso. Do temporario
      *                      ele MOVE (no mesmo volume, so renomeia; nada e copiado) e o arquivo
      *                      passa a ser do chamador. Devolve false se nao conseguiu.
      */
-    const char* app_corpo_arquivo(Message* request);
-    bool        app_corpo_salvar(Message* request, const char* destino);
+    const char* app_body_file(Message* request);
+    bool        app_body_save(Message* request, const char* destination);
+
+    /* Espaco do volume onde fica 'path' (pasta ou arquivo existente): livre para este usuario e
+     * total, em bytes. false (e -1 nos dois) se o caminho nao existe. Um corpo que vai para
+     * arquivo e recusado com 507 quando nao sobrariam 256 MB livres no TempDir depois dele. */
+    bool        app_disk_space(const char* path, int64* free_bytes, int64* total_bytes);
 
     void appserver_http_response_send(AppServerInfo* server, Message* request, HttpStatusCode http_status, ResourceBuffer* object, HeaderAppender header_appender, void* appender_args);
 

@@ -11,9 +11,9 @@
 //      outros   poll() + pipe para acordar
 //
 //  Regras de uso:
-//    - net_poll_definir / net_poll_remover / net_poll_esperar: SO a thread do reator.
+//    - net_poll_set / net_poll_remove / net_poll_wait: SO a thread do reator.
 //      Quem esta em outra thread (uma tarefa do pool) pede a mudanca ao reator por uma
-//      fila e chama net_poll_acordar -- essa sim pode ser chamada de qualquer thread.
+//      fila e chama net_poll_wake -- essa sim pode ser chamada de qualquer thread.
 //    - Interesse 0 = DESARMADO: o socket continua registrado, mas nada e reportado, nem
 //      fechamento nem erro. E o que garante "uma tarefa por conexao por vez": o reator
 //      desarma antes de entregar a conexao ao pool e so rearma quando a tarefa devolve.
@@ -30,35 +30,35 @@ extern "C" {
 #endif
 
     // interesse (entrada)
-    #define NET_POLL_LER       1u
-    #define NET_POLL_ESCREVER  2u
+    #define NET_POLL_READ       1u
+    #define NET_POLL_WRITE  2u
 
     // eventos (saida): os dois acima e mais
-    #define NET_POLL_FIM       4u   // o outro lado fechou, ou erro no socket
+    #define NET_POLL_END       4u   // o outro lado fechou, ou erro no socket
 
     typedef struct NetPoll NetPoll;
 
     typedef struct
     {
-        void*    Dado;      // o que foi passado em net_poll_definir
-        unsigned Eventos;   // NET_POLL_LER | NET_POLL_ESCREVER | NET_POLL_FIM
+        void*    Data;      // o que foi passado em net_poll_set
+        unsigned Events;   // NET_POLL_READ | NET_POLL_WRITE | NET_POLL_END
     }
-    NetPollEvento;
+    NetPollEvent;
 
-    NetPoll* net_poll_criar(void);
-    void     net_poll_destruir(NetPoll* p);
+    NetPoll* net_poll_create(void);
+    void     net_poll_destroy(NetPoll* p);
 
     // Registra o socket ou troca o interesse dele (acrescenta se ainda nao estava).
-    bool     net_poll_definir(NetPoll* p, SOCKET s, unsigned interesse, void* dado);
-    void     net_poll_remover(NetPoll* p, SOCKET s);
+    bool     net_poll_set(NetPoll* p, SOCKET s, unsigned interest, void* user_data);
+    void     net_poll_remove(NetPoll* p, SOCKET s);
 
     // Espera ate timeout_ms (-1 = sem limite). Devolve quantos eventos escreveu em ev
-    // (0 = acordado por net_poll_acordar ou tempo esgotado; nunca negativo).
-    int      net_poll_esperar(NetPoll* p, NetPollEvento* ev, int max, int timeout_ms);
+    // (0 = acordado por net_poll_wake ou tempo esgotado; nunca negativo).
+    int      net_poll_wait(NetPoll* p, NetPollEvent* ev, int max, int timeout_ms);
 
-    // Faz um net_poll_esperar em andamento (ou o proximo) voltar ja. Qualquer thread.
+    // Faz um net_poll_wait em andamento (ou o proximo) voltar ja. Qualquer thread.
     // Varias chamadas seguidas viram um acordar so.
-    void     net_poll_acordar(NetPoll* p);
+    void     net_poll_wake(NetPoll* p);
 
 #ifdef __cplusplus
 }

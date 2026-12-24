@@ -31,7 +31,7 @@ typedef struct _AppClientInfo AppClientInfo;
 typedef struct _FunctionBindList FunctionBindList;
 typedef struct _Message Message;
 typedef struct _MessageFieldParam MessageFieldParam;
-typedef struct AppCanal AppCanal;
+typedef struct AppChannel AppChannel;
     typedef enum _HttpStatusCode
     {
         HTTP_STATUS_NONE                = 0,
@@ -53,6 +53,7 @@ typedef struct AppCanal AppCanal;
         HTTP_STATUS_NOT_IMPLEMENTED     = 501,
         HTTP_STATUS_SERVICE_UNAVAILABLE = 503,
         HTTP_STATUS_VERSION_NOT_SUPPORTED = 505,
+        HTTP_STATUS_INSUFFICIENT_STORAGE = 507,
         HTTP_STATUS_SWITCHING_PROTOCOLS = 101
     }
     HttpStatusCode;
@@ -184,7 +185,7 @@ typedef struct AppCanal AppCanal;
         MessageConnection    ConnectionOption;
         StringX               UserAgent;
         StringX               Content;       // corpo em memoria (ate Config.BodyToDiskBytes)
-        StringX               ContentFile;   // corpo em arquivo temporario (acima); ver app_corpo_*
+        StringX               ContentFile;   // corpo em arquivo temporario (acima); ver app_body_*
         ContentTypeOption    ContentType;
         // int64: com int, um upload acima de 2 GiB estourava para negativo e o parser se
         // perdia no calculo do que faltava receber.
@@ -201,7 +202,7 @@ typedef struct AppCanal AppCanal;
                              
         AppClientInfo*       Client;
         void*                Object;
-        struct AppCanal*     Canal;          // canal SSE aberto pelo handler (app_canal_sse)
+        struct AppChannel*     Channel;          // canal SSE aberto pelo handler (app_channel_sse)
 
         MessageResponseInfo* Response;
 
@@ -232,15 +233,20 @@ typedef struct AppCanal AppCanal;
         int         SseHeartbeatMs;       // comentario periodico nos canais SSE (0 = sem)
         ThreadPool* Pool;                 // 0 = pool global do xplatbase
         bool        LogRequests;          // uma linha no stdout por requisicao e por resposta
-        int         RotaLentaUs;          // rota curta acima disto (3 vezes seguidas) sai do reator
-        int         MaxSincronoPorVolta;  // conexoes que o reator atende ele mesmo por volta (1); o resto vai ao pool
-        int         PerfilPool;           // perfil do pool de tarefas (xplatbase): -1 = nao mexe (padrao),
+        int         SlowRouteUs;          // rota curta acima disto (3 vezes seguidas) sai do reator
+        int         MaxInlinePerTurn;  // conexoes que o reator atende ele mesmo por volta (1); o resto vai ao pool
+        int         PoolProfile;           // perfil do pool de tarefas (xplatbase): -1 = nao mexe (padrao),
                                           // POOL_PERFIL_PERFORMANCE ou POOL_PERFIL_ECONOMIA (aparelho com bateria)
-        bool        JobsEmPerformance;    // com perfil economia: o pool fica em performance enquanto houver job rodando
+        bool        JobsInPerformance;    // com perfil economia: o pool fica em performance enquanto houver job rodando
         int         LongWorkers;          // maximo de threads da pista longa (criadas sob demanda; paradas, dormem)
-        int         SseVoltaUs;           // SSE: quem publica entrega sozinho ate este tempo (1000); o resto vai
+        int         SseTurnUs;           // SSE: quem publica entrega sozinho ate este tempo (1000); o resto vai
                                           // em pistas para o pool. 0 = sempre em serie
-        int         SseMaxPorPista;       // SSE: maximo de assinantes por pista (64; 0 = so o tempo decide)
+        int         SseMaxPerLane;       // SSE: maximo de assinantes por pista (64; 0 = so o tempo decide)
+        // Chamado antes de atender cada requisicao HTTP (rota, arquivo estatico, websocket).
+        // 0 = segue; outro valor = status HTTP com que a requisicao e recusada (ex.: 401).
+        // 0/NULL = sem guarda. Roda em qualquer thread: precisa ser seguro entre threads.
+        int       (*RequestGuard)(Message* request, void* args);
+        void*       RequestGuardArgs;
     }
     AppServerConfig;
     MessageField* message_field_create(bool init_content);

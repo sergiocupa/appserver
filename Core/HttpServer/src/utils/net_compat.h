@@ -2,7 +2,7 @@
 //  Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
 //  Sockets portaveis entre Windows (Winsock) e Linux (BSD sockets). CAMADA 0: so net/ e os
-//  testes de rede usam isto diretamente; as outras camadas falam com net_servidor.h.
+//  testes de rede usam isto diretamente; as outras camadas falam com net_server.h.
 //
 //  O servidor foi escrito sobre Winsock. Em vez de espalhar #ifdef em cada chamada, os
 //  nomes do Winsock que ele usa ganham equivalente POSIX aqui -- sao mapeamentos de um para

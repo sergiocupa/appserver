@@ -20,28 +20,28 @@
 extern "C" {
 #endif
 
-    #define HTTP_WS_TEXTO   0x1
-    #define HTTP_WS_BINARIO 0x2
-    #define HTTP_WS_FECHA   0x8
+    #define HTTP_WS_TEXT   0x1
+    #define HTTP_WS_BINARY 0x2
+    #define HTTP_WS_CLOSE   0x8
     #define HTTP_WS_PING    0x9
     #define HTTP_WS_PONG    0xA
 
     typedef struct HttpWs HttpWs;
 
     // entrega: cada MENSAGEM completa (texto ou binario), ja sem mascara.
-    typedef void (*HttpWsAoMensagem)(void* ctx, const byte* dados, int64 n);
+    typedef void (*HttpWsOnMessage)(void* ctx, const byte* data, int64 n);
 
-    HttpWs* http_ws_criar(int64 max_mensagem, HttpWsAoMensagem ao_mensagem, void* ctx);
-    void    http_ws_destruir(HttpWs* w);
+    HttpWs* http_ws_create(int64 max_message, HttpWsOnMessage on_message, void* ctx);
+    void    http_ws_destroy(HttpWs* w);
 
     // Bytes crus recebidos. Controle (ping/close) e respondido por 'responder' (bytes prontos
     // para o socket). Devolve false se a conexao deve fechar (close recebido, quadro invalido
     // ou mensagem acima do maximo).
-    typedef void (*HttpWsResponder)(void* ctx, const byte* quadro, int n);
-    bool    http_ws_receber(HttpWs* w, const byte* dados, int n, HttpWsResponder responder);
+    typedef void (*HttpWsResponder)(void* ctx, const byte* frame, int n);
+    bool    http_ws_receive(HttpWs* w, const byte* data, int n, HttpWsResponder responder);
 
     // Monta um quadro do servidor (sem mascara) em 'out'. Devolve o tamanho.
-    int64   http_ws_quadro(ResourceBuffer* out, int opcode, const byte* dados, int64 n);
+    int64   http_ws_frame(ResourceBuffer* out, int opcode, const byte* data, int64 n);
 
 #ifdef __cplusplus
 }

@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -20,49 +20,54 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\appserver.h" />
+    <ClInclude Include="include\appserver_log.h" />
     <ClInclude Include="src\event_server.h" />
     <ClInclude Include="src\net\net_poll.h" />
-    <ClInclude Include="src\net\net_servidor.h" />
-    <ClInclude Include="src\http\http_conexao.h" />
-    <ClInclude Include="src\http\http_canal.h" />
+    <ClInclude Include="src\net\net_server.h" />
+    <ClInclude Include="src\http\http_connection.h" />
+    <ClInclude Include="src\http\http_channel.h" />
     <ClInclude Include="src\http\http_ws.h" />
     <ClInclude Include="src\server_type.h" />
     <ClInclude Include="src\utils\health_monitor.h" />
+    <ClInclude Include="src\utils\mem_leak_verifier.h" />
     <ClInclude Include="src\utils\activity_binder.h" />
     <ClInclude Include="src\utils\callback_binder.h" />
     <ClInclude Include="src\utils\message_assembler.h" />
     <ClInclude Include="src\http\http_parser.h" />
-    <ClInclude Include="src\http\http_resposta.h" />
+    <ClInclude Include="src\http\http_response.h" />
     <ClInclude Include="src\utils\program_util.h" />
-    <ClInclude Include="src\utils\pista.h" />
+    <ClInclude Include="src\utils\lane.h" />
     <ClInclude Include="src\utils\websocket_util.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\appserver.c" />
     <ClCompile Include="src\event_server.c" />
     <ClCompile Include="src\net\net_poll.c" />
-    <ClCompile Include="src\net\net_servidor.c" />
-    <ClCompile Include="src\http\http_conexao.c" />
-    <ClCompile Include="src\http\http_canal.c" />
+    <ClCompile Include="src\net\net_server.c" />
+    <ClCompile Include="src\http\http_connection.c" />
+    <ClCompile Include="src\http\http_channel.c" />
     <ClCompile Include="src\http\http_ws.c" />
-    <ClCompile Include="src\app_topico.c" />
+    <ClCompile Include="src\app_topic.c" />
     <ClCompile Include="src\health_controller.c" />
     <ClCompile Include="src\utils\health_monitor.c" />
+    <ClCompile Include="src\utils\app_log.c" />
+    <ClCompile Include="src\utils\app_disk.c" />
+    <ClCompile Include="src\utils\mem_leak_verifier.c" />
     <ClCompile Include="src\server_type.c" />
     <ClCompile Include="src\utils\activity_binder.c" />
     <ClCompile Include="src\utils\callback_binder.c" />
     <ClCompile Include="src\utils\message_assembler.c" />
     <ClCompile Include="src\http\http_parser.c" />
-    <ClCompile Include="src\http\http_resposta.c" />
+    <ClCompile Include="src\http\http_response.c" />
     <ClCompile Include="src\utils\websocket_util.c" />
-    <ClCompile Include="src\utils\pista.c" />
+    <ClCompile Include="src\utils\lane.c" />
     <ClCompile Include="src\utils\xpb_compat.c" />
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>18.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
-    <ProjectGuid>{9a8943e1-d7e9-49fc-9e9c-ae719d47d450}</ProjectGuid>
-    <RootNamespace>appserver</RootNamespace>
+    <ProjectGuid>{3a8e5f21-6c4b-4d1e-9f2a-7b0c8d9e1f40}</ProjectGuid>
+    <RootNamespace>HttpServer</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -119,7 +124,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <PrecompiledHeaderFile>
       </PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>$(ProjectDir)\submodules\yason\yason\include;$(ProjectDir)submodules\xplatbase\Xplatbase\Xplatbase\include;$(ProjectDir)submodules\xplatbase\Xplatbase\Xplatbase\src</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)include;$(ProjectDir)src;$(ProjectDir)src\utils;$(SolutionDir)Libs\yason\yason\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
@@ -128,7 +133,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
     <Lib>
-      <AdditionalLibraryDirectories>$(ProjectDir)\submodules\yason\yason\x64\Debug</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(SolutionDir)Libs\yason\yason\x64\Debug</AdditionalLibraryDirectories>
       <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
     </Lib>
   </ItemDefinitionGroup>
@@ -142,7 +147,7 @@
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>$(ProjectDir)\submodules\yason\yason\include;$(ProjectDir)submodules\xplatbase\Xplatbase\Xplatbase\include;$(ProjectDir)submodules\xplatbase\Xplatbase\Xplatbase\src</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)include;$(ProjectDir)src;$(ProjectDir)src\utils;$(SolutionDir)Libs\yason\yason\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
@@ -158,7 +163,7 @@
       <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
     </Lib>
     <Lib>
-      <AdditionalLibraryDirectories>$(ProjectDir)\submodules\yason\yason\x64\Release</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(SolutionDir)Libs\yason\yason\x64\Release</AdditionalLibraryDirectories>
     </Lib>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -170,7 +175,7 @@
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <PrecompiledHeaderFile>
       </PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>$(ProjectDir)\submodules\yason\yason\include;$(ProjectDir)submodules\xplatbase\Xplatbase\Xplatbase\include;$(ProjectDir)submodules\xplatbase\Xplatbase\Xplatbase\src</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)include;$(ProjectDir)src;$(ProjectDir)src\utils;$(SolutionDir)Libs\yason\yason\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
@@ -181,7 +186,7 @@
       <GenerateDebugInformation>true</GenerateDebugInformation>
     </Link>
     <Lib>
-      <AdditionalLibraryDirectories>$(ProjectDir)\submodules\yason\yason\x64\Debug</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(SolutionDir)Libs\yason\yason\x64\Debug</AdditionalLibraryDirectories>
       <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
     </Lib>
   </ItemDefinitionGroup>
@@ -195,7 +200,7 @@
       <ConformanceMode>true</ConformanceMode>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
-      <AdditionalIncludeDirectories>$(ProjectDir)\submodules\yason\yason\include;$(ProjectDir)submodules\xplatbase\Xplatbase\Xplatbase\include;$(ProjectDir)submodules\xplatbase\Xplatbase\Xplatbase\src</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)include;$(ProjectDir)src;$(ProjectDir)src\utils;$(SolutionDir)Libs\yason\yason\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\include;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
@@ -211,7 +216,7 @@
       <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
     </Lib>
     <Lib>
-      <AdditionalLibraryDirectories>$(ProjectDir)\submodules\yason\yason\x64\Release</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(SolutionDir)Libs\yason\yason\x64\Release</AdditionalLibraryDirectories>
     </Lib>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

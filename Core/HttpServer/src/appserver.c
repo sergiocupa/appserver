@@ -15,18 +15,20 @@
 
 #include "../include/appserver.h"
 #include "server_type.h"
-#include "http/http_conexao.h"
-#include "net/net_servidor.h"
+#include "http/http_connection.h"
+#include "net/net_server.h"
 #include "event_server.h"
 #include "utils/callback_binder.h"
 #include "utils/message_assembler.h"
-#include "http/http_resposta.h"
+#include "http/http_response.h"
 #include "http/http_parser.h"
 #include "utils/activity_binder.h"
-#include "utils/pista.h"
+#include "utils/lane.h"
 #include "utils/health_monitor.h"   // painel de saude embutido
+#include "appserver_log.h"           // one log for the server (group 9)
 #include "yason.h"
 #include "utils/websocket_util.h"
+#include "utils/app_disk.h"      // temporaries left by a crash
 
 #include "utils/net_compat.h"   // Winsock no Windows, BSD sockets no Linux
 
@@ -61,11 +63,11 @@ AppServerList Servers;
 // Definido em health_controller.c. Declarado aqui para nao criar um header so por
 // causa de um simbolo interno da biblioteca.
 Element* appserver_health_route(Message* request);
-int  appserver_rota_modo(Message* request);
+int  appserver_route_mode(Message* request);
 void appserver_received(Message* request);
 
 #ifdef _WIN32
-static long long agora_us_srv(void)
+static long long now_us_srv(void)
 {
     static LARGE_INTEGER f; LARGE_INTEGER c;
     if (!f.QuadPart) QueryPerformanceFrequency(&f);
@@ -73,23 +75,23 @@ static long long agora_us_srv(void)
     return (long long)(c.QuadPart / f.QuadPart) * 1000000LL + (long long)((c.QuadPart % f.QuadPart) * 1000000LL / f.QuadPart);
 }
 #else
-static long long agora_us_srv(void)
+static long long now_us_srv(void)
 {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     return (long long)t.tv_sec * 1000000LL + t.tv_nsec / 1000;
 }
 #endif
 
-// Aprende rota curta que demora. Acima de RotaLentaUs soma, abaixo subtrai (0..8); com 3 a
+// Aprende rota curta que demora. Acima de SlowRouteUs soma, abaixo subtrai (0..8); com 3 a
 // rota passa a rodar fora do reator, e volta quando o contador zera. Corrida entre threads
 // aqui so erra a contagem por um, nao corrompe nada.
-static void aprende_rota(AppServerInfo* s, FunctionBind* b, long long dur_us)
+static void learn_route(AppServerInfo* s, FunctionBind* b, long long dur_us)
 {
-    if (!b || b->Longa) return;
-    int lim = s->Config.RotaLentaUs > 0 ? s->Config.RotaLentaUs : 1000;
-    int v = atomic_get_inline(&b->Lentas);
-    if (dur_us > lim) { if (v < 8) atomic_set_inline(&b->Lentas, v + 1); if (v + 1 >= 3) b->Lenta = true; }
-    else if (v > 0) { atomic_set_inline(&b->Lentas, v - 1); if (v - 1 == 0) b->Lenta = false; }
+    if (!b || b->IsLong) return;
+    int limit_us = s->Config.SlowRouteUs > 0 ? s->Config.SlowRouteUs : 1000;
+    int v = atomic_get_inline(&b->SlowRuns);
+    if (dur_us > limit_us) { if (v < 8) atomic_set_inline(&b->SlowRuns, v + 1); if (v + 1 >= 3) b->IsSlow = true; }
+    else if (v > 0) { atomic_set_inline(&b->SlowRuns, v - 1); if (v - 1 == 0) b->IsSlow = false; }
 }
 
 
@@ -125,7 +127,7 @@ void send_response_server_error(Message* request, const char* msg)
 void _ReportRequest(Message* request)
 {
     const char* a = message_command_titule(request->Cmd);
-    const char* tp = request->ContentType != CONTENT_TYPE_NONE ? http_tipo_texto(request->ContentType) : "<nenhum>";
+    const char* tp = request->ContentType != CONTENT_TYPE_NONE ? http_content_type_text(request->ContentType) : "<none>";
 
     StringX b;
     string_init(&b);
@@ -142,7 +144,7 @@ void _ReportRequest(Message* request)
         string_append_s(&b, request->Route.Items[ix]);
     }
 
-    printf("REQUEST  | Client: %d | Method: %s | Route: '%s' | Type: %s | Content Length: %lld\n", (int)(intptr_t)request->Client->Handle, a, b.Content, tp, (long long)request->ContentLength);
+    app_log(APPLOG_INFO, "http", NULL, NULL, "REQUEST  | Client: %d | Method: %s | Route: '%s' | Type: %s | Content Length: %lld", (int)(intptr_t)request->Client->Handle, a, b.Content, tp, (long long)request->ContentLength);
     string_release_data(&b);
 }
 
@@ -158,7 +160,7 @@ int WsaInit()
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
     {
-        printf("Erro na inicializa��o do Winsock. C�digo: %d\n", WSAGetLastError());
+        app_log(APPLOG_WARN, "server", NULL, NULL, "Winsock initialization failed. Code: %d\n", WSAGetLastError());
         return 1;
     }
     return 0;
@@ -205,7 +207,7 @@ void appserver_init()
 // Lifecycle calls belong to the embedding thread, never a handler/job of this server.
 int appserver_port(const AppServerInfo* server)
 {
-    return server && server->Net ? net_servidor_porta(server->Net) : 0;
+    return server && server->Net ? net_server_port(server->Net) : 0;
 }
 
 AppServerInfo* app_request_server(const Message* request)
@@ -213,17 +215,22 @@ AppServerInfo* app_request_server(const Message* request)
     return request && request->Client ? request->Client->Server : 0;
 }
 
+const char* app_request_address(const Message* request)
+{
+    return request && request->Client && request->Client->RemoteHost.Content ? request->Client->RemoteHost.Content : "";
+}
+
 void appserver_destroy(AppServerInfo* server)
 {
     if (!server) return;
-    atomic_set_inline(&server->Encerrando, 1);
+    atomic_set_inline(&server->ShuttingDown, 1);
     server->IsRunning = false;
-    // No further request can enter; AoFechar marks SSE channels dead. Accepted long
+    // No further request can enter; OnClose marks SSE channels dead. Accepted long
     // jobs finish before their topics, channels, configuration or connections are freed.
-    if (server->Net) net_servidor_parar(server->Net);
-    pista_destruir(server->PistaLonga); server->PistaLonga = 0;
-    app_topicos_liberar(server);
-    if (server->Net) net_servidor_destruir(server->Net);
+    if (server->Net) net_server_stop(server->Net);
+    lane_destroy(server->LongLane); server->LongLane = 0;
+    app_topics_release(server);
+    if (server->Net) net_server_destroy(server->Net);
     server->Net = 0;
     for (int i = 0; i < Servers.Count; i++) if (Servers.Items[i] == server)
     {
@@ -253,9 +260,9 @@ void appserver_destroy(AppServerInfo* server)
     memop_free_raw((void*)server->Config.Prefix);
     memop_free_raw((void*)server->Config.WebContentPath);
     thread_mutex_destroy_inline(&server->ClientsLock);
-    thread_mutex_destroy_inline(&server->CanaisLock);
-    thread_mutex_destroy_inline(&server->TopicosLock);
-    thread_mutex_destroy_inline(&server->PerfilLock);
+    thread_mutex_destroy_inline(&server->ChannelsLock);
+    thread_mutex_destroy_inline(&server->TopicsLock);
+    thread_mutex_destroy_inline(&server->ProfileLock);
     serverinfo_release(server);
 }
 
@@ -265,6 +272,7 @@ void appserver_shutdown(void)
     while (Servers.Count) appserver_destroy(Servers.Items[Servers.Count - 1]);
     memop_free_raw(Servers.Items); memset(&Servers, 0, sizeof(Servers));
     health_monitor_shutdown();
+    app_log_shutdown();
     string_release_data(&HTTP_HEADER_ALLOW_HEADERS.Name);
     string_release_data(&HTTP_HEADER_ALLOW_HEADERS.Param.Value);
     string_release_data(&HTTP_HEADER_ALLOW_METHODS.Name);
@@ -281,17 +289,17 @@ void appserver_http_response_send(AppServerInfo* server, Message* request, HttpS
     ResourceBuffer http;
     resource_buffer_init(&http);
 
-    HttpCabecalho c = http_cabecalho(http_status, server->Config.AgentName);
-    c.Tipo      = object ? object->Type : CONTENT_TYPE_NONE;
+    HttpResponseHeader c = http_response_header_init(http_status, server->Config.AgentName);
+    c.Type      = object ? object->Type : CONTENT_TYPE_NONE;
     c.Extra     = header_appender;
     c.ExtraArgs = appender_args;
     int n = (object && object->Data) ? object->Length : 0;
     // HEAD: mesmos cabecalhos (inclusive o Content-Length do recurso), sem o corpo.
-    http_resposta_montar(&http, c, object ? object->Data : 0, n, request->Cmd != CMD_HEAD);
+    http_response_build(&http, c, object ? object->Data : 0, n, request->Cmd != CMD_HEAD);
 
     if (server->Config.LogRequests)
-        printf("RESPONSE | Client: %d | Status: %s | Type: %s | Content Length: %d\n", (int)(intptr_t)request->Client->Handle,
-               http_status_texto(http_status), n ? http_tipo_texto(c.Tipo) : "", n);
+        app_log(APPLOG_INFO, "http", NULL, NULL, "RESPONSE | Client: %d | Status: %s | Type: %s | Content Length: %d", (int)(intptr_t)request->Client->Handle,
+               http_status_text(http_status), n ? http_content_type_text(c.Type) : "", n);
 
     appclient_send(request->Client, http.Data, http.Length, false);
 
@@ -319,46 +327,46 @@ void appserver_http_default_options(AppServerInfo* server, Message* request)
 // costuma sair direto, sem passar pelo reator). Acima, vai em streaming: blocos de 256 KB
 // pela fila da conexao, e a memoria nao cresce com o tamanho do arquivo nem com o numero
 // de downloads simultaneos.
-#define WEB_EM_MEMORIA_MAX (256 * 1024)
+#define WEB_IN_MEMORY_MAX (256 * 1024)
 
 // Arquivo estatico: tamanho e data de modificacao (os validadores do cache e do If-Range), numa
 // chamada so e sem abrir o arquivo. Pasta ou outra coisa que nao seja arquivo comum: false.
-typedef struct { int64 Tam; int64 Mod; } InfoArquivo;   // Mod = segundos desde 1970 (UTC)
+typedef struct { int64 Size; int64 Mod; } FileInfo;   // Mod = segundos desde 1970 (UTC)
 
-static bool info_arquivo(const char* caminho, InfoArquivo* o)
+static bool get_file_info(const char* path_text, FileInfo* o)
 {
 #ifdef _WIN32
     struct _stat64 st;
-    if (_stat64(caminho, &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG) return false;
+    if (_stat64(path_text, &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG) return false;
 #else
     struct stat st;
-    if (stat(caminho, &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    if (stat(path_text, &st) != 0 || !S_ISREG(st.st_mode)) return false;
 #endif
-    o->Tam = (int64)st.st_size;
+    o->Size = (int64)st.st_size;
     o->Mod = (int64)st.st_mtime;
     return true;
 }
 
 // Valor de um cabecalho do pedido (nome sem diferenciar maiusculas); 0 = ausente.
-static const char* campo_pedido(Message* m, const char* nome, int* n)
+static const char* request_field(Message* m, const char* name, int* n)
 {
-    int ln = (int)strlen(nome);
+    int ln = (int)strlen(name);
     for (int i = 0; i < m->Fields.Count; i++)
     {
         MessageField* f = (MessageField*)m->Fields.Items[i];
         if ((int)f->Name.Length != ln || f->Raw.Length <= 0) continue;
         int k = 0;
-        while (k < ln && tolower((unsigned char)f->Name.Content[k]) == tolower((unsigned char)nome[k])) k++;
+        while (k < ln && tolower((unsigned char)f->Name.Content[k]) == tolower((unsigned char)name[k])) k++;
         if (k == ln) { *n = (int)f->Raw.Length; return f->Raw.Content; }
     }
     return 0;
 }
 
 // Data HTTP (IMF-fixdate, RFC 7231): "Sun, 06 Nov 1994 08:49:37 GMT".
-static const char* const DIAS_HTTP  = "SunMonTueWedThuFriSat";
-static const char* const MESES_HTTP = "JanFebMarAprMayJunJulAugSepOctNovDec";
+static const char* const HTTP_DAYS  = "SunMonTueWedThuFriSat";
+static const char* const HTTP_MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
 
-static void data_http(int64 t, char* out, int cap)
+static void http_date(int64 t, char* out, int cap)
 {
     time_t tt = (time_t)t; struct tm g;
 #ifdef _WIN32
@@ -366,31 +374,31 @@ static void data_http(int64 t, char* out, int cap)
 #else
     if (!gmtime_r(&tt, &g)) { out[0] = 0; return; }
 #endif
-    snprintf(out, (size_t)cap, "%.3s, %02d %.3s %04d %02d:%02d:%02d GMT", DIAS_HTTP + 3 * g.tm_wday, g.tm_mday,
-             MESES_HTTP + 3 * g.tm_mon, g.tm_year + 1900, g.tm_hour, g.tm_min, g.tm_sec);
+    snprintf(out, (size_t)cap, "%.3s, %02d %.3s %04d %02d:%02d:%02d GMT", HTTP_DAYS + 3 * g.tm_wday, g.tm_mday,
+             HTTP_MONTHS + 3 * g.tm_mon, g.tm_year + 1900, g.tm_hour, g.tm_min, g.tm_sec);
 }
 
-static int le_num(const char* v, int n, int* i, int digitos)
+static int read_number(const char* v, int n, int* i, int digits)
 {
     int x = 0, k = 0;
-    while (*i < n && k < digitos && v[*i] >= '0' && v[*i] <= '9') { x = x * 10 + (v[(*i)++] - '0'); k++; }
-    return k == digitos ? x : -1;
+    while (*i < n && k < digits && v[*i] >= '0' && v[*i] <= '9') { x = x * 10 + (v[(*i)++] - '0'); k++; }
+    return k == digits ? x : -1;
 }
 
 // Le uma data HTTP no formato que o proprio servidor manda (IMF-fixdate), que e o que o
 // navegador devolve em If-Modified-Since / If-Range. Outro formato: false (condicao ignorada).
-static bool le_data_http(const char* v, int n, int64* t)
+static bool read_http_date(const char* v, int n, int64* t)
 {
     if (n < 29 || v[3] != ',' || v[4] != ' ') return false;
     int i = 5, d, y, H, M, S, mes = -1;
-    if ((d = le_num(v, n, &i, 2)) < 0 || v[i++] != ' ') return false;
-    for (int k = 0; k < 12; k++) if (!strncmp(v + i, MESES_HTTP + 3 * k, 3)) { mes = k; break; }
+    if ((d = read_number(v, n, &i, 2)) < 0 || v[i++] != ' ') return false;
+    for (int k = 0; k < 12; k++) if (!strncmp(v + i, HTTP_MONTHS + 3 * k, 3)) { mes = k; break; }
     if (mes < 0) return false;
     i += 3; if (v[i++] != ' ') return false;
-    if ((y = le_num(v, n, &i, 4)) < 0 || v[i++] != ' ') return false;
-    if ((H = le_num(v, n, &i, 2)) < 0 || v[i++] != ':') return false;
-    if ((M = le_num(v, n, &i, 2)) < 0 || v[i++] != ':') return false;
-    if ((S = le_num(v, n, &i, 2)) < 0 || i + 4 > n || strncmp(v + i, " GMT", 4)) return false;
+    if ((y = read_number(v, n, &i, 4)) < 0 || v[i++] != ' ') return false;
+    if ((H = read_number(v, n, &i, 2)) < 0 || v[i++] != ':') return false;
+    if ((M = read_number(v, n, &i, 2)) < 0 || v[i++] != ':') return false;
+    if ((S = read_number(v, n, &i, 2)) < 0 || i + 4 > n || strncmp(v + i, " GMT", 4)) return false;
     struct tm g; memset(&g, 0, sizeof(g));
     g.tm_year = y - 1900; g.tm_mon = mes; g.tm_mday = d; g.tm_hour = H; g.tm_min = M; g.tm_sec = S;
 #ifdef _WIN32
@@ -405,19 +413,19 @@ static bool le_data_http(const char* v, int n, int64* t)
 
 // If-None-Match: "*" ou lista de etiquetas; comparacao FRACA (ignora o W/), como a RFC 7232
 // manda para este cabecalho.
-static bool etag_na_lista(const char* v, int n, const char* etag)
+static bool etag_in_list(const char* v, int n, const char* etag)
 {
-    int le = (int)strlen(etag), i = 0;
+    int etag_len = (int)strlen(etag), i = 0;
     while (i < n)
     {
         while (i < n && (v[i] == ' ' || v[i] == '\t' || v[i] == ',')) i++;
         if (i >= n) break;
         if (v[i] == '*') return true;
         if (i + 1 < n && v[i] == 'W' && v[i + 1] == '/') i += 2;
-        int ini = i;
+        int start = i;
         if (i < n && v[i] == '"') { i++; while (i < n && v[i] != '"') i++; if (i < n) i++; }
         else while (i < n && v[i] != ',') i++;
-        if (i - ini == le && !memcmp(v + ini, etag, (size_t)le)) return true;
+        if (i - start == etag_len && !memcmp(v + start, etag, (size_t)etag_len)) return true;
     }
     return false;
 }
@@ -426,28 +434,28 @@ static bool etag_na_lista(const char* v, int n, const char* etag)
 // FORTE (uma fraca, W/, nunca casa); data: igual a de modificacao. Sem casar, a resposta e o
 // arquivo inteiro (200): o cliente que retomava um download recebe o arquivo novo, em vez de um
 // pedaco dele grudado no antigo.
-static bool if_range_vale(const char* v, int n, const char* etag, int64 mod)
+static bool if_range_valid(const char* v, int n, const char* etag, int64 mod)
 {
     if (n > 0 && v[0] == '"') return n == (int)strlen(etag) && !memcmp(v, etag, (size_t)n);
     if (n > 1 && v[0] == 'W' && v[1] == '/') return false;
     int64 t;
-    return le_data_http(v, n, &t) && t == mod;
+    return read_http_date(v, n, &t) && t == mod;
 }
 
 // Pedido parcial (RFC 7233): "bytes=a-b", "bytes=a-", "bytes=-n", separados por virgula.
 // Players de video (MP4) pedem uma faixa para avancar no meio do arquivo; leitores de PDF pedem
 // varias de uma vez. Devolve k > 0 = k faixas satisfaziveis em f[]; -1 = nenhuma dentro do
 // arquivo (416); 0 = sem Range ou um que se ignora (outra unidade, sintaxe invalida, mais de
-// FAIXAS_MAX, ou faixas sobrepostas pedindo mais que o arquivo): 200 com o arquivo inteiro, que
+// RANGES_MAX, ou faixas sobrepostas pedindo mais que o arquivo): 200 com o arquivo inteiro, que
 // a RFC permite. Faixas fora do arquivo no meio de outras validas sao descartadas.
-#define FAIXAS_MAX 16
-typedef struct { int64 Ini, Fim; } Faixa;
+#define RANGES_MAX 16
+typedef struct { int64 Start, End; } Range;
 
-static int faixas_pedidas(const char* v, int n, int64 total, Faixa* f)
+static int requested_ranges(const char* v, int n, int64 total, Range* f)
 {
     if (!v || n < 7 || strncmp(v, "bytes=", 6)) return 0;
     v += 6; n -= 6;
-    int k = 0, pedidas = 0, i = 0; int64 soma = 0;
+    int k = 0, n_requested = 0, i = 0; int64 sum = 0;
     while (i < n)
     {
         while (i < n && (v[i] == ' ' || v[i] == '\t')) i++;
@@ -459,7 +467,7 @@ static int faixas_pedidas(const char* v, int n, int64 total, Faixa* f)
         while (i < n && (v[i] == ' ' || v[i] == '\t')) i++;
         if (i < n && v[i] != ',') return 0;
         if (i < n) i++;
-        if (++pedidas > FAIXAS_MAX) return 0;
+        if (++n_requested > RANGES_MAX) return 0;
         if (a < 0 && b < 0) return 0;              // "-" sozinho
         if (a >= 0 && b >= 0 && b < a) return 0;   // sintaticamente invalida: ignora o Range
         int64 x, y;
@@ -473,99 +481,115 @@ static int faixas_pedidas(const char* v, int n, int64 total, Faixa* f)
             if (a >= total) continue;
             x = a; y = (b < 0 || b >= total) ? total - 1 : b;
         }
-        f[k].Ini = x; f[k].Fim = y; k++; soma += y - x + 1;
+        f[k].Start = x; f[k].End = y; k++; sum += y - x + 1;
     }
-    if (pedidas == 0) return 0;
+    if (n_requested == 0) return 0;
     if (k == 0) return -1;
-    if (k > 1 && soma > total) return 0;
+    if (k > 1 && sum > total) return 0;
     return k;
 }
 
 // Validadores do arquivo (ETag forte = tamanho-data, Last-Modified) na resposta 200 em memoria.
-typedef struct { const char* ETag; const char* Mod; } Validadores;
+typedef struct { const char* ETag; const char* Mod; } Validators;
 
 // Estaticos: o navegador guarda, mas REVALIDA sempre (ETag -> 304 de poucos bytes). Com
 // Last-Modified e sem Cache-Control ele aplica frescor heuristico e usa a copia velha sem
 // perguntar -- uma pagina recem-atualizada rodava o JS antigo.
-static void cabecalho_revalidar(void* args, ResourceBuffer* http)
+static void revalidate_header(void* args, ResourceBuffer* http)
 {
     (void)args;
     resource_buffer_append_string(http, "Cache-Control: no-cache\r\n");
 }
 
-static void cabecalho_arquivo(void* args, ResourceBuffer* http)
+// Cabecalhos que o handler colocou em Response->Fields (ex.: Set-Cookie). Antes eles eram
+// ignorados: so o corpo e o status saiam.
+static void response_fields_header(void* args, ResourceBuffer* http)
 {
-    Validadores* v = (Validadores*)args;
+    MessageFieldList* fields = (MessageFieldList*)args;
+    for (int i = 0; fields && i < fields->Count; i++)
+    {
+        MessageField* f = (MessageField*)fields->Items[i];
+        if (!f || f->Name.Length <= 0) continue;
+        // message_field_list_add_v guarda o valor inteiro como escalar, em Param.Name.
+        const StringX* v = f->Raw.Length > 0 ? &f->Raw : f->Param.IsScalar ? &f->Param.Name : &f->Param.Value;
+        resource_buffer_append_format(http, "%.*s: %.*s\r\n", (int)f->Name.Length, f->Name.Content,
+                                      (int)v->Length, v->Content ? v->Content : "");
+    }
+}
+
+static void file_header(void* args, ResourceBuffer* http)
+{
+    Validators* v = (Validators*)args;
     resource_buffer_append_string(http, "Accept-Ranges: bytes\r\n");
     resource_buffer_append_string(http, "Cache-Control: no-cache\r\n");
     if (v) resource_buffer_append_format(http, "ETag: %s\r\nLast-Modified: %s\r\n", v->ETag, v->Mod);
 }
 
-static void envia_cabecalho(Message* request, const HttpCabecalho* c)
+static void send_header(Message* request, const HttpResponseHeader* c)
 {
     ResourceBuffer h; resource_buffer_init(&h);
-    http_resposta_cabecalho(&h, c);
+    http_response_header(&h, c);
     appclient_send(request->Client, h.Data, h.Length, false);
     resource_buffer_release(&h, true);
 }
 
 // Cabecalho de uma parte do multipart/byteranges (o corpo comeca com CRLF: preambulo vazio).
-static int parte_cabecalho(char* out, int cap, const char* fronteira, const char* tipo, const Faixa* f, int64 total)
+static int part_header(char* out, int cap, const char* boundary, const char* type, const Range* f, int64 total)
 {
     return snprintf(out, (size_t)cap, "\r\n--%s\r\nContent-Type: %s\r\nContent-Range: bytes %lld-%lld/%lld\r\n\r\n",
-                    fronteira, tipo, (long long)f->Ini, (long long)f->Fim, (long long)total);
+                    boundary, type, (long long)f->Start, (long long)f->End, (long long)total);
 }
 
 bool appserver_web_process(AppServerInfo* server, Message* request)
 {
     StringX path;
     string_init(&path);
-    ContentTypeOption tipo = CONTENT_TYPE_NONE;
-    if (!binder_web_path(&request->Route, &server->AbsLocal, &path, &tipo)) { string_release_data(&path); return false; }
+    ContentTypeOption type = CONTENT_TYPE_NONE;
+    if (!binder_web_path(&request->Route, &server->AbsLocal, &path, &type)) { string_release_data(&path); return false; }
 
-    InfoArquivo info;
-    if (!info_arquivo(path.Content, &info)) { string_release_data(&path); return false; }
-    int64 tam = info.Tam;
+    FileInfo info;
+    if (!get_file_info(path.Content, &info)) { string_release_data(&path); return false; }
+    int64 file_size = info.Size;
     char etag[48], mod[40];
-    snprintf(etag, sizeof(etag), "\"%llx-%llx\"", (unsigned long long)tam, (unsigned long long)info.Mod);
-    data_http(info.Mod, mod, sizeof(mod));
-    bool com_corpo = request->Cmd != CMD_HEAD;
+    snprintf(etag, sizeof(etag), "\"%llx-%llx\"", (unsigned long long)file_size, (unsigned long long)info.Mod);
+    http_date(info.Mod, mod, sizeof(mod));
+    bool with_body = request->Cmd != CMD_HEAD;
     int n = 0; const char* v;
 
     // 304 (RFC 7232, secao 6): If-None-Match decide; sem ele, If-Modified-Since. O navegador
     // revalida o que ja tem no cache e o arquivo nao trafega de novo.
-    bool igual = false;
-    if ((v = campo_pedido(request, "If-None-Match", &n))) igual = etag_na_lista(v, n, etag);
-    else if ((v = campo_pedido(request, "If-Modified-Since", &n))) { int64 t; igual = le_data_http(v, n, &t) && info.Mod <= t; }
-    if (igual)
+    bool equal = false;
+    if ((v = request_field(request, "If-None-Match", &n))) equal = etag_in_list(v, n, etag);
+    else if ((v = request_field(request, "If-Modified-Since", &n))) { int64 t; equal = read_http_date(v, n, &t) && info.Mod <= t; }
+    if (equal)
     {
-        HttpCabecalho c = http_cabecalho(HTTP_STATUS_NOT_MODIFIED, server->Config.AgentName);
-        c.Tamanho = -1; c.ETag = etag; c.UltimaMod = mod; c.Extra = cabecalho_revalidar;
-        envia_cabecalho(request, &c);
+        HttpResponseHeader c = http_response_header_init(HTTP_STATUS_NOT_MODIFIED, server->Config.AgentName);
+        c.Length = -1; c.ETag = etag; c.LastModified = mod; c.Extra = revalidate_header;
+        send_header(request, &c);
         if (server->Config.LogRequests)
-            printf("RESPONSE | Client: %d | Status: 304 | %s\n", (int)(intptr_t)request->Client->Handle, path.Content);
+            app_log(APPLOG_INFO, "http", NULL, NULL, "RESPONSE | Client: %d | Status: 304 | %s", (int)(intptr_t)request->Client->Handle, path.Content);
         string_release_data(&path);
         return true;
     }
 
-    Faixa fx[FAIXAS_MAX]; int k = 0;
-    if ((v = campo_pedido(request, "Range", &n)))
+    Range fx[RANGES_MAX]; int k = 0;
+    if ((v = request_field(request, "Range", &n)))
     {
-        int ni = 0; const char* vi = campo_pedido(request, "If-Range", &ni);
-        if (!vi || if_range_vale(vi, ni, etag, info.Mod)) k = faixas_pedidas(v, n, tam, fx);
+        int ni = 0; const char* vi = request_field(request, "If-Range", &ni);
+        if (!vi || if_range_valid(vi, ni, etag, info.Mod)) k = requested_ranges(v, n, file_size, fx);
     }
 
     if (k == -1 || k == 1)
     {
         // 206 com o trecho (sai pela fila da conexao, como o arquivo grande) ou 416
-        HttpCabecalho c = http_cabecalho(k == 1 ? HTTP_STATUS_PARTIAL_CONTENT : HTTP_STATUS_RANGE_NOT_SATISFIABLE, server->Config.AgentName);
-        c.AceitaFaixa = true; c.FaixaTotal = tam; c.ETag = etag; c.UltimaMod = mod; c.Extra = cabecalho_revalidar;
-        if (k == 1) { c.Tipo = tipo; c.Tamanho = fx[0].Fim - fx[0].Ini + 1; c.FaixaIni = fx[0].Ini; c.FaixaFim = fx[0].Fim; }
-        envia_cabecalho(request, &c);
+        HttpResponseHeader c = http_response_header_init(k == 1 ? HTTP_STATUS_PARTIAL_CONTENT : HTTP_STATUS_RANGE_NOT_SATISFIABLE, server->Config.AgentName);
+        c.AcceptRanges = true; c.RangeTotal = file_size; c.ETag = etag; c.LastModified = mod; c.Extra = revalidate_header;
+        if (k == 1) { c.Type = type; c.Length = fx[0].End - fx[0].Start + 1; c.RangeStart = fx[0].Start; c.RangeEnd = fx[0].End; }
+        send_header(request, &c);
         if (server->Config.LogRequests)
-            printf("RESPONSE | Client: %d | Status: %d | Range: %lld-%lld/%lld\n", (int)(intptr_t)request->Client->Handle,
-                   (int)c.Status, (long long)(k == 1 ? fx[0].Ini : 0), (long long)(k == 1 ? fx[0].Fim : 0), (long long)tam);
-        if (k == 1 && com_corpo) appclient_send_file(request->Client, path.Content, fx[0].Ini, fx[0].Fim - fx[0].Ini + 1);
+            app_log(APPLOG_INFO, "http", NULL, NULL, "RESPONSE | Client: %d | Status: %d | Range: %lld-%lld/%lld", (int)(intptr_t)request->Client->Handle,
+                   (int)c.Status, (long long)(k == 1 ? fx[0].Start : 0), (long long)(k == 1 ? fx[0].End : 0), (long long)file_size);
+        if (k == 1 && with_body) appclient_send_file(request->Client, path.Content, fx[0].Start, fx[0].End - fx[0].Start + 1);
         string_release_data(&path);
         return true;
     }
@@ -575,56 +599,56 @@ bool appserver_web_process(AppServerInfo* server, Message* request)
         // 206 multipart/byteranges: cada faixa com o proprio Content-Type e Content-Range. O
         // corpo sai pela fila: cabecalho da parte, trecho do arquivo, ..., fronteira final.
         static xatomic_int seq;
-        char fronteira[48], tipo_mp[96], parte[256];
-        snprintf(fronteira, sizeof(fronteira), "appserver_faixas_%08x%08x", (unsigned)atomic_add_inline(&seq, 1), (unsigned)(info.Mod ^ tam));
-        snprintf(tipo_mp, sizeof(tipo_mp), "multipart/byteranges; boundary=%s", fronteira);
-        const char* tipo_parte = http_tipo_texto(tipo);
+        char boundary[48], multipart_type[96], part[256];
+        snprintf(boundary, sizeof(boundary), "appserver_ranges_%08x%08x", (unsigned)atomic_add_inline(&seq, 1), (unsigned)(info.Mod ^ file_size));
+        snprintf(multipart_type, sizeof(multipart_type), "multipart/byteranges; boundary=%s", boundary);
+        const char* part_type = http_content_type_text(type);
         int64 total = 0;
-        for (int i = 0; i < k; i++) total += parte_cabecalho(parte, sizeof(parte), fronteira, tipo_parte, &fx[i], tam) + (fx[i].Fim - fx[i].Ini + 1);
-        int nfim = snprintf(parte, sizeof(parte), "\r\n--%s--\r\n", fronteira);
-        total += nfim;
-        HttpCabecalho c = http_cabecalho(HTTP_STATUS_PARTIAL_CONTENT, server->Config.AgentName);
-        c.AceitaFaixa = true; c.TipoTexto = tipo_mp; c.Tamanho = total; c.ETag = etag; c.UltimaMod = mod; c.Extra = cabecalho_revalidar;
-        envia_cabecalho(request, &c);
+        for (int i = 0; i < k; i++) total += part_header(part, sizeof(part), boundary, part_type, &fx[i], file_size) + (fx[i].End - fx[i].Start + 1);
+        int end_len = snprintf(part, sizeof(part), "\r\n--%s--\r\n", boundary);
+        total += end_len;
+        HttpResponseHeader c = http_response_header_init(HTTP_STATUS_PARTIAL_CONTENT, server->Config.AgentName);
+        c.AcceptRanges = true; c.TypeText = multipart_type; c.Length = total; c.ETag = etag; c.LastModified = mod; c.Extra = revalidate_header;
+        send_header(request, &c);
         if (server->Config.LogRequests)
-            printf("RESPONSE | Client: %d | Status: 206 | %d faixas | Content Length: %lld\n", (int)(intptr_t)request->Client->Handle, k, (long long)total);
-        if (com_corpo)
+            app_log(APPLOG_INFO, "http", NULL, NULL, "RESPONSE | Client: %d | Status: 206 | %d ranges | Content Length: %lld", (int)(intptr_t)request->Client->Handle, k, (long long)total);
+        if (with_body)
         {
             for (int i = 0; i < k; i++)
             {
-                int np = parte_cabecalho(parte, sizeof(parte), fronteira, tipo_parte, &fx[i], tam);
-                appclient_send(request->Client, (byte*)parte, np, false);
-                if (!appclient_send_file(request->Client, path.Content, fx[i].Ini, fx[i].Fim - fx[i].Ini + 1)) break;
+                int np = part_header(part, sizeof(part), boundary, part_type, &fx[i], file_size);
+                appclient_send(request->Client, (byte*)part, np, false);
+                if (!appclient_send_file(request->Client, path.Content, fx[i].Start, fx[i].End - fx[i].Start + 1)) break;
             }
-            nfim = snprintf(parte, sizeof(parte), "\r\n--%s--\r\n", fronteira);
-            appclient_send(request->Client, (byte*)parte, nfim, false);
+            end_len = snprintf(part, sizeof(part), "\r\n--%s--\r\n", boundary);
+            appclient_send(request->Client, (byte*)part, end_len, false);
         }
         string_release_data(&path);
         return true;
     }
 
-    if (tam <= WEB_EM_MEMORIA_MAX)
+    if (file_size <= WEB_IN_MEMORY_MAX)
     {
         ResourceBuffer buffer;
         memset(&buffer, 0, sizeof(ResourceBuffer));
-        Validadores val = { etag, mod };
+        Validators val = { etag, mod };
         bool ok = binder_get_web_resource(&request->Route, &server->AbsLocal, &buffer);
-        if (ok) appserver_http_response_send(server, request, HTTP_STATUS_OK, &buffer, cabecalho_arquivo, &val);
+        if (ok) appserver_http_response_send(server, request, HTTP_STATUS_OK, &buffer, file_header, &val);
         if (buffer.Data) memop_free_raw(buffer.Data);
         string_release_data(&path);
         return ok;
     }
 
-    HttpCabecalho c = http_cabecalho(HTTP_STATUS_OK, server->Config.AgentName);
-    c.Tipo    = tipo;
-    c.Tamanho = tam;
-    c.AceitaFaixa = true; c.ETag = etag; c.UltimaMod = mod; c.Extra = cabecalho_revalidar;
-    envia_cabecalho(request, &c);
+    HttpResponseHeader c = http_response_header_init(HTTP_STATUS_OK, server->Config.AgentName);
+    c.Type    = type;
+    c.Length = file_size;
+    c.AcceptRanges = true; c.ETag = etag; c.LastModified = mod; c.Extra = revalidate_header;
+    send_header(request, &c);
     if (server->Config.LogRequests)
-        printf("RESPONSE | Client: %d | Status: OK | Type: %s | Content Length: %lld (streaming)\n",
-               (int)(intptr_t)request->Client->Handle, http_tipo_texto(tipo), (long long)tam);
+        app_log(APPLOG_INFO, "http", NULL, NULL, "RESPONSE | Client: %d | Status: OK | Type: %s | Content Length: %lld (streaming)",
+               (int)(intptr_t)request->Client->Handle, http_content_type_text(type), (long long)file_size);
     // HEAD: so o cabecalho (com o Content-Length do arquivo)
-    if (com_corpo) appclient_send_file(request->Client, path.Content, 0, tam);
+    if (with_body) appclient_send_file(request->Client, path.Content, 0, file_size);
     string_release_data(&path);
     return true;
 }
@@ -650,18 +674,18 @@ bool websocket_handshake_received(AppServerInfo* server, Message* request)
 
 
 
-// Onde a requisicao roda (ROTA_CURTA / LENTA / LONGA). Mesmo criterio de busca do despacho
+// Onde a requisicao roda (ROUTE_SHORT / LENTA / LONGA). Mesmo criterio de busca do despacho
 // (rota, depois extensao).
-int appserver_rota_modo(Message* request)
+int appserver_route_mode(Message* request)
 {
-    if (request->Protocol == AOTP) return ROTA_CURTA;
+    if (request->Protocol == AOTP) return ROUTE_SHORT;
     AppServerInfo* server = request->Client->Server;
     int rest = -1;
     FunctionBind* bind = binder_route_exist(server->BindList, server->Prefix, &request->Route, &rest);
     if (!bind && request->Route.Count > 0)
         bind = binder_extension_exist(server->BindList, server->Prefix, (StringX*)request->Route.Items[request->Route.Count - 1]);
-    if (!bind) return ROTA_CURTA;
-    return bind->Longa ? ROTA_LONGA : bind->Lenta ? ROTA_LENTA : ROTA_CURTA;
+    if (!bind) return ROUTE_SHORT;
+    return bind->IsLong ? ROUTE_LONG : bind->IsSlow ? ROUTE_SLOW : ROUTE_SHORT;
 }
 
 void appserver_received(Message* request)
@@ -675,6 +699,19 @@ void appserver_received(Message* request)
     AppServerInfo* server = request->Client->Server;
 
     ReportRequest(request);
+
+    // Guarda do hospedeiro (ex.: login): decide antes de qualquer rota, arquivo ou websocket.
+    // OPTIONS (preflight de CORS) fica de fora: nao executa nada e o navegador nao manda cookie.
+    if (server->Config.RequestGuard && request->Cmd != CMD_OPTIONS)
+    {
+        int refused = server->Config.RequestGuard(request, server->Config.RequestGuardArgs);
+        if (refused)
+        {
+            send_response_status(request, (HttpStatusCode)refused,
+                                 refused == HTTP_STATUS_UNAUTHORIZED ? "Login required." : "Access denied.");
+            return;
+        }
+    }
 
     if(websocket_handshake_received(server, request)) return;
 
@@ -705,7 +742,7 @@ void appserver_received(Message* request)
     // dele) so para descartar o corpo. Recusa com 405 em vez disso.
     if (bind && request->Cmd == CMD_HEAD)
     {
-        send_response_status(request, HTTP_STATUS_METHOD_NOT_ALLOWED, "HEAD nao suportado nesta rota.");
+        send_response_status(request, HTTP_STATUS_METHOD_NOT_ALLOWED, "HEAD is not supported on this route.");
         return;
     }
 
@@ -732,15 +769,15 @@ void appserver_received(Message* request)
         }
 
         MessageMatchReceiverCalback func = bind->CallbackFunc;
-        long long t0 = agora_us_srv();
+        long long t0 = now_us_srv();
         Element* result = func(request);
-        aprende_rota(server, bind, agora_us_srv() - t0);
+        learn_route(server, bind, now_us_srv() - t0);
 
         // O handler pode ter transmitido a resposta ele mesmo (ex.: SSE). O canal acaba com o
         // handler: fecha o fluxo e a conexao.
         if (request->StreamHandled)
         {
-            if (request->Canal) { app_canal_fechar(request->Canal); request->Canal = 0; }
+            if (request->Channel) { app_channel_close(request->Channel); request->Channel = 0; }
             return;
         }
 
@@ -778,7 +815,9 @@ void appserver_received(Message* request)
                 // pelo texto, e um player HLS nao tem como adivinhar.
                 HttpStatusCode status = request->Response->Status > 0
                                       ? (HttpStatusCode)request->Response->Status : HTTP_STATUS_OK;
-                appserver_http_response_send(server, request, status, &rb, 0, 0);
+                MessageFieldList* fields = &request->Response->Fields;
+                appserver_http_response_send(server, request, status, &rb,
+                                             fields->Count > 0 ? response_fields_header : 0, fields);
             }
             else
             {
@@ -794,7 +833,7 @@ void appserver_received(Message* request)
     {
         // Rota inexistente e 404, nao 500: o servidor nao falhou, o recurso e que nao existe.
         // Com 500 todo favicon.ico e toda sondagem de navegador apareciam como erro interno.
-        send_response_status(request, HTTP_STATUS_NOT_FOUND, "Recurso nao encontrado.");
+        send_response_status(request, HTTP_STATUS_NOT_FOUND, "Resource not found.");
     }
 }
 
@@ -807,16 +846,16 @@ void appserver_received(Message* request)
 // Unico lugar que le variavel de ambiente do servidor. Antes cada modulo lia a sua (o
 // parser lia APPSERVER_MAX_BODY_MB, o health lia APPSERVER_HEALTH_ALLOW_REMOTE), cada um
 // com seu cache estatico: nao havia como dois servidores no mesmo processo diferirem.
-static const char* env_ler(const char* nome, char* buf, int cap)
+static const char* env_read(const char* name, char* buf, int cap)
 {
 #ifdef _WIN32
     char* v = 0; size_t n = 0;
-    if (_dupenv_s(&v, &n, nome) != 0 || !v) return 0;
+    if (_dupenv_s(&v, &n, name) != 0 || !v) return 0;
     snprintf(buf, cap, "%s", v);
     free(v);
     return buf;
 #else
-    const char* v = getenv(nome);
+    const char* v = getenv(name);
     if (!v) return 0;
     snprintf(buf, cap, "%s", v);
     return buf;
@@ -844,25 +883,25 @@ AppServerConfig appserver_config_default(void)
     c.Pool                = 0;
     c.LogRequests         = true;
     c.LongWorkers         = 16;
-    c.RotaLentaUs         = 1000;
-    c.MaxSincronoPorVolta = 1;
-    c.PerfilPool          = -1;     // a biblioteca nao impoe perfil: a aplicacao escolhe
-    c.JobsEmPerformance   = true;
-    c.SseVoltaUs          = 1000;   // o mesmo orcamento do reator: ate ~50 assinantes, nenhuma thread acorda
-    c.SseMaxPorPista      = 64;
+    c.SlowRouteUs         = 1000;
+    c.MaxInlinePerTurn = 1;
+    c.PoolProfile          = -1;     // a biblioteca nao impoe perfil: a aplicacao escolhe
+    c.JobsInPerformance   = true;
+    c.SseTurnUs          = 1000;   // o mesmo orcamento do reator: ate ~50 assinantes, nenhuma thread acorda
+    c.SseMaxPerLane      = 64;
 
     char v[64];
-    if (env_ler("APPSERVER_MAX_BODY_MB", v, sizeof(v)))
+    if (env_read("APPSERVER_MAX_BODY_MB", v, sizeof(v)))
     {
         long long mb = atoll(v);
         if (mb > 0) c.MaxBodyBytes = (int64)mb * 1024 * 1024;
     }
-    if (env_ler("APPSERVER_HEALTH_ALLOW_REMOTE", v, sizeof(v))) c.HealthAllowRemote = (v[0] == '1');
+    if (env_read("APPSERVER_HEALTH_ALLOW_REMOTE", v, sizeof(v))) c.HealthAllowRemote = (v[0] == '1');
     return c;
 }
 
 // Copia de string que vive enquanto o servidor viver (o processo, na pratica).
-static const char* cfg_copia(const char* s)
+static const char* cfg_copy(const char* s)
 {
     if (!s) return 0;
     size_t n = strlen(s);
@@ -881,7 +920,7 @@ static void cfg_resolve_temp(AppServerInfo* info)
         DWORD n = GetTempPathA((DWORD)sizeof(buf), buf);
         t = (n > 0 && n < sizeof(buf)) ? buf : ".";
 #else
-        t = env_ler("TMPDIR", buf, sizeof(buf));
+        t = env_read("TMPDIR", buf, sizeof(buf));
         if (!t || !t[0]) t = "/tmp";
 #endif
     }
@@ -895,6 +934,7 @@ static void cfg_resolve_temp(AppServerInfo* info)
 AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList* bind_list)
 {
     appserver_init();
+    app_log_init(NULL);
 
     AppServerConfig cfg = config ? *config : appserver_config_default();
     if (!cfg.AgentName) cfg.AgentName = "appserver";
@@ -909,12 +949,21 @@ AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList*
     if (!info) return 0;
     info->BindList  = bind_list;
     info->Config    = cfg;
-    info->Config.AgentName      = cfg_copia(cfg.AgentName);
-    info->Config.Prefix         = cfg_copia(cfg.Prefix);
-    info->Config.WebContentPath = cfg_copia(cfg.WebContentPath);
+    info->Config.AgentName      = cfg_copy(cfg.AgentName);
+    info->Config.Prefix         = cfg_copy(cfg.Prefix);
+    info->Config.WebContentPath = cfg_copy(cfg.WebContentPath);
     info->Config.Pool           = cfg.Pool;
     info->Port                  = port;
     cfg_resolve_temp(info);
+    {
+        // An upload cut by a crash (or a kill) leaves its body file in TempDir forever: those
+        // of processes that no longer exist go now. Another live server's files stay.
+        int64 bytes = 0;
+        int removed = app_temp_cleanup(info->TempDir, &bytes);
+        if (removed > 0)
+            app_log(APPLOG_INFO, "server", NULL, NULL, "removed %d upload temporar%s left by a stopped server (%.1f MB) from %s\n",
+                    removed, removed == 1 ? "y" : "ies", (double)bytes / (1024.0 * 1024.0), info->TempDir);
+    }
 
     // Rota de saude EMBUTIDA: /<prefixo>/health, so se o chamador pedir. Entra na lista
     // dele para que a aplicacao a tenha sem registrar nada. Desligada, nem o monitor
@@ -961,71 +1010,71 @@ AppServerInfo* appserver_create(const AppServerConfig* config, FunctionBindList*
         // ao diretorio de trabalho de cada momento: o servidor so achava os arquivos se fosse
         // iniciado de dentro da pasta certa (o nome do campo ja era AbsLocal).
         char abs_path[4096];
-        const char* usar = web_content_path;
+        const char* use_path = web_content_path;
 #ifdef _WIN32
-        if (_fullpath(abs_path, web_content_path, sizeof(abs_path))) usar = abs_path;
+        if (_fullpath(abs_path, web_content_path, sizeof(abs_path))) use_path = abs_path;
 #else
-        if (realpath(web_content_path, abs_path)) usar = abs_path;
+        if (realpath(web_content_path, abs_path)) use_path = abs_path;
 #endif
-        string_appends(&info->AbsLocal, usar, (int)strlen(usar), 0, (int)strlen(usar));
+        string_appends(&info->AbsLocal, use_path, (int)strlen(use_path), 0, (int)strlen(use_path));
         // O caminho relativo continua valendo em relacao ao diretorio de trabalho NA SUBIDA.
         // Iniciado de outra pasta, o servidor subia "normal" e so falhava arquivo por arquivo
         // (500, depois 404). Agora o engano aparece na primeira linha do log.
-        printf("Conteudo web: %s\n", info->AbsLocal.Content);
+        app_log(APPLOG_INFO, "server", NULL, NULL, "Web content: %s\n", info->AbsLocal.Content);
 #ifdef _WIN32
         DWORD atr = GetFileAttributesA(info->AbsLocal.Content);
-        int existe = atr != INVALID_FILE_ATTRIBUTES && (atr & FILE_ATTRIBUTE_DIRECTORY);
+        int exists = atr != INVALID_FILE_ATTRIBUTES && (atr & FILE_ATTRIBUTE_DIRECTORY);
 #else
-        struct stat st; int existe = stat(info->AbsLocal.Content, &st) == 0 && S_ISDIR(st.st_mode);
+        struct stat st; int exists = stat(info->AbsLocal.Content, &st) == 0 && S_ISDIR(st.st_mode);
 #endif
-        if (!existe) printf("AVISO: a pasta de conteudo web nao existe: %s (diretorio de trabalho errado?)\n", info->AbsLocal.Content);
+        if (!exists) app_log(APPLOG_WARN, "server", NULL, NULL, "the web content folder does not exist: %s (wrong working directory?)\n", info->AbsLocal.Content);
     }
 
     serverinfo_list_add(&Servers, info);
 
-    // Pista longa (utils/pista.c, via http_pista_longa): threads proprias para rotas longas e
+    // Pista longa (utils/lane.c, via http_long_lane): threads proprias para rotas longas e
     // jobs, criadas sob demanda ate LongWorkers e REUSADAS -- thread de vida curta deixava
     // memoria presa no memory_pool (medido: ~24 KB por requisicao no servidor antigo). Sem
     // trabalho elas dormem bloqueadas: nao giram como o pool de tarefas, e nao ha monitor.
     thread_mutex_init_inline(&info->ClientsLock);
-    thread_mutex_init_inline(&info->CanaisLock);
-    thread_mutex_init_inline(&info->TopicosLock);
-    thread_mutex_init_inline(&info->PerfilLock);
-    info->PerfilPedidos = 0;
+    thread_mutex_init_inline(&info->ChannelsLock);
+    thread_mutex_init_inline(&info->TopicsLock);
+    thread_mutex_init_inline(&info->ProfileLock);
+    info->ProfileRequests = 0;
     // Perfil do pool de tarefas (pool_perfil do xplatbase). Vale para o pool inteiro -- se for
     // o global, para tudo que o usa no processo (codecs inclusive): por isso o padrao (-1) nao
     // mexe, e a aplicacao decide.
-    if (info->Config.PerfilPool >= 0)
+    if (info->Config.PoolProfile >= 0)
     {
-        if (info->Config.Pool) pool_perfil_relative(info->Config.Pool, info->Config.PerfilPool);
-        else pool_perfil(info->Config.PerfilPool);
+        if (info->Config.Pool) pool_perfil_relative(info->Config.Pool, info->Config.PoolProfile);
+        else pool_perfil(info->Config.PoolProfile);
     }
-    info->Despachar = appserver_received;
-    info->Classificar = appserver_rota_modo;
-    info->PistaLonga = 0;
+    info->Dispatch = appserver_received;
+    info->Classify = appserver_route_mode;
+    info->LongLane = 0;
 
     // O reator sobe por ULTIMO: um cliente rapido nao pode ser despachado com o servidor
     // pela metade (Prefix, AbsLocal, rotas).
-    char recusa[256];
-    int nr = http_resposta_recusa(recusa, sizeof(recusa), HTTP_STATUS_SERVICE_UNAVAILABLE);
+    char refusal[256];
+    int nr = http_response_refusal(refusal, sizeof(refusal), HTTP_STATUS_SERVICE_UNAVAILABLE);
     NetConfig nc;
     memset(&nc, 0, sizeof(nc));
-    nc.Porta        = port;
-    nc.MaxConexoes  = info->Config.MaxClients;
-    nc.OciosoMs     = info->Config.IdleTimeoutMs;
-    nc.MaxFilaSaida = info->Config.MaxOutputQueueBytes;
+    nc.Port        = port;
+    nc.MaxConnections  = info->Config.MaxClients;
+    nc.IdleMs     = info->Config.IdleTimeoutMs;
+    nc.MaxOutputQueue = info->Config.MaxOutputQueueBytes;
     nc.Pool         = info->Config.Pool;
-    nc.RecusaCheio  = nr > 0 ? recusa : 0;
-    nc.MaxSincronoVolta = info->Config.MaxSincronoPorVolta;
-    info->Net = net_servidor_criar(&nc, http_conexao_protocolo(), info);
+    nc.FullRefusal  = nr > 0 ? refusal : 0;
+    nc.MaxInlinePerTurn = info->Config.MaxInlinePerTurn;
+    info->Net = net_server_create(&nc, http_connection_protocol(), info);
     if (!info->Net)
     {
-        printf("Erro ao iniciar o servidor na porta %d.\n", port);
+        app_log(APPLOG_WARN, "server", NULL, NULL, "Failed to start the server on port %d.\n", port);
         appserver_destroy(info);
         return NULL;
     }
 
-    printf("Server instantiated '%s' | Port: %d | Prefix: '%s'\n", agent_name, port, prefix);
+    app_log(APPLOG_INFO, "server", NULL, NULL, "Server instantiated '%s' | Port: %d | Prefix: '%s'\n", agent_name, port, prefix);
     return info;
 }
 
@@ -1035,53 +1084,53 @@ void app_add_receiver(FunctionBindList* list, const char* route, MessageMatchRec
 {
     binder_list_add_receiver(list, route, function, with_callback);
 }
-void app_add_receiver_longa(FunctionBindList* list, const char* route, MessageMatchReceiverCalback function)
+void app_add_receiver_long(FunctionBindList* list, const char* route, MessageMatchReceiverCalback function)
 {
     binder_list_add_receiver(list, route, function, true);
-    list->Items[list->Count - 1]->Longa = true;
+    list->Items[list->Count - 1]->IsLong = true;
 }
 // ---- perfil do pool: pedidos de performance -----------------------------------------------
 // Com o servidor em economia, quem precisa de vazao por um tempo (um job de video) pede
 // performance; o ultimo a terminar devolve o perfil configurado. Por contagem: varios jobs
 // ao mesmo tempo nao se atropelam. Sem perfil configurado (-1), nao faz nada.
-static void aplica_perfil(AppServerInfo* s, int perfil)
+static void apply_profile(AppServerInfo* s, int profile)
 {
-    if (s->Config.Pool) pool_perfil_relative(s->Config.Pool, perfil);
-    else pool_perfil(perfil);
+    if (s->Config.Pool) pool_perfil_relative(s->Config.Pool, profile);
+    else pool_perfil(profile);
 }
 
-void app_perfil_performance_inicio(AppServerInfo* s)
+void app_performance_profile_begin(AppServerInfo* s)
 {
-    if (!s || s->Config.PerfilPool != POOL_PERFIL_ECONOMIA) return;
-    thread_mutex_lock_inline(&s->PerfilLock);
-    if (s->PerfilPedidos++ == 0) aplica_perfil(s, POOL_PERFIL_PERFORMANCE);
-    thread_mutex_unlock_inline(&s->PerfilLock);
+    if (!s || s->Config.PoolProfile != POOL_PERFIL_ECONOMIA) return;
+    thread_mutex_lock_inline(&s->ProfileLock);
+    if (s->ProfileRequests++ == 0) apply_profile(s, POOL_PERFIL_PERFORMANCE);
+    thread_mutex_unlock_inline(&s->ProfileLock);
 }
 
-void app_perfil_performance_fim(AppServerInfo* s)
+void app_performance_profile_end(AppServerInfo* s)
 {
-    if (!s || s->Config.PerfilPool != POOL_PERFIL_ECONOMIA) return;
-    thread_mutex_lock_inline(&s->PerfilLock);
-    if (s->PerfilPedidos > 0 && --s->PerfilPedidos == 0) aplica_perfil(s, POOL_PERFIL_ECONOMIA);
-    thread_mutex_unlock_inline(&s->PerfilLock);
+    if (!s || s->Config.PoolProfile != POOL_PERFIL_ECONOMIA) return;
+    thread_mutex_lock_inline(&s->ProfileLock);
+    if (s->ProfileRequests > 0 && --s->ProfileRequests == 0) apply_profile(s, POOL_PERFIL_ECONOMIA);
+    thread_mutex_unlock_inline(&s->ProfileLock);
 }
 
 // Diagnostico: a rota foi aprendida como lenta? -1 = rota nao existe.
-int app_rota_lenta(AppServerInfo* s, const char* rota)
+int app_route_is_slow(AppServerInfo* s, const char* route)
 {
-    if (!s || !s->BindList || !rota) return -1;
+    if (!s || !s->BindList || !route) return -1;
     for (int i = 0; i < s->BindList->Count; i++)
     {
         FunctionBind* b = s->BindList->Items[i];
-        char nome[256]; int k = 0;
+        char name[256]; int k = 0;
         for (int j = 0; j < b->Route.Count && k < 250; j++)
         {
             StringX* x = (StringX*)b->Route.Items[j];
-            if (j) nome[k++] = '/';
-            for (int q = 0; q < (int)x->Length && k < 250; q++) nome[k++] = x->Content[q];
+            if (j) name[k++] = '/';
+            for (int q = 0; q < (int)x->Length && k < 250; q++) name[k++] = x->Content[q];
         }
-        nome[k] = 0;
-        if (!strcmp(nome, rota)) return b->Lenta ? 1 : 0;
+        name[k] = 0;
+        if (!strcmp(name, route)) return b->IsSlow ? 1 : 0;
     }
     return -1;
 }

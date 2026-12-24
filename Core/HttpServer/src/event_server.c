@@ -15,7 +15,7 @@
 
 #include "event_server.h"
 #include "utils/message_assembler.h"
-#include "http/http_conexao.h"
+#include "http/http_connection.h"
 #include "utils/activity_binder.h"
 #include "yason.h"
 
@@ -32,11 +32,11 @@ void event_sender(ResourceBuffer* object, MessageResultCallback callback)
 
 }
 
-typedef struct { ResourceBuffer* Obj; MessageResultCallback Cb; AppServerInfo* Srv; } Difusao;
+typedef struct { ResourceBuffer* Obj; MessageResultCallback Cb; AppServerInfo* Srv; } Broadcast;
 
-static void difunde_um(AppClientInfo* c, void* arg)
+static void broadcast_one(AppClientInfo* c, void* arg)
 {
-    Difusao* d = (Difusao*)arg;
+    Broadcast* d = (Broadcast*)arg;
     MessageEvent* item = memop_calloc_raw(1, sizeof(MessageEvent));
     item->Client = c;
     item->Callback = d->Cb;
@@ -48,8 +48,8 @@ static void difunde_um(AppClientInfo* c, void* arg)
 // thread de cada conexao a alterava (cliente entrando/saindo no meio da varredura).
 void event_sender_server(ResourceBuffer* object, MessageResultCallback callback, AppClientInfo* client)
 {
-    Difusao d = { object, callback, client->Server };
-    appclient_para_cada(client->Server, difunde_um, &d);
+    Broadcast d = { object, callback, client->Server };
+    appclient_for_each(client->Server, broadcast_one, &d);
 }
 
 

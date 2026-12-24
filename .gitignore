@@ -12,7 +12,7 @@
 # qualquer nivel da arvore.
 #
 # NAO ha `Win32/` aqui de proposito: no Windows a comparacao ignora
-# maiusculas, e o padrao mordia codecs/dav1d/src/win32/, que e FONTE
+# maiusculas, e o padrao mordia Core/codecs/dav1d/src/win32/, que e FONTE
 # (o thread.c do dav1d). A solution so constroi x64.
 x64/
 Debug/
@@ -55,10 +55,17 @@ build.ninja
 Testing/
 # pasta de trabalho dos testes de pipeline e do gateway
 unittests_tmp/
-# pastas de trabalho dos testes de servidor inteiro (test/servidor: copia do servidor, fontes, perfil do navegador)
-/test/servidor/trabalho/
-/test/servidor/trabalho-tela/
+# pastas de trabalho dos testes de servidor inteiro (test/server: copia do servidor, fontes, perfil do navegador)
+/test/server/trabalho/
+/test/server/trabalho-tela/
 __pycache__/
+# WebRtc: dados de teste gerados por demanda pelo Core/WebRtc/test/tools/prepare_data.py
+# (videos, audios e pacotes de referencia pelo FFmpeg; manifesto) e a saida dos testes com o
+# Chrome. As capturas do Chrome (test/data/rtp) e os SDP (test/data/sdp) SAO versionados.
+/Core/WebRtc/test/data/media/
+/Core/WebRtc/test/data/rtp_ref/
+/Core/WebRtc/test/data/generated/
+/Core/WebRtc/test/interop/results/
 
 # ---- restos de ferramenta e do sistema -------------------------------------
 # dump do MSYS/Git Bash quando uma ferramenta morre
@@ -67,3 +74,6 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ---- pacote para outros projetos (package.ps1) ------------------------------
+/dist/

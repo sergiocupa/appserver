@@ -53,14 +53,14 @@ int mp4_audio_info(const char* mp4_path, char codec[8], int* rate, int* channels
 // encoder costumam trazer so o 'too' (o encoder), que nao identifica o video e e ignorado.
 typedef struct
 {
-    char Titulo[256], Autor[256], Album[256], Data[64], Descricao[512], Genero[96];
+    char Title[256], Author[256], Album[256], Data[64], Description[512], Genre[96];
 } Mp4Meta;
 
 // 1 = leu o moov (os campos podem vir vazios); 0 = sem moov legivel.
 int mp4_metadata(const char* mp4_path, Mp4Meta* m);
 
 // 1 se ha ao menos um campo descritivo (titulo, autor, album ou descricao).
-int mp4_metadata_descritiva(const Mp4Meta* m);
+int mp4_metadata_is_descriptive(const Mp4Meta* m);
 
 // Confere que TODA amostra das faixas de video e audio esta dentro do arquivo e que as
 // tabelas de amostras (stsz, stsc, stco/co64) sao coerentes. Upload interrompido deixa o moov
@@ -68,16 +68,16 @@ int mp4_metadata_descritiva(const Mp4Meta* m);
 // 1 = tudo dentro; 0 = falta amostra, tabela incoerente, sem faixa ou sem moov legivel.
 int mp4_samples_in_file(const char* mp4_path);
 
-// Le o moov inteiro para a memoria (por mp4_moov_aloca), conferindo cada caixa de primeiro
-// nivel contra o tamanho do arquivo. 0 em sucesso: *moov e do chamador (mp4_moov_libera) e
+// Le o moov inteiro para a memoria (por mp4_moov_alloc), conferindo cada caixa de primeiro
+// nivel contra o tamanho do arquivo. 0 em sucesso: *moov e do chamador (mp4_moov_free) e
 // *file_size (se dado) recebe o tamanho do arquivo. <0: sem moov, moov cortado ou grande demais.
 int mp4_moov_read(const char* path, uint8_t** moov, uint32_t* moov_len, uint64_t* file_size);
 
 // Buffer do 'moov'. Quem le o moov inteiro para a memoria (aqui e em audio_aac.c) aloca e
 // libera por estas duas. Existem para o teste de arquivo corrompido poder trocar o alocador
-// (mp4_moov_alocador) por um que encosta o fim do buffer numa pagina sem acesso: leitura alem
+// (mp4_moov_set_allocator) por um que encosta o fim do buffer numa pagina sem acesso: leitura alem
 // do moov vira falha na hora, em vez de passar calada dentro de um bloco do pool.
-uint8_t* mp4_moov_aloca(uint32_t n);
-void     mp4_moov_libera(uint8_t* p);
+uint8_t* mp4_moov_alloc(uint32_t n);
+void     mp4_moov_free(uint8_t* p);
 // So para teste. (0, 0) volta ao pool. Trocar com buffer vivo mistura os dois alocadores.
-void     mp4_moov_alocador(void* (*aloca)(size_t), void (*libera)(void*));
+void     mp4_moov_set_allocator(void* (*alloc_fn)(size_t), void (*free_fn)(void*));

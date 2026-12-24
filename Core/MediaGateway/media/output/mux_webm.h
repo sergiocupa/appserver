@@ -48,13 +48,13 @@ WebmMux* webm_open_h264(const char* path, const uint8_t* avcc, int avcc_len,
                         const uint8_t* opus_head, int opus_head_len);
 
 // Monta o CodecPrivate "OpusHead" (19 bytes) exigido pela track Opus no WebM.
-// Retorna o tamanho (19). preskip usa 3840 (padrao do libopus a 48k).
+// Retorna o tamanho (19). Pre-skip 312: o atraso do encoder da libopus a 48 kHz.
 int webm_build_opus_head(int channels, int rate, uint8_t out[19]);
 
 // (segmentado) Fecha o cluster pendente e devolve o inicio REAL, em ms, de cada chunk gravado
 // (chunk-<nome>-1, -2, ...). O corte cai no primeiro quadro-chave depois de seg_ms, entao a
 // duracao real depende do encoder: e isto que o manifesto precisa listar. O ponteiro vale
 // ate o webm_close.
-int webm_chunk_times(WebmMux* m, const int64_t** tempos);
+int webm_chunk_times(WebmMux* m, const int64_t** times);
 
 int  webm_close(WebmMux* m);   // 0 = tudo gravado; -1 = alguma gravacao falhou (disco cheio, E/S)

@@ -119,21 +119,21 @@ static int sdash_close(MediaSink* k)
     SinkDash* s = (SinkDash*)k->Ctx;
     if (s)
     {
-        int falhou = 0;
+        int failed = 0;
         // Tempos reais dos chunks ANTES de fechar os muxers (o ponteiro vale ate o webm_close).
         for (int v = 0; v < s->vcount; v++)
         {
             const int64_t* t = 0; int n = s->wm[v] ? webm_chunk_times(s->wm[v], &t) : 0, cap = 0;
-            int ultimo = s->rfps[v] > 0 ? 1000 / s->rfps[v] : 33;
+            int last = s->rfps[v] > 0 ? 1000 / s->rfps[v] : 33;
             for (int i = 0; i < n; i++)
-                mpd_seg_add(&s->tl[v], &s->tl_n[v], &cap, t[i], (i + 1 < n) ? t[i + 1] - t[i] : (s->last_ms + ultimo - t[i]));
-            if (s->wm[v] && webm_close(s->wm[v]) != 0) falhou = 1;
+                mpd_seg_add(&s->tl[v], &s->tl_n[v], &cap, t[i], (i + 1 < n) ? t[i + 1] - t[i] : (s->last_ms + last - t[i]));
+            if (s->wm[v] && webm_close(s->wm[v]) != 0) failed = 1;
         }
-        for (int i = 0; i < s->naud; i++) { aud_fmp4_finish(s->aud[i]); if (aud_fmp4_falhou(s->aud[i])) falhou = 1; }
+        for (int i = 0; i < s->naud; i++) { aud_fmp4_finish(s->aud[i]); if (aud_fmp4_failed(s->aud[i])) failed = 1; }
         if (!k->Aborted)
         {
-            if (!falhou && !write_mpd(s)) falhou = 1;
-            if (!falhou)
+            if (!failed && !write_mpd(s)) failed = 1;
+            if (!failed)
             {
                 GwEvent e; GW_ZERO(&e, sizeof(e)); e.Kind = GW_EV_DONE; e.Playlist = mpd_webm_manifest(s->is_av1); gw_emit(s->fb, &e);
                 gw_emit_mem(s->fb);
@@ -142,7 +142,7 @@ static int sdash_close(MediaSink* k)
             {
                 // Nada e publicado: sem manifesto, a saida pela metade nao se apresenta como pronta (RELEASE.html, 2.1.4).
                 char path[1200]; snprintf(path, sizeof(path), "%s/%s", s->base, mpd_webm_manifest(s->is_av1)); remove(path);
-                gw_error(s->fb, "sink_dash: falha ao gravar a saida (disco cheio ou erro de escrita); o manifesto nao foi publicado.");
+                gw_error(s->fb, "sink_dash: failed to write the output (disk full or write error); the manifest was not published.");
                 k->Failed = 1; rc = -1;
             }
         }

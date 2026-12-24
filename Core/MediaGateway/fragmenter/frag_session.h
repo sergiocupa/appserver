@@ -39,6 +39,22 @@ FragState;
 
 const char* frag_state_name(FragState s);
 
+// ---- contexto: varias bibliotecas de midia no mesmo processo (pendencia 3.1, 16/11) ----------
+// Tudo o que o fragmenter guardava em global (a raiz das sessoes, as travas, os jobs em voo, o modo
+// padrao de arquivo cortado, o prefixo publico) mora num FragContext. A API sem contexto (abaixo,
+// a de sempre) usa o contexto padrao, que e o de antes: uma biblioteca por processo. Para ter
+// outra, independente (outra raiz, outros jobs), cria-se um contexto e usam-se as funcoes _em.
+typedef struct FragContext FragContext;
+
+FragContext* frag_context_default(void);
+// Cria um contexto com a raiz 'root' (criada se faltar; sessoes interrompidas la sao recuperadas,
+// como no frag_session_init). NULL sem raiz ou sem memoria.
+FragContext* frag_context_create(const char* root);
+// Cancela os jobs em voo (espera ate timeout_ms) e libera. Devolve quantos ainda rodavam (0 = todos
+// sairam; com algum rodando o contexto NAO e liberado). O padrao nao se destroi.
+int           frag_context_destroy(FragContext* ctx, int timeout_ms);
+
+
 // Define a raiz onde as sessoes vivem (ex.: "web/hls") e cria a pasta se faltar.
 // Idempotente; chamar uma vez no boot. 1 = ok.
 int  frag_session_init(const char* root);
@@ -61,9 +77,9 @@ int  frag_session_source_path(const char* id, char* out, size_t size);
 // cria a pasta. E o que quem recebe um upload chama antes de gravar a fonte. Devolve
 // FRAG_DIR_OK ou o passo que falhou.
 #define FRAG_DIR_OK          1
-#define FRAG_DIR_SEM_RAIZ    0    // nao criou a raiz das sessoes
-#define FRAG_DIR_EM_USO     (-1)  // nao limpou a saida anterior (arquivo em uso)
-#define FRAG_DIR_SEM_PASTA  (-2)  // nome invalido ou a pasta nao pode ser criada
+#define FRAG_DIR_NO_ROOT    0    // nao criou a raiz das sessoes
+#define FRAG_DIR_IN_USE     (-1)  // nao limpou a saida anterior (arquivo em uso)
+#define FRAG_DIR_NO_FOLDER  (-2)  // nome invalido ou a pasta nao pode ser criada
 int  frag_session_prepare_dir(const char* id);
 
 // Remove os arquivos gerados da sessao (init/chunks/manifesto/source) preservando o
@@ -97,7 +113,7 @@ int frag_session_set_format(const char* id, const char* key, const char* url);
 // Arquivo cortado sem recodificar: "recode", "smart", "copy" ou "showall" (ver GwCutMode; os
 // tres primeiros valem no pedido de copia, "showall" em qualquer saida). Campo "cutFiles" do session.json; vazio = a sessao nao escolheu e vale o do
 // servidor. O get devolve 1 se a sessao existe (out fica vazio quando ela nao escolheu).
-int frag_session_set_cut_mode(const char* id, const char* modo);
+int frag_session_set_cut_mode(const char* id, const char* mode);
 int frag_session_get_cut_mode(const char* id, char* out, size_t size);
 
 // ---- biblioteca: cada video na pasta do PROPRIO hash -----------------------------------
@@ -106,7 +122,7 @@ int frag_session_get_cut_mode(const char* id, char* out, size_t size);
 // o mesmo titulo nao colidam); sem eles, hash do CONTEUDO do arquivo inteiro. FNV-1a de 64
 // bits: identifica, nao protege (nao e uso criptografico). *por_metadados: 1/0. 'meta' recebe
 // os metadados lidos (pode ser NULL). 1 = ok; 0 = arquivo ilegivel.
-int frag_video_id(const char* source_path, char* out, size_t size, int* por_metadados, Mp4Meta* meta);
+int frag_video_id(const char* source_path, char* out, size_t size, int* by_metadata, Mp4Meta* meta);
 
 // 1 se a sessao ja guarda um video (tem os metadados de um upload).
 int frag_session_has_media(const char* id);
@@ -120,11 +136,11 @@ int frag_session_fork(const char* id, char* out_id, size_t id_size);
 // "id" do session.json). Pasta ja existente (o mesmo video, preparado antes): a fonte recem-
 // enviada e a configuracao da sessao vao para ela, a saida antiga e limpa, e a sessao
 // temporaria some. 1 = ok; 0 = falhou; -1 = o video ja esta sendo preparado (job em voo).
-int frag_session_adopt(const char* id, const char* novo_id);
+int frag_session_adopt(const char* id, const char* new_id);
 
 // Metadados exibidos pela biblioteca: os do MP4 e o nome do arquivo enviado (fallback do
 // titulo). por_metadados diz de onde veio o hash ("metadata"/"content").
-int frag_session_set_media(const char* id, const Mp4Meta* meta, const char* file_name, int por_metadados,
+int frag_session_set_media(const char* id, const Mp4Meta* meta, const char* file_name, int by_metadata,
                            double duration, int width, int height);
 // Liga a varredura de alcancabilidade (mem_leak_watch da xplatbase) ao FIM de cada job.
 // O monitor ja e iniciado pelo platform_init, mas com limiares de 70%/90% da RAM fisica:
@@ -176,6 +192,16 @@ int frag_session_job_finish(const char* id, FragState final_state, const char* m
                             const FragSessionResult* result);
 int frag_session_job_end(const char* id, FragState final_state, const char* message);
 
+// Balanco de memoria do trabalho quando ele rodou noutro processo: vale no job_finish no lugar do
+// medido neste.
+typedef struct { int Valid; long long Live, OsReserved; unsigned long long Allocs, Frees; } FragWorkMemory;
+void frag_session_job_memory_in(FragContext* ctx, const char* id, const FragWorkMemory* mem);
+
+// Tira a saida deixada pela metade (fonte e session.json ficam). Pasta com alguma saida ja publicada
+// nao e tocada. Para quem refaz ou desiste de um preparo cujo processo caiu.
+void frag_session_drop_partial_in(FragContext* ctx, const char* id);
+void frag_session_drop_partial(const char* id);
+
 // Pede o cancelamento cooperativo. 1 = havia job em voo e a flag foi levantada.
 int        frag_session_cancel(const char* id);
 
@@ -183,3 +209,38 @@ int        frag_session_cancel(const char* id);
 // sessao fica "cancelled", sem saida publicada). Devolve quantos ainda rodavam no fim do prazo.
 int        frag_session_cancel_all(int timeout_ms);
 int        frag_session_running(const char* id);
+
+// ---- as mesmas funcoes num contexto explicito (ver FragContext acima) ------------------------
+int frag_session_init_in(FragContext* ctx, const char* root);
+int frag_session_dir_in(FragContext* ctx, const char* id, char* out, size_t size);
+int frag_session_source_path_in(FragContext* ctx, const char* id, char* out, size_t size);
+int frag_session_prepare_dir_in(FragContext* ctx, const char* id);
+int frag_session_exists_in(FragContext* ctx, const char* id);
+Element* frag_session_read_in(FragContext* ctx, const char* id);
+int frag_session_create_in(FragContext* ctx, const char* name, char* out_id, size_t id_size);
+int frag_session_delete_in(FragContext* ctx, const char* id);
+int frag_session_clear_output_in(FragContext* ctx, const char* id);
+Element* frag_session_list_in(FragContext* ctx);
+int frag_session_set_state_in(FragContext* ctx, const char* id, FragState state, const char* message);
+int frag_session_set_input_in(FragContext* ctx, const char* id, const char* kind, const char* device, const char* codec, int width, int height, double fps, double duration);
+int frag_session_set_output_in(FragContext* ctx, const char* id, const char* protocol, const char* codec, int width, int height, double fps, int bitrate);
+int frag_session_set_result_in(FragContext* ctx, const char* id, const char* protocol, const char* playlist, double elapsed_sec);
+int frag_session_set_format_in(FragContext* ctx, const char* id, const char* key, const char* url);
+int frag_session_set_cut_mode_in(FragContext* ctx, const char* id, const char* mode);
+int frag_session_has_media_in(FragContext* ctx, const char* id);
+int frag_session_fork_in(FragContext* ctx, const char* id, char* out_id, size_t id_size);
+int frag_session_adopt_in(FragContext* ctx, const char* id, const char* new_id);
+int frag_session_set_media_in(FragContext* ctx, const char* id, const Mp4Meta* meta, const char* file_name, int by_metadata, double duration, int width, int height);
+int frag_session_set_memory_in(FragContext* ctx, const char* id, long long live_delta, long long os_reserved_delta, unsigned long long allocs, unsigned long long frees);
+int frag_session_add_track_in(FragContext* ctx, const char* id, const char* name, int width, int height, int bandwidth);
+int frag_session_get_output_in(FragContext* ctx, const char* id, char* codec, size_t codec_size, int* width, int* height, double* fps, int* bitrate);
+int frag_session_get_cut_mode_in(FragContext* ctx, const char* id, char* out, size_t size);
+int frag_session_get_input_in(FragContext* ctx, const char* id, char* kind, size_t kind_size, char* device, size_t device_size, char* codec, size_t codec_size, int* width, int* height, double* fps);
+GwControl* frag_session_job_begin_in(FragContext* ctx, const char* id);
+int frag_session_job_finish_in(FragContext* ctx, const char* id, FragState final_state, const char* message, const FragSessionResult* result);
+int frag_session_job_end_in(FragContext* ctx, const char* id, FragState final_state, const char* message);
+int frag_session_cancel_all_in(FragContext* ctx, int timeout_ms);
+int frag_session_cancel_in(FragContext* ctx, const char* id);
+int frag_session_running_in(FragContext* ctx, const char* id);
+void frag_session_set_leak_scan_in(FragContext* ctx, int on);
+int frag_session_clear_tracks_in(FragContext* ctx, const char* id);

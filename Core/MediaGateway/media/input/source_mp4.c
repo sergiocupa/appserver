@@ -2,7 +2,7 @@
 //  Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
 //  source_mp4: fonte PULL de arquivo. Demux de video (H.264/H.265 Annex-B) pela leitura de
-//  MP4 do proprio gateway (MediaGateway/mp4) + audio AAC (passthrough) via audio_aac,
+//  MP4 do proprio gateway (Core/MediaGateway/mp4) + audio AAC (passthrough) via audio_aac,
 //  intercalados por pts (us). Alocacoes proprias via memory_pool (GW_*).
 //
 //  Camada: MediaGateway (entrada). Ficava no MediaFragmenter e era chamada daqui pelo
@@ -85,10 +85,10 @@ static void ensure_video(SrcMp4* s)
     {
         // Os dois tempos de verdade: com quadros B a apresentacao nao segue a ordem do arquivo.
         // Quem recodifica usa so o pts (o gateway ordena); quem copia grava os dois.
-        mtime_us quadro = (mtime_us)(1000000.0 / fps + 0.5);
-        mtime_us prox = (s->vi + 1 < s->t_n) ? (mtime_us)s->tdts[s->vi + 1] : (mtime_us)s->tdts[s->vi] + quadro;
+        mtime_us frame_dur = (mtime_us)(1000000.0 / fps + 0.5);
+        mtime_us next_pts = (s->vi + 1 < s->t_n) ? (mtime_us)s->tdts[s->vi + 1] : (mtime_us)s->tdts[s->vi] + frame_dur;
         s->v_pts = (mtime_us)s->tpts[s->vi]; s->v_dts = (mtime_us)s->tdts[s->vi];
-        s->v_dur = prox - s->v_dts > 0 ? prox - s->v_dts : quadro;
+        s->v_dur = next_pts - s->v_dts > 0 ? next_pts - s->v_dts : frame_dur;
         s->v_key = annexb_is_key(s->vbuf.Data, s->vbuf.Size, s->vcodec);
         s->v_pending = 1; s->vi++;
         return;
@@ -185,6 +185,28 @@ static int src_read(MediaSource* src, GwPacket* pkt)
     return 1;
 }
 
+static int src_seek(MediaSource* src, mtime_us target)
+{
+    SrcMp4* s = (SrcMp4*)src->Ctx;
+    double fps = s->fps > 0 ? s->fps : 30;
+    if (!s->fl->Count) return -1;
+    #define SEEK_TIME(i) (s->tdts ? (mtime_us)s->tdts[i] : (s->vpts && (i) < s->vpts_n) ? mt_from_ms(s->vpts[i]) + s->v_off \
+                                                         : (mtime_us)((double)(i) * 1000000.0 / fps) + s->v_off)
+    uint64_t i = 0, n = s->tdts ? s->t_n : (uint64_t)s->fl->Count;
+    while (i + 1 < n && SEEK_TIME(i + 1) <= target) i++;
+    for (;; i--)
+    {
+        // a apresentacao do quadro-chave tambem tem de ser ate o alvo (com quadros B ela vem depois)
+        s->vbuf.Size = 0;
+        if (h26x_put_single_frame(s->fp, s->fl->Frames[i], s->meta, &s->vbuf) != 0) return -1;
+        if (i == 0 || (annexb_is_key(s->vbuf.Data, s->vbuf.Size, s->vcodec) && (!s->tpts || (mtime_us)s->tpts[i] <= target))) break;
+    }
+    s->vi = i; s->v_pending = 0; s->a_pending = 0;
+    if (i > 0) s->a_min = SEEK_TIME(i);
+    #undef SEEK_TIME
+    return 0;
+}
+
 static int src_islive(MediaSource* src) { (void)src; return 0; }
 
 // Libera o contexto (usado tambem no caminho de erro do open).
@@ -239,10 +261,10 @@ MediaSource* source_mp4_open(const char* path)
     // decodificacao comeca antes de zero (um quadro), a apresentacao nao -- ai fica 0. Menos de
     // 1 ms negativo e arredondamento da escala de tempo, nao pre-rolo.
     {
-        mtime_us menor = 0;
-        if (s->tpts) { for (uint32_t i = 0; i < s->t_n; i++) if ((mtime_us)s->tpts[i] < menor) menor = (mtime_us)s->tpts[i]; }
-        else menor = s->v_off;
-        s->v_preroll = menor < -1000 ? -menor : 0;
+        mtime_us smallest = 0;
+        if (s->tpts) { for (uint32_t i = 0; i < s->t_n; i++) if ((mtime_us)s->tpts[i] < smallest) smallest = (mtime_us)s->tpts[i]; }
+        else smallest = s->v_off;
+        s->v_preroll = smallest < -1000 ? -smallest : 0;
         if (s->v_preroll > 0 && s->tpts)
             for (uint32_t i = 0; i < s->t_n; i++) if ((mtime_us)s->tpts[i] < -1000) s->v_preroll_n++;
     }
@@ -262,7 +284,7 @@ MediaSource* source_mp4_open(const char* path)
     MediaSource* src = (MediaSource*)GW_CALLOC(1, sizeof(MediaSource));
     if (!src) { src_close_inner(s); return 0; }
     src->Ctx = s;
-    src->Info = src_info; src->Read = src_read; src->IsLive = src_islive; src->Close = src_close;
+    src->Info = src_info; src->Read = src_read; src->IsLive = src_islive; src->Close = src_close; src->Seek = src_seek;
     return src;
 }
 
@@ -291,5 +313,5 @@ MediaCodec gw_sniff_stream(const uint8_t* d, int n, int* is_raw)
     return MEDIA_CODEC_NONE;                            // frames crus
 }
 
-// source_camera_open vive em MediaGateway/media/entrada/source_camera.c (MSMF + V4L2). Nao
+// source_camera_open vive em Core/MediaGateway/media/input/source_camera.c (MSMF + V4L2). Nao
 // depende do demux MP4, entao nao ha motivo para estar nesta camada.

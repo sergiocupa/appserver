@@ -227,7 +227,7 @@ int64_t gw_ftell64(FILE* f)
 #endif
 }
 
-int gw_arquivo_esparso(FILE* f)
+int gw_file_is_sparse(FILE* f)
 {
     if (!f) return 0;
 #ifdef _WIN32
@@ -243,89 +243,100 @@ int gw_arquivo_esparso(FILE* f)
 
 // ---- gravacao conferida ------------------------------------------------------------------
 
-static xatomic_int64 g_cota = -1;      // bytes que ainda podem ser gravados; -1 = sem limite (so o teste muda)
-static xatomic_int   g_trava = 0;      // protege a tabela abaixo (disputa rara: so ha escrita nela quando algo falha)
-#define GW_MARCADOS 256
-static FILE* g_marcados[GW_MARCADOS];  // arquivos com gravacao que falhou, ate o gw_fclose deles
-static int   g_transbordo;             // mais falhas simultaneas do que cabem: todo gw_fclose passa a falhar
+static xatomic_int64 g_quota = -1;      // bytes que ainda podem ser gravados; -1 = sem limite (so o teste muda)
+static xatomic_int   g_spin = 0;      // protege a tabela abaixo (disputa rara: so ha escrita nela quando algo falha)
+#define GW_MARKED 256
+static FILE* g_marked[GW_MARKED];  // arquivos com gravacao que falhou, ate o gw_fclose deles
+static int   g_overflow;             // mais falhas simultaneas do que cabem: todo gw_fclose passa a falhar
 
-static void trava(void)    { int e = 0; while (!atomic_cas_inline(&g_trava, &e, 1)) e = 0; }
-static void destrava(void) { atomic_set_inline(&g_trava, 0); }
+static void spin_lock(void)    { int e = 0; while (!atomic_cas_inline(&g_spin, &e, 1)) e = 0; }
+static void spin_unlock(void) { atomic_set_inline(&g_spin, 0); }
 
-static void marca(FILE* f)
+static void mark_failed(FILE* f)
 {
     int i;
-    trava();
-    for (i = 0; i < GW_MARCADOS; i++) if (g_marcados[i] == f) break;
-    if (i == GW_MARCADOS) for (i = 0; i < GW_MARCADOS && g_marcados[i]; i++) {}
-    if (i < GW_MARCADOS) g_marcados[i] = f; else g_transbordo = 1;
-    destrava();
+    spin_lock();
+    for (i = 0; i < GW_MARKED; i++) if (g_marked[i] == f) break;
+    if (i == GW_MARKED) for (i = 0; i < GW_MARKED && g_marked[i]; i++) {}
+    if (i < GW_MARKED) g_marked[i] = f; else g_overflow = 1;
+    spin_unlock();
 }
 
-static int desmarca(FILE* f)
+static int unmark_failed(FILE* f)
 {
-    int i, achou = 0;
-    trava();
-    for (i = 0; i < GW_MARCADOS; i++) if (g_marcados[i] == f) { g_marcados[i] = 0; achou = 1; }
-    if (g_transbordo) achou = 1;
-    destrava();
-    return achou;
+    int i, found = 0;
+    spin_lock();
+    for (i = 0; i < GW_MARKED; i++) if (g_marked[i] == f) { g_marked[i] = 0; found = 1; }
+    if (g_overflow) found = 1;
+    spin_unlock();
+    return found;
 }
 
-static xatomic_int64 g_gravados = 0;   // bytes que ja passaram por gw_fwrite (so para o teste medir)
-static xatomic_int   g_disparou = 0;   // a cota de teste ja cortou alguma gravacao
+static xatomic_int64 g_written = 0;   // bytes que ja passaram por gw_fwrite (so para o teste medir)
+static xatomic_int   g_triggered = 0;   // a cota de teste ja cortou alguma gravacao
 
-void gw_falha_de_gravacao_apos(long long bytes) { atomic_set_inline(&g_disparou, 0); atomic_set64_inline(&g_cota, bytes < 0 ? -1 : (int64_t)bytes); }
-int  gw_falha_de_gravacao_aconteceu(void)      { return atomic_get_inline(&g_disparou); }
-long long gw_bytes_gravados(void)              { return (long long)atomic_get64_inline(&g_gravados); }
+void gw_write_failure_after(long long bytes) { atomic_set_inline(&g_triggered, 0); atomic_set64_inline(&g_quota, bytes < 0 ? -1 : (int64_t)bytes); }
+int  gw_write_failure_happened(void)      { return atomic_get_inline(&g_triggered); }
+long long gw_bytes_written(void)              { return (long long)atomic_get64_inline(&g_written); }
 
 // Quantos dos n bytes a cota de teste deixa gravar (n, sem cota).
-static size_t cabe_na_cota(size_t n)
+static size_t fits_quota(size_t n)
 {
-    int64_t c = atomic_get64_inline(&g_cota);
+    int64_t c = atomic_get64_inline(&g_quota);
     while (c >= 0)
     {
-        int64_t novo = c > (int64_t)n ? c - (int64_t)n : 0;
-        if (atomic_cas64_inline(&g_cota, &c, novo)) return c > (int64_t)n ? n : (size_t)c;
+        int64_t new_name = c > (int64_t)n ? c - (int64_t)n : 0;
+        if (atomic_cas64_inline(&g_quota, &c, new_name)) return c > (int64_t)n ? n : (size_t)c;
     }
     return n;
 }
 
 int gw_fwrite(const void* p, size_t n, FILE* f)
 {
-    size_t pode, w;
+    size_t allowed, w;
     if (!f) return 0;
     if (n == 0) return 1;
-    pode = cabe_na_cota(n);
-    if (pode < n) atomic_set_inline(&g_disparou, 1);
-    w = pode ? fwrite(p, 1, pode, f) : 0;
-    atomic_add64_inline(&g_gravados, (int64_t)w);
-    if (w != n) { marca(f); return 0; }
+    allowed = fits_quota(n);
+    if (allowed < n) atomic_set_inline(&g_triggered, 1);
+    w = allowed ? fwrite(p, 1, allowed, f) : 0;
+    atomic_add64_inline(&g_written, (int64_t)w);
+    if (w != n) { mark_failed(f); return 0; }
     return 1;
 }
 
 int gw_fprintf(FILE* f, const char* fmt, ...)
 {
-    char pilha[1024], *buf = pilha; int n, ok; va_list ap;
+    char stack_buf[1024], *buf = stack_buf; int n, ok; va_list ap;
     if (!f) return 0;
-    va_start(ap, fmt); n = vsnprintf(pilha, sizeof(pilha), fmt, ap); va_end(ap);
-    if (n < 0) { marca(f); return 0; }
-    if ((size_t)n >= sizeof(pilha))
+    va_start(ap, fmt); n = vsnprintf(stack_buf, sizeof(stack_buf), fmt, ap); va_end(ap);
+    if (n < 0) { mark_failed(f); return 0; }
+    if ((size_t)n >= sizeof(stack_buf))
     {
         buf = (char*)GW_ALLOC((size_t)n + 1);
-        if (!buf) { marca(f); return 0; }
+        if (!buf) { mark_failed(f); return 0; }
         va_start(ap, fmt); vsnprintf(buf, (size_t)n + 1, fmt, ap); va_end(ap);
     }
     ok = gw_fwrite(buf, (size_t)n, f);
-    if (buf != pilha) GW_FREE(buf);
+    if (buf != stack_buf) GW_FREE(buf);
     return ok;
 }
 
 int gw_fclose(FILE* f)
 {
-    int falhou;
+    int failed;
     if (!f) return -1;
-    falhou = desmarca(f) || ferror(f) != 0;   // desmarca ANTES: depois do fclose o endereco pode voltar noutro fopen
-    if (fclose(f) != 0) falhou = 1;
-    return falhou ? -1 : 0;
+    failed = unmark_failed(f) || ferror(f) != 0;   // desmarca ANTES: depois do fclose o endereco pode voltar noutro fopen
+    if (fclose(f) != 0) failed = 1;
+    return failed ? -1 : 0;
+}
+
+int gw_file_cut_here(FILE* f)
+{
+    if (!f || fflush(f) != 0) return 0;
+    int64_t at = gw_ftell64(f);
+#ifdef _WIN32
+    return at >= 0 && _chsize_s(_fileno(f), at) == 0;
+#else
+    return at >= 0 && ftruncate(fileno(f), (off_t)at) == 0;
+#endif
 }

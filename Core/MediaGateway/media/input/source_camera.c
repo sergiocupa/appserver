@@ -16,6 +16,7 @@
 
 #include "media_source.h"
 #include "device_enum.h"
+#include "camera_select.h"
 #include "gw_base.h"
 #include <string.h>
 #include <stdio.h>
@@ -91,6 +92,11 @@ static int cam_to_i420(CamCtx* c, const uint8_t* src, int src_size, int stride)
             if (src_size < sy * h) return 0;
             return YUY2ToI420(src, sy, dy, w, du, cw, dv, cw, w, h) == 0;
         }
+#ifdef HAVE_JPEG
+        case CAM_FOURCC('M','J','P','G'):
+        case CAM_FOURCC('J','P','E','G'):
+            return MJPGToI420(src, (size_t)src_size, dy, w, du, cw, dv, cw, w, h, w, h) == 0;
+#endif
         case CAM_FOURCC('R','G','B','3'):
         {
             int sy = stride > 0 ? stride : w * 3;
@@ -140,6 +146,7 @@ typedef struct
     IMFSample*       sample;
     int              mf_started;
     int              co_started;
+    DWORD            co_thread;      // so a thread que fez o CoInitializeEx desfaz
 }
 CamMf;
 
@@ -168,15 +175,11 @@ static void mf_release_current(CamMf* m)
     if (m->sample) { IMFSample_Release(m->sample); m->sample = 0; }
 }
 
-// Escolhe, entre os tipos nativos do device, o que casa com o pedido (formato/resolucao).
-// Retorna o IMFMediaType escolhido (o chamador libera) ou NULL.
-static IMFMediaType* mf_pick_type(IMFSourceReader* rd, const CameraParams* p, unsigned int* out_fourcc)
+// Os modos nativos do device na lista plana do camera_select. Tag = indice do tipo nativo.
+static int mf_native_modes(IMFSourceReader* rd, CamMode* out, int max)
 {
-    IMFMediaType* best = 0;
-    unsigned int  best_fcc = 0;
-    int           best_score = -1;
-
-    for (DWORD i = 0; ; i++)
+    int n = 0;
+    for (DWORD i = 0; n < max; i++)
     {
         IMFMediaType* mt = 0;
         if (FAILED(IMFSourceReader_GetNativeMediaType(rd, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, i, &mt)) || !mt)
@@ -189,42 +192,51 @@ static IMFMediaType* mf_pick_type(IMFSourceReader* rd, const CameraParams* p, un
         {
             DevStream probe; memset(&probe, 0, sizeof(probe));
             device_map_fourcc(fcc, &probe);
-
-            if (probe.Supported)
-            {
-                // Pontuacao: casar resolucao vale mais que casar formato; entre iguais,
-                // prefere o fps mais alto. Sem pedido, fica o de maior area.
-                int score = 0;
-                if (p->Width > 0 && p->Height > 0)
-                    score += (w == (UINT32)p->Width && h == (UINT32)p->Height) ? 1000 : 0;
-                else
-                    score += (int)((w * h) / 10000);
-
-                if (p->PixFmt != GW_PIX_NONE && probe.Raw && probe.PixFmt == p->PixFmt) score += 100;
-                if (p->Codec  != MEDIA_CODEC_NONE && !probe.Raw && probe.Codec == p->Codec) score += 100;
-                if (p->Mode == SRC_RAW     && probe.Raw)  score += 50;
-                if (p->Mode == SRC_ENCODED && !probe.Raw) score += 50;
-
-                if (mf_get_pair(mt, &MF_MT_FRAME_RATE, &num, &den) && den)
-                {
-                    double f = (double)num / (double)den;
-                    if (p->Fps > 0.0) score += (f > p->Fps - 0.5 && f < p->Fps + 0.5) ? 30 : 0;
-                    else              score += (int)(f / 10.0);
-                }
-
-                if (score > best_score)
-                {
-                    if (best) IMFMediaType_Release(best);
-                    best = mt; best_fcc = fcc; best_score = score;
-                    IMFMediaType_AddRef(best);
-                }
-            }
+            CamMode* m = &out[n++];
+            memset(m, 0, sizeof(*m));
+            m->Raw = probe.Raw; m->Jpeg = probe.Jpeg; m->Codec = probe.Codec; m->PixFmt = probe.PixFmt;
+            m->Supported = probe.Supported; m->Width = (int)w; m->Height = (int)h; m->Tag = (int)i;
+            if (mf_get_pair(mt, &MF_MT_FRAME_RATE, &num, &den) && den) m->Fps = (double)num / (double)den;
         }
         IMFMediaType_Release(mt);
     }
+    return n;
+}
 
-    if (best && out_fourcc) *out_fourcc = best_fcc;
-    return best;
+// Liga o device no modo escolhido. MJPEG: o reader recebe o tipo nativo e, em cima dele, um tipo de
+// saida cru -- o Media Foundation poe o proprio decoder JPEG no meio. 1 = ok, com o formato que vai
+// chegar em *out_fourcc.
+static int mf_use_mode(IMFSourceReader* rd, const CamMode* mode, unsigned int* out_fourcc)
+{
+    const DWORD VID = (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM;
+    IMFMediaType* mt = 0;
+    if (FAILED(IMFSourceReader_GetNativeMediaType(rd, VID, (DWORD)mode->Tag, &mt)) || !mt) return 0;
+
+    GUID sub; int ok = 0;
+    if (!mode->Jpeg)
+        ok = SUCCEEDED(IMFMediaType_GetGUID(mt, &MF_MT_SUBTYPE, &sub)) && mf_subtype_to_fourcc(&sub, out_fourcc) &&
+             SUCCEEDED(IMFSourceReader_SetCurrentMediaType(rd, VID, 0, mt));
+    else
+    {
+        static const unsigned int RAW[2] = { CAM_FOURCC('N','V','1','2'), CAM_FOURCC('Y','U','Y','2') };
+        IMFSourceReaderEx* ex = 0; DWORD flags = 0;
+        int native = SUCCEEDED(IMFSourceReader_QueryInterface(rd, &IID_IMFSourceReaderEx, (void**)&ex)) && ex &&
+                     SUCCEEDED(IMFSourceReaderEx_SetNativeMediaType(ex, VID, mt, &flags));
+        if (ex) IMFSourceReaderEx_Release(ex);
+        for (int i = 0; native && i < 2 && !ok; i++)
+        {
+            IMFMediaType* out = 0;
+            if (FAILED(MFCreateMediaType(&out))) break;
+            sub = MFVideoFormat_NV12; sub.Data1 = RAW[i];
+            IMFMediaType_SetGUID(out, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
+            IMFMediaType_SetGUID(out, &MF_MT_SUBTYPE, &sub);
+            ok = SUCCEEDED(IMFSourceReader_SetCurrentMediaType(rd, VID, 0, out));
+            if (ok) *out_fourcc = RAW[i];
+            IMFMediaType_Release(out);
+        }
+    }
+    IMFMediaType_Release(mt);
+    return ok;
 }
 
 static void cam_close_win(CamCtx* c)
@@ -234,7 +246,9 @@ static void cam_close_win(CamCtx* c)
     mf_release_current(m);
     if (m->reader) IMFSourceReader_Release(m->reader);
     if (m->mf_started) MFShutdown();
-    if (m->co_started) CoUninitialize();
+    // ao vivo a camera abre numa thread e fecha em outra: CoUninitialize fora da thread dona
+    // desequilibra o MTA do processo (ver hw_mf.c)
+    if (m->co_started && m->co_thread == GetCurrentThreadId()) CoUninitialize();
     GW_FREE(m);
     c->backend = 0;
 }
@@ -246,6 +260,7 @@ static int cam_open_win(CamCtx* c, const CameraParams* p)
     c->backend = m;
 
     m->co_started = SUCCEEDED(CoInitializeEx(0, COINIT_MULTITHREADED));
+    m->co_thread = GetCurrentThreadId();
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return 0;
     m->mf_started = 1;
 
@@ -269,18 +284,26 @@ static int cam_open_win(CamCtx* c, const CameraParams* p)
     IMFMediaSource_Release(src);
     if (!ok) return 0;
 
+    // O melhor modo; se o device recusar, o seguinte da ordem.
     unsigned int fcc = 0;
-    IMFMediaType* chosen = mf_pick_type(m->reader, p, &fcc);
-    if (!chosen) return 0;
-
-    UINT32 w = 0, h = 0, num = 0, den = 0;
-    mf_get_pair(chosen, &MF_MT_FRAME_SIZE, &w, &h);
-    ok = SUCCEEDED(IMFSourceReader_SetCurrentMediaType(m->reader, (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, chosen));
-    if (ok && mf_get_pair(chosen, &MF_MT_FRAME_RATE, &num, &den) && den) c->fps = (double)num / (double)den;
-    IMFMediaType_Release(chosen);
+    CamMode* modes = (CamMode*)GW_CALLOC(CAM_MAX_MODES, sizeof(CamMode));
+    int*     order = (int*)GW_CALLOC(CAM_MAX_MODES, sizeof(int));
+    ok = 0;
+    if (modes && order)
+    {
+        int n = camera_order(modes, mf_native_modes(m->reader, modes, CAM_MAX_MODES), p, order);
+        for (int i = 0; i < n && !ok; i++)
+        {
+            const CamMode* md = &modes[order[i]];
+            if (!mf_use_mode(m->reader, md, &fcc)) continue;
+            c->width = md->Width; c->height = md->Height;
+            if (md->Fps > 0) c->fps = md->Fps;
+            ok = 1;
+        }
+    }
+    GW_FREE(modes); GW_FREE(order);
     if (!ok) return 0;
-
-    c->width = (int)w; c->height = (int)h; c->fourcc = fcc;
+    c->fourcc = fcc;
 
     DevStream probe; memset(&probe, 0, sizeof(probe));
     device_map_fourcc(fcc, &probe);
@@ -399,70 +422,69 @@ static void cam_close_linux(CamCtx* c)
     c->backend = 0;
 }
 
+// Poe o device no modo escolhido. 1 = ok; 0 = o driver recusou ou trocou o formato.
+static int v4l2_use_mode(CamCtx* c, int fd, const CamMode* mode, unsigned int pixelformat, const CameraParams* p)
+{
+    struct v4l2_format f;
+    memset(&f, 0, sizeof(f));
+    f.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    f.fmt.pix.width  = mode->Width  > 0 ? (unsigned int)mode->Width  : p->Width  > 0 ? (unsigned int)p->Width  : 1920;
+    f.fmt.pix.height = mode->Height > 0 ? (unsigned int)mode->Height : p->Height > 0 ? (unsigned int)p->Height : 1080;
+    f.fmt.pix.pixelformat = pixelformat;
+    f.fmt.pix.field = V4L2_FIELD_NONE;
+    if (ioctl(fd, VIDIOC_S_FMT, &f) != 0 || f.fmt.pix.pixelformat != pixelformat) return 0;
+
+    // O driver pode ter ajustado o tamanho; o que vale e o que ele devolveu.
+    c->width  = (int)f.fmt.pix.width;
+    c->height = (int)f.fmt.pix.height;
+    c->fourcc = pixelformat;
+    c->raw = mode->Raw || mode->Jpeg; c->codec = mode->Codec;
+
+    double fps = p->Fps > 0.0 ? p->Fps : mode->Fps > 0.0 ? mode->Fps : 30.0;
+    struct v4l2_streamparm sp;
+    memset(&sp, 0, sizeof(sp));
+    sp.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    sp.parm.capture.timeperframe.numerator   = 1000;
+    sp.parm.capture.timeperframe.denominator = (unsigned int)(fps * 1000.0 + 0.5);
+    c->fps = fps;
+    if (ioctl(fd, VIDIOC_S_PARM, &sp) == 0 && sp.parm.capture.timeperframe.numerator && sp.parm.capture.timeperframe.denominator)
+        c->fps = (double)sp.parm.capture.timeperframe.denominator / (double)sp.parm.capture.timeperframe.numerator;
+    c->frame_dur = (mtime_us)(1000000.0 / c->fps + 0.5);
+    return 1;
+}
+
+// O FOURCC de um formato anunciado: o rotulo do device_enum sao os quatro caracteres dele.
+static unsigned int v4l2_fourcc_of(const DevStream* st)
+{
+    const char* l = st->Label;
+    return strlen(l) == 4 ? CAM_FOURCC((unsigned char)l[0], (unsigned char)l[1], (unsigned char)l[2], (unsigned char)l[3]) : 0;
+}
+
 static int cam_open_linux(CamCtx* c, const CameraParams* p)
 {
     CamV4l2* v = (CamV4l2*)GW_CALLOC(1, sizeof(CamV4l2));
     if (!v) return 0;
     v->fd = -1;
     c->backend = v;
+    const char* path = p->Device ? p->Device : "/dev/video0";
 
-    v->fd = open(p->Device ? p->Device : "/dev/video0", O_RDWR);
-    if (v->fd < 0) return 0;
-
-    // Formato: usa o pedido quando ha um; senao o primeiro que o gateway sabe consumir.
-    unsigned int want = 0;
-    if (p->PixFmt == GW_PIX_NV12)  want = CAM_FOURCC('N','V','1','2');
-    if (p->PixFmt == GW_PIX_YUYV)  want = CAM_FOURCC('Y','U','Y','V');
-    if (p->PixFmt == GW_PIX_I420)  want = CAM_FOURCC('Y','U','1','2');
-    if (p->PixFmt == GW_PIX_RGB24) want = CAM_FOURCC('R','G','B','3');
-    if (p->Codec  == MEDIA_CODEC_H264) want = CAM_FOURCC('H','2','6','4');
-
-    if (!want)
+    // O melhor modo anunciado; se o driver recusar, o seguinte da ordem.
+    DevInfo* dev   = (DevInfo*)GW_CALLOC(1, sizeof(DevInfo));
+    CamMode* modes = (CamMode*)GW_CALLOC(CAM_MAX_MODES, sizeof(CamMode));
+    int*     order = (int*)GW_CALLOC(CAM_MAX_MODES, sizeof(int));
+    int ok = 0;
+    if (dev && modes && order && device_read_v4l2(path, dev) && (v->fd = open(path, O_RDWR)) >= 0)
     {
-        struct v4l2_fmtdesc fmt;
-        for (unsigned int i = 0; ; i++)
+        int n = camera_order(modes, camera_modes_of(dev, modes, CAM_MAX_MODES), p, order);
+        for (int i = 0; i < n && !ok; i++)
         {
-            memset(&fmt, 0, sizeof(fmt));
-            fmt.index = i; fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-            if (ioctl(v->fd, VIDIOC_ENUM_FMT, &fmt) != 0) break;
-            DevStream probe; memset(&probe, 0, sizeof(probe));
-            device_map_fourcc(fmt.pixelformat, &probe);
-            if (probe.Supported) { want = fmt.pixelformat; break; }
+            const CamMode* md = &modes[order[i]];
+            unsigned int fourcc = v4l2_fourcc_of(&dev->Streams[md->Tag]);
+            ok = fourcc && v4l2_use_mode(c, v->fd, md, fourcc, p);
         }
     }
-    if (!want) return 0;
-
-    struct v4l2_format f;
-    memset(&f, 0, sizeof(f));
-    f.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    f.fmt.pix.width  = p->Width  > 0 ? (unsigned int)p->Width  : 1280;
-    f.fmt.pix.height = p->Height > 0 ? (unsigned int)p->Height : 720;
-    f.fmt.pix.pixelformat = want;
-    f.fmt.pix.field = V4L2_FIELD_NONE;
-    if (ioctl(v->fd, VIDIOC_S_FMT, &f) != 0) return 0;
-
-    // O driver pode ter ajustado o pedido; o que vale e o que ele devolveu.
-    c->width  = (int)f.fmt.pix.width;
-    c->height = (int)f.fmt.pix.height;
-    c->fourcc = f.fmt.pix.pixelformat;
-
-    DevStream probe; memset(&probe, 0, sizeof(probe));
-    device_map_fourcc(c->fourcc, &probe);
-    c->raw = probe.Raw; c->codec = probe.Codec;
-
-    if (p->Fps > 0.0)
-    {
-        struct v4l2_streamparm sp;
-        memset(&sp, 0, sizeof(sp));
-        sp.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        sp.parm.capture.timeperframe.numerator   = 1000;
-        sp.parm.capture.timeperframe.denominator = (unsigned int)(p->Fps * 1000.0 + 0.5);
-        ioctl(v->fd, VIDIOC_S_PARM, &sp);
-        if (sp.parm.capture.timeperframe.numerator)
-            c->fps = (double)sp.parm.capture.timeperframe.denominator / (double)sp.parm.capture.timeperframe.numerator;
-    }
-    if (c->fps <= 0.0) c->fps = 30.0;
-    c->frame_dur = (mtime_us)(1000000.0 / c->fps + 0.5);
+    GW_FREE(dev); GW_FREE(modes); GW_FREE(order);
+    if (!ok) return 0;
 
     struct v4l2_requestbuffers req;
     memset(&req, 0, sizeof(req));
@@ -612,9 +634,14 @@ static void cam_close(MediaSource* s)
     GW_FREE(s);
 }
 
+static CameraOpenFn g_test_open;
+static void*        g_test_user;
+void source_camera_set_test(CameraOpenFn fn, void* user) { g_test_open = fn; g_test_user = user; }
+
 MediaSource* source_camera_open(const CameraParams* p)
 {
     if (!p) return 0;
+    if (g_test_open) return g_test_open(p, g_test_user);
 
     CamCtx* c = (CamCtx*)GW_CALLOC(1, sizeof(CamCtx));
     if (!c) return 0;

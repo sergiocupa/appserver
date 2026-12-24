@@ -8,7 +8,8 @@
 //      a cada limite de segmento (keyframe apos seg_ms), um "chunk-<name>-<N>.webm" = 1 Cluster.
 //      init + chunks concatenados formam o stream (padrao webm-dash / MSE).
 //
-//  NAO TESTADO EM RUNTIME. Revisar contra um webm de referencia.
+//  Executado pelos testes de DASH em WebM (Pipeline.WebmRoundtrip*, Video.Dash*, GatewayMatriz.*,
+//  Audio.*): o roundtrip le de volta o que foi gravado.
 
 #include "mux_webm.h"
 #include "gw_path.h"      // gw_fwrite/gw_fclose: gravacao conferida (RELEASE.html, item 2.1.4)
@@ -107,7 +108,7 @@ struct WebmMux
     int     cluster_open;
     int     has_audio;
     int64_t* ct; int ct_n, ct_cap;   // (segmentado) inicio, em ms, de cada chunk gravado
-    int     erro;                    // alguma gravacao falhou: webm_close devolve -1
+    int     error;                    // alguma gravacao falhou: webm_close devolve -1
 };
 
 static int write_unknown_size(FILE* f) { uint8_t u[8] = { 0x01,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF }; return gw_fwrite(u, 8, f); }
@@ -174,7 +175,7 @@ WebmMux* webm_open(const char* path, const char* codec_video, int width, int hei
     if (!m) return 0;
     if (fopen_s(&m->f, path, "wb") != 0 || !m->f) { memop_free_raw(m); return 0; }
     m->has_audio = has_audio;
-    if (!write_headers(m->f, "webm", codec_video, width, height, 0, 0, has_audio, audio_rate, audio_channels, opus_head, opus_head_len)) m->erro = 1;
+    if (!write_headers(m->f, "webm", codec_video, width, height, 0, 0, has_audio, audio_rate, audio_channels, opus_head, opus_head_len)) m->error = 1;
     return m;
 }
 
@@ -190,7 +191,7 @@ WebmMux* webm_open_h264(const char* path, const uint8_t* avcc, int avcc_len,
     if (fopen_s(&m->f, path, "wb") != 0 || !m->f) { memop_free_raw(m); return 0; }
     m->has_audio = has_audio;
     if (!write_headers(m->f, "matroska", "V_MPEG4/ISO/AVC", width, height, avcc, avcc_len,
-                       has_audio, audio_rate, audio_channels, opus_head, opus_head_len)) m->erro = 1;
+                       has_audio, audio_rate, audio_channels, opus_head, opus_head_len)) m->error = 1;
     return m;
 }
 
@@ -256,16 +257,16 @@ static void flush_cluster(WebmMux* m)
         if (fopen_s(&seg, path, "wb") == 0 && seg)
         {
             int ok = gw_fwrite(full.d, full.len, seg);
-            if (gw_fclose(seg) != 0 || !ok) m->erro = 1;
+            if (gw_fclose(seg) != 0 || !ok) m->error = 1;
             m->seg_index++;
             if (m->ct_n == m->ct_cap) { m->ct_cap = m->ct_cap ? m->ct_cap * 2 : 128; m->ct = (int64_t*)memop_realloc_raw(m->ct, (size_t)m->ct_cap * sizeof(int64_t)); }
             if (m->ct) m->ct[m->ct_n++] = m->cluster_base;
         }
-        else m->erro = 1;
+        else m->error = 1;
     }
     else
     {
-        if (!gw_fwrite(full.d, full.len, m->f)) m->erro = 1;
+        if (!gw_fwrite(full.d, full.len, m->f)) m->error = 1;
     }
 
     buf_free(&head); buf_free(&full);
@@ -317,7 +318,10 @@ int webm_build_opus_head(int channels, int rate, uint8_t out[19])
     memcpy(out, "OpusHead", 8);
     out[8]  = 1;                                  // version
     out[9]  = (uint8_t)channels;                  // channel count
-    uint16_t preskip = 3840;                      // 80ms @48k (padrao libopus)
+    // Pre-skip = o atraso do encoder (OPUS_GET_LOOKAHEAD da libopus a 48 kHz: 2,5 ms + 4 ms = 312
+    // amostras). Era 3840 (80 ms): o player descartava 80 ms de audio de verdade no comeco e o
+    // decoder do projeto (pendencia 3.3) ficaria 73 ms adiantado.
+    uint16_t preskip = 312;
     out[10] = preskip & 0xFF; out[11] = (preskip >> 8) & 0xFF;                 // LE
     out[12] = rate & 0xFF; out[13] = (rate >> 8) & 0xFF;                        // input samplerate LE
     out[14] = (rate >> 16) & 0xFF; out[15] = (rate >> 24) & 0xFF;
@@ -326,11 +330,11 @@ int webm_build_opus_head(int channels, int rate, uint8_t out[19])
     return 19;
 }
 
-int webm_chunk_times(WebmMux* m, const int64_t** tempos)
+int webm_chunk_times(WebmMux* m, const int64_t** times)
 {
-    if (!m) { if (tempos) *tempos = 0; return 0; }
+    if (!m) { if (times) *times = 0; return 0; }
     flush_cluster(m);
-    if (tempos) *tempos = m->ct;
+    if (times) *times = m->ct;
     return m->ct_n;
 }
 
@@ -339,8 +343,8 @@ int webm_close(WebmMux* m)
     int rc;
     if (!m) return -1;
     flush_cluster(m);
-    if (m->f && gw_fclose(m->f) != 0) m->erro = 1;
-    rc = m->erro ? -1 : 0;
+    if (m->f && gw_fclose(m->f) != 0) m->error = 1;
+    rc = m->error ? -1 : 0;
     if (m->ct) memop_free_raw(m->ct);
     buf_free(&m->cluster);
     memop_free_raw(m);

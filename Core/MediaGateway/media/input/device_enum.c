@@ -22,6 +22,10 @@ DevList* device_list_new(void)
 
 void device_list_free(DevList* l) { GW_FREE(l); }
 
+static DevEnumFn g_test_enum;
+static void*     g_test_user;
+void device_enum_set_test(DevEnumFn fn, void* user) { g_test_enum = fn; g_test_user = user; }
+
 
 void device_map_fourcc(unsigned int fourcc, DevStream* out)
 {
@@ -38,7 +42,7 @@ void device_map_fourcc(unsigned int fourcc, DevStream* out)
     if (printable) { for (int i = 0; i < 4; i++) L[i] = (char)b[i]; L[4] = '\0'; }
     else snprintf(L, sizeof(out->Label), "0x%08X", fourcc);
 
-    out->Raw = 0; out->Codec = MEDIA_CODEC_NONE; out->PixFmt = GW_PIX_NONE; out->Supported = 0;
+    out->Raw = 0; out->Codec = MEDIA_CODEC_NONE; out->PixFmt = GW_PIX_NONE; out->Jpeg = 0; out->Supported = 0;
 
     switch (fourcc)
     {
@@ -70,11 +74,16 @@ void device_map_fourcc(unsigned int fourcc, DevStream* out)
         case FCC('A','V','0','1'):
         case FCC('a','v','0','1'): out->Codec = MEDIA_CODEC_AV1; out->Supported = media_decoder_available(MEDIA_CODEC_AV1); break;
 
-        // MJPEG e o formato mais comum de webcam em resolucoes altas, mas nao ha decoder
-        // JPEG na cadeia atual. Listado (a UI mostra) e explicitamente nao suportado.
+        // MJPEG: o formato mais comum de webcam em 1080p. A captura decodifica e entrega I420 --
+        // no Windows pelo decoder do proprio Media Foundation, no Linux pela libjpeg-turbo.
         case FCC('M','J','P','G'):
         case FCC('m','j','p','g'):
-        case FCC('J','P','E','G'): out->Codec = MEDIA_CODEC_NONE; out->Supported = 0; break;
+        case FCC('J','P','E','G'):
+            out->Jpeg = 1;
+#if defined(_WIN32) || defined(HAVE_JPEG)
+            out->Supported = 1;
+#endif
+            break;
 
         default: break;
     }
@@ -228,6 +237,7 @@ static void mf_read_types(IMFMediaSource* src, DevInfo* dev)
 int device_enum_video(DevList* out)
 {
     if (!out) return -1;
+    if (g_test_enum) return g_test_enum(out, g_test_user);
     memset(out, 0, sizeof(*out));
 
     // MFSTARTUP_LITE: so a plataforma, sem o pipeline completo -- basta para enumerar.
@@ -346,6 +356,18 @@ static void v4l2_read_sizes(int fd, DevStream* st, unsigned int pixfmt)
             // Registra os extremos, que e o que o usuario efetivamente escolhe.
             DevResolution* a = res_find_or_add(st, (int)fs.stepwise.max_width, (int)fs.stepwise.max_height);
             if (a) v4l2_read_intervals(fd, pixfmt, a);
+            // E as duas mais usadas, quando cabem na faixa: sem elas a escolha automatica so
+            // teria o maior e o menor tamanho.
+            static const unsigned int USUAL[2][2] = { { 1920, 1080 }, { 1280, 720 } };
+            for (int u = 0; u < 2; u++)
+            {
+                unsigned int uw = USUAL[u][0], uh = USUAL[u][1];
+                unsigned int sw = fs.stepwise.step_width ? fs.stepwise.step_width : 1, sh = fs.stepwise.step_height ? fs.stepwise.step_height : 1;
+                if (uw > fs.stepwise.max_width || uh > fs.stepwise.max_height || uw < fs.stepwise.min_width || uh < fs.stepwise.min_height) continue;
+                if ((uw - fs.stepwise.min_width) % sw || (uh - fs.stepwise.min_height) % sh) continue;
+                DevResolution* m = res_find_or_add(st, (int)uw, (int)uh);
+                if (m) v4l2_read_intervals(fd, pixfmt, m);
+            }
             DevResolution* b = res_find_or_add(st, (int)fs.stepwise.min_width, (int)fs.stepwise.min_height);
             if (b) v4l2_read_intervals(fd, pixfmt, b);
             break;
@@ -353,46 +375,48 @@ static void v4l2_read_sizes(int fd, DevStream* st, unsigned int pixfmt)
     }
 }
 
+int device_read_v4l2(const char* path, DevInfo* dev)
+{
+    memset(dev, 0, sizeof(*dev));
+    int fd = open(path, O_RDWR | O_NONBLOCK);
+    if (fd < 0) return 0;
+
+    struct v4l2_capability cap;
+    memset(&cap, 0, sizeof(cap));
+    if (ioctl(fd, VIDIOC_QUERYCAP, &cap) != 0) { close(fd); return 0; }
+
+    // Um mesmo hardware costuma expor varios /dev/videoN; so o no de CAPTURA interessa.
+    unsigned int caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps : cap.capabilities;
+    if (!(caps & V4L2_CAP_VIDEO_CAPTURE)) { close(fd); return 0; }
+
+    snprintf(dev->Kind, sizeof(dev->Kind), "camera");
+    snprintf(dev->Id,   sizeof(dev->Id),   "%s", path);
+    snprintf(dev->Name, sizeof(dev->Name), "%s", (const char*)cap.card);
+
+    struct v4l2_fmtdesc fmt;
+    for (unsigned int i = 0; ; i++)
+    {
+        memset(&fmt, 0, sizeof(fmt));
+        fmt.index = i; fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        if (ioctl(fd, VIDIOC_ENUM_FMT, &fmt) != 0) break;
+
+        DevStream* st = stream_find_or_add(dev, fmt.pixelformat);
+        if (st) v4l2_read_sizes(fd, st, fmt.pixelformat);
+    }
+    close(fd);
+    return 1;
+}
+
 int device_enum_video(DevList* out)
 {
     if (!out) return -1;
+    if (g_test_enum) return g_test_enum(out, g_test_user);
     memset(out, 0, sizeof(*out));
-
     for (int n = 0; n < 64 && out->Count < DEV_MAX_DEVICE; n++)
     {
         char path[32];
         snprintf(path, sizeof(path), "/dev/video%d", n);
-
-        int fd = open(path, O_RDWR | O_NONBLOCK);
-        if (fd < 0) continue;
-
-        struct v4l2_capability cap;
-        memset(&cap, 0, sizeof(cap));
-        if (ioctl(fd, VIDIOC_QUERYCAP, &cap) != 0) { close(fd); continue; }
-
-        // Um mesmo hardware costuma expor varios /dev/videoN; so o no de CAPTURA interessa.
-        unsigned int caps = (cap.capabilities & V4L2_CAP_DEVICE_CAPS) ? cap.device_caps : cap.capabilities;
-        if (!(caps & V4L2_CAP_VIDEO_CAPTURE)) { close(fd); continue; }
-
-        DevInfo* dev = &out->Items[out->Count];
-        memset(dev, 0, sizeof(*dev));
-        snprintf(dev->Kind, sizeof(dev->Kind), "camera");
-        snprintf(dev->Id,   sizeof(dev->Id),   "%s", path);
-        snprintf(dev->Name, sizeof(dev->Name), "%s", (const char*)cap.card);
-
-        struct v4l2_fmtdesc fmt;
-        for (unsigned int i = 0; ; i++)
-        {
-            memset(&fmt, 0, sizeof(fmt));
-            fmt.index = i; fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-            if (ioctl(fd, VIDIOC_ENUM_FMT, &fmt) != 0) break;
-
-            DevStream* st = stream_find_or_add(dev, fmt.pixelformat);
-            if (st) v4l2_read_sizes(fd, st, fmt.pixelformat);
-        }
-
-        close(fd);
-        out->Count++;
+        if (device_read_v4l2(path, &out->Items[out->Count])) out->Count++;
     }
     return out->Count;
 }

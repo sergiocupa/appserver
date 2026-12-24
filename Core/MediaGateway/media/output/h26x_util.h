@@ -3,7 +3,8 @@
 //
 //  Utilitario H.264/H.265 compartilhado pelos sinks MP4/fMP4: itera NALs Annex-B,
 //  extrai SPS/PPS/VPS, monta avcC/hvcC e converte 1 frame para amostra length-prefixed
-//  (prefixo de 4 bytes). Alocacoes via memory_pool (GW_*). NAO TESTADO EM RUNTIME.
+//  (prefixo de 4 bytes). Alocacoes via memory_pool (GW_*). Executado pelos testes de saida MP4 e
+//  HLS (Video.*, GatewayMatriz.*, Gravacao.QuadrosRecebidos*).
 
 #pragma once
 #include "gw_base.h"

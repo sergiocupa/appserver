@@ -48,10 +48,18 @@ struct GwVideoDec
 
 static int is_h26x(MediaCodec c) { return c == MEDIA_CODEC_H264 || c == MEDIA_CODEC_H265; }
 
+void gw_no_codec(const GwFeedback* fb, MediaCodec codec, const char* what)
+{
+    const char* why = media_codec_missing(codec);
+    char m[640];
+    snprintf(m, sizeof m, "%s%s%s.", what, why[0] ? ": " : "", why);
+    gw_error(fb, m);
+}
+
 int gw_vdec_available(MediaCodec codec)
 {
-    if (is_h26x(codec)) return 1;                  // openh264/de265 sempre linkados
-    if (codec == MEDIA_CODEC_VP9 || codec == MEDIA_CODEC_AV1) return media_decoder_available(codec);
+    if (is_h26x(codec)) return 1;                  // a GPU ou o modulo; quem decide e a abertura
+    if (codec == MEDIA_CODEC_VP8 || codec == MEDIA_CODEC_VP9 || codec == MEDIA_CODEC_AV1) return media_decoder_available(codec);
     return 0;
 }
 
@@ -70,6 +78,7 @@ static const char* sw_name(MediaCodec c)
     {
         case MEDIA_CODEC_H264: return "openh264";
         case MEDIA_CODEC_H265: return "libde265";
+        case MEDIA_CODEC_VP8:
         case MEDIA_CODEC_VP9:  return "libvpx";
         case MEDIA_CODEC_AV1:  return "dav1d";
         default:               return "?";

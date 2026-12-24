@@ -54,4 +54,7 @@ int gw_vdec_next(GwVideoDec* d, GwImage* out);
 void gw_vdec_close(GwVideoDec** d);
 
 // 1 se existe decoder compilado para esse codec (sem abrir nada).
+/* An error about a codec that did not open, with the reason when it is not on the server. */
+void gw_no_codec(const GwFeedback* fb, MediaCodec codec, const char* what);
+
 int gw_vdec_available(MediaCodec codec);

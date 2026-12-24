@@ -36,13 +36,13 @@ static inline const uint8_t* aac_silence_frame(const uint8_t* asc, int asc_len, 
 
     if (size) *size = 0;
     if (!asc || asc_len < 2) return 0;
-    int perfil = asc[0] >> 3;                                  // audioObjectType: 2 = AAC-LC
-    int taxa   = ((asc[0] & 0x07) << 1) | (asc[1] >> 7);       // 15 = taxa explicita (outro leiaute)
-    int canais = (asc[1] >> 3) & 0x0F;
-    if (perfil != 2 || taxa == 15) return 0;
+    int object_type = asc[0] >> 3;                                  // audioObjectType: 2 = AAC-LC
+    int rate_index   = ((asc[0] & 0x07) << 1) | (asc[1] >> 7);       // 15 = taxa explicita (outro leiaute)
+    int n_channels = (asc[1] >> 3) & 0x0F;
+    if (object_type != 2 || rate_index == 15) return 0;
 
     const uint8_t* q = 0; int n = 0;
-    switch (canais)
+    switch (n_channels)
     {
         case 1: q = C1; n = (int)sizeof(C1); break;
         case 2: q = C2; n = (int)sizeof(C2); break;
@@ -59,9 +59,9 @@ static inline const uint8_t* aac_silence_frame(const uint8_t* asc, int asc_len, 
 // Quantos quadros de silencio cabem antes de uma faixa que comeca em 'inicio' (amostras), e
 // onde o primeiro comeca: os quadros terminam EXATAMENTE em 'inicio', para o audio de verdade
 // manter o tempo da fonte. Sobra no comeco menos de um quadro (23 ms a 44,1 kHz).
-static inline int64_t aac_silence_count(int64_t inicio, int64_t* primeiro)
+static inline int64_t aac_silence_count(int64_t start, int64_t* first_start)
 {
-    int64_t n = inicio > 0 ? inicio / AAC_SILENCE_SAMPLES : 0;
-    if (primeiro) *primeiro = inicio - n * AAC_SILENCE_SAMPLES;
+    int64_t n = start > 0 ? start / AAC_SILENCE_SAMPLES : 0;
+    if (first_start) *first_start = start - n * AAC_SILENCE_SAMPLES;
     return n;
 }

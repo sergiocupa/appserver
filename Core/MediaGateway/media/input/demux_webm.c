@@ -19,6 +19,7 @@
 #include "gw_path.h"
 #include "memory_pool.h"
 #include <stdio.h>
+#include <stdlib.h>   // qsort (mede_fps)
 #include <string.h>
 
 // ---- IDs do Matroska (com o bit marcador do vint, como aparecem no arquivo) ----
@@ -179,6 +180,7 @@ static MediaCodec codec_from_id(const char* s, int n)
     // padding nulo, entao o terminador tambem conta como fim da string.
     #define WBM_EQ(lit) (n >= (int)sizeof(lit) - 1 && memcmp(s, lit, sizeof(lit) - 1) == 0 \
                         && (n == (int)sizeof(lit) - 1 || s[sizeof(lit) - 1] == 0))
+    if (WBM_EQ("V_VP8"))            return MEDIA_CODEC_VP8;     // so decode (16/11)
     if (WBM_EQ("V_VP9"))            return MEDIA_CODEC_VP9;
     if (WBM_EQ("V_AV1"))            return MEDIA_CODEC_AV1;
     // "V_AV01" nao existe no Matroska -- e o fourcc do ISO-BMFF/DASH, e os sinks daqui o
@@ -190,7 +192,7 @@ static MediaCodec codec_from_id(const char* s, int n)
     if (WBM_EQ("A_OPUS"))           return MEDIA_CODEC_OPUS;
     if (WBM_EQ("A_AAC"))            return MEDIA_CODEC_AAC;
     #undef WBM_EQ
-    return MEDIA_CODEC_NONE;        // V_VP8, A_VORBIS... sem decoder na matriz
+    return MEDIA_CODEC_NONE;        // A_VORBIS... sem decoder na matriz
 }
 
 // ---- avcC / hvcC -> parameter sets em Annex-B ------------------------------
@@ -580,6 +582,44 @@ static int src_read(MediaSource* src, GwPacket* pkt)
 
 static int src_islive(MediaSource* src) { (void)src; return 0; }
 
+// Sem DefaultDuration (o MediaRecorder do navegador e o mux do proprio projeto nao gravam), a taxa
+// era um palpite de 30 qps: um WebM de 24 qps saia com FRAME-RATE=30 no master e o GOP do encoder
+// medido em quadros que nao existiam (pendencia 3.3, 16/11). Aqui a taxa e medida nos primeiros
+// quadros -- a mediana dos intervalos, que aguenta taxa variavel e quadro B fora de ordem -- e a
+// leitura volta para onde estava. Taxa a 1% de um inteiro vira o inteiro (24, 30, 60).
+#define WBM_PROBE 24
+static int cmp_time(const void* a, const void* b)
+{
+    mtime_us x = *(const mtime_us*)a, y = *(const mtime_us*)b;
+    return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+static void measure_fps(SrcWebm* s)
+{
+    int64_t pos = gw_ftell64(s->fp);
+    uint64_t ce = s->cluster_end; int64_t cts = s->cluster_ts;
+    MediaSource tmp; GW_ZERO(&tmp, sizeof(tmp)); tmp.Ctx = s;
+    mtime_us t[WBM_PROBE], d[WBM_PROBE]; int n = 0, n_read = 0;
+    GwPacket pk;
+    while (n < WBM_PROBE && n_read < WBM_PROBE * 8 && src_read(&tmp, &pk) == 1)
+    {
+        n_read++;
+        if (pk.Stream == 0) t[n++] = pk.Pts;
+    }
+    gw_fseek64(s->fp, pos, SEEK_SET);
+    s->cluster_end = ce; s->cluster_ts = cts;
+    if (n < 3) return;
+    qsort(t, (size_t)n, sizeof(t[0]), cmp_time);
+    int k = 0;
+    for (int i = 1; i < n; i++) if (t[i] > t[i - 1]) d[k++] = t[i] - t[i - 1];
+    if (k < 2) return;
+    qsort(d, (size_t)k, sizeof(d[0]), cmp_time);
+    double fps = 1e6 / (double)d[k / 2];
+    double r = (double)(int)(fps + 0.5);
+    if (r > 0 && fps > r * 0.99 && fps < r * 1.01) fps = r;
+    if (fps >= 1.0 && fps <= 240.0) s->tr[s->vt].fps = fps;
+}
+
 static void src_close_inner(SrcWebm* s)
 {
     if (!s) return;
@@ -651,6 +691,7 @@ MediaSource* source_webm_open(const char* path)
         else if (s->tr[i].type == 2 && s->at < 0) s->at = i;
     }
     if (s->vt < 0) { src_close_inner(s); return 0; }   // sem video o gateway nao tem o que fazer
+    if (s->tr[s->vt].fps <= 0) measure_fps(s);
 
     MediaSource* src = (MediaSource*)GW_CALLOC(1, sizeof(MediaSource));
     if (!src) { src_close_inner(s); return 0; }

@@ -34,6 +34,7 @@ typedef struct
     int        Raw;             // 1 = frames crus (PixFmt valido); 0 = bitstream (Codec valido)
     MediaCodec Codec;           // MEDIA_CODEC_NONE quando Raw, ou quando o codec nao e suportado
     GwPixFmt   PixFmt;          // GW_PIX_NONE quando nao e cru (ou formato cru desconhecido)
+    int        Jpeg;            // 1 = MJPEG: the capture decodes it and delivers raw I420
     int        Supported;       // 1 = o gateway consegue consumir este stream hoje
     DevResolution Res[DEV_MAX_RES];
     int        ResCount;
@@ -66,6 +67,13 @@ void     device_list_free(DevList* l);
 // Enumera as cameras de captura de video da maquina. Retorna a quantidade encontrada
 // (0 e um resultado valido: maquina sem camera), ou <0 se o subsistema nao inicializou.
 int device_enum_video(DevList* out);
+
+// For tests: replaces the enumeration (NULL = the real one). Install before serving.
+typedef int (*DevEnumFn)(DevList* out, void* user);
+void device_enum_set_test(DevEnumFn fn, void* user);
+
+// The modes of ONE V4L2 node (Linux). 1 = it is a capture node and 'out' was filled.
+int device_read_v4l2(const char* path, DevInfo* out);
 
 // Mapeia um FOURCC de driver (ex.: 'NV12', 'MJPG', 'H264') para o modelo do gateway.
 // Preenche raw/codec/pixfmt/supported. Exposto para o backend de captura reaproveitar.

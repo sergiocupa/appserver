@@ -20,7 +20,7 @@ uint32_t read32(FILE* f)
 {
     uint8_t b[4];
     if (fread(b, 1, 4, f) < 4) return 0;
-    return (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3];
+    return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];   /* sem passar pelo int com sinal (UBSan, 8.11) */
 }
 
 uint64_t read64(FILE* f) 

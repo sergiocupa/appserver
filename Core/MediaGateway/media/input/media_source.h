@@ -15,9 +15,12 @@ struct MediaSource
     int  (*Read)(MediaSource* s, GwPacket* pkt);   // 1=ok, 0=EOF, <0=erro; live: bloqueia
     int  (*IsLive)(MediaSource* s);
     void (*Close)(MediaSource* s);
+    // Opcional (NULL = a fonte nao sabe): logo depois de abrir, vai para o ultimo quadro-chave ate
+    // 'target' (us, o tempo de GwPacket.Pts). O audio sai a partir do tempo desse quadro. <0 = erro.
+    int  (*Seek)(MediaSource* s, mtime_us target);
 };
 
-// Fonte de ARQUIVO MP4: demux H.264/H.265 pela leitura de MP4 do gateway (MediaGateway/mp4)
+// Fonte de ARQUIVO MP4: demux H.264/H.265 pela leitura de MP4 do gateway (Core/MediaGateway/mp4)
 // + AAC via audio_aac,
 // intercalando video/audio por pts. Retorna NULL em falha.
 MediaSource* source_mp4_open(const char* path);
@@ -52,6 +55,10 @@ CameraParams;
 
 // Fonte de CAMERA / stream continuo (fase 2). A API ja congela AUTO/RAW/ENCODED.
 MediaSource* source_camera_open(const CameraParams* p);
+
+// For tests: replaces the capture (NULL = the real one). Install before serving.
+typedef MediaSource* (*CameraOpenFn)(const CameraParams* p, void* user);
+void source_camera_set_test(CameraOpenFn fn, void* user);
 
 // Detector (sniffer) de 1 buffer de entrada: decide cru vs codificado e o codec.
 // Preenche *is_raw (1=cru) e retorna o MediaCodec (NONE se cru ou desconhecido).

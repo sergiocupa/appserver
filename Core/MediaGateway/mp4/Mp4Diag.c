@@ -1,5 +1,5 @@
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
 #include "Mp4Diag.h"
 #include "Mp4Types.h"
 #include <stdio.h>
@@ -23,10 +23,10 @@ int mp4diag_validate_sps_pps(const MediaBuffer* sps, const MediaBuffer* pps)
 
     if (sps_type != 7)
     {
-        printf("ERRO! Esperado 7 (SPS)\n");
-        printf("\n     PROBLEMA IDENTIFICADO: SPS não tem NAL type correto!\n");
-        printf("    SOLUÇÃO: O avcC pode estar no formato sem NAL header.\n");
-        printf("              Você precisa adicionar 0x67 no início do SPS.\n");
+        printf("ERROR! Expected 7 (SPS)\n");
+        printf("\n     PROBLEM FOUND: SPS does not have the right NAL type!\n");
+        printf("    SOLUTION: the avcC may be in the format without a NAL header.\n");
+        printf("              You need to add 0x67 at the start of the SPS.\n");
         ret |= 0b0010;
     }
 
@@ -35,10 +35,10 @@ int mp4diag_validate_sps_pps(const MediaBuffer* sps, const MediaBuffer* pps)
 
     if (pps_type != 8)
     {
-        printf(" ERRO! Esperado 8 (PPS)\n");
-        printf("\n     PROBLEMA IDENTIFICADO: PPS não tem NAL type correto!\n");
-        printf("    SOLUÇÃO: O avcC pode estar no formato sem NAL header.\n");
-        printf("              Você precisa adicionar 0x68 no início do PPS.\n");
+        printf(" ERROR! Expected 8 (PPS)\n");
+        printf("\n     PROBLEM FOUND: PPS does not have the right NAL type!\n");
+        printf("    SOLUTION: the avcC may be in the format without a NAL header.\n");
+        printf("              You need to add 0x68 at the start of the PPS.\n");
         ret |= 0b0100;
     }
     return ret;

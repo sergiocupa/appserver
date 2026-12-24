@@ -1,5 +1,5 @@
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
 #include "Mp4Demux.h"
 #include "Mp4MetadataUtil.h"
 #include "FileUtil.h"
@@ -49,12 +49,12 @@ static int extract_sample_sizes(uint8_t* buffer, size_t buffer_size, uint32_t ex
 // Quantas entradas de 'larg' bytes cabem do ponto atual do arquivo ate 'next' (fim da caixa).
 // A contagem que vem no arquivo nao e confiavel: e ela que pedia memoria para milhoes de
 // entradas numa caixa de poucos bytes.
-static uint32_t cabem(FILE* f, uint64_t next, uint32_t larg)
+static uint32_t entries_that_fit(FILE* f, uint64_t next, uint32_t entry_width)
 {
     long long aqui = mp4_ftell(f);
-    uint64_t resta = (aqui >= 0 && (uint64_t)aqui < next) ? next - (uint64_t)aqui : 0;
-    resta /= larg;
-    return resta > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)resta;
+    uint64_t remaining = (aqui >= 0 && (uint64_t)aqui < next) ? next - (uint64_t)aqui : 0;
+    remaining /= entry_width;
+    return remaining > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)remaining;
 }
 
 // 'depth' limita a descida: cada nivel gasta so 8 bytes de cabecalho, e um arquivo feito de
@@ -174,7 +174,7 @@ static void parse_video_track_tables(FILE* f, uint64_t end, int is_video, StszDa
             mp4_fseek(f, 3, SEEK_CUR);  // flags
 
             stts->count = read32(f);
-            if (stts->count > cabem(f, next, 8)) stts->count = cabem(f, next, 8);
+            if (stts->count > entries_that_fit(f, next, 8)) stts->count = entries_that_fit(f, next, 8);
             if (stts->entries) { memop_free_raw(stts->entries); stts->entries = 0; }   // tabela repetida: fica a ultima
 
             if (stts->count > 0 && stts->count < 1000000)
@@ -209,7 +209,7 @@ static void parse_video_track_tables(FILE* f, uint64_t end, int is_video, StszDa
             mp4_fseek(f, 3, SEEK_CUR);  // flags
 
             stsc->count = read32(f);
-            if (stsc->count > cabem(f, next, 12)) stsc->count = cabem(f, next, 12);
+            if (stsc->count > entries_that_fit(f, next, 12)) stsc->count = entries_that_fit(f, next, 12);
             if (stsc->entries) { memop_free_raw(stsc->entries); stsc->entries = 0; }
 
             if (stsc->count > 0 && stsc->count < 1000000)
@@ -248,7 +248,7 @@ static void parse_video_track_tables(FILE* f, uint64_t end, int is_video, StszDa
             uint32_t sample_size = read32(f);
             stsz->count = read32(f);
             // um tamanho por amostra: tem de caber na caixa; tamanho fixo: as amostras tem de caber no arquivo
-            if (sample_size == 0 && stsz->count > cabem(f, next, 4)) stsz->count = cabem(f, next, 4);
+            if (sample_size == 0 && stsz->count > entries_that_fit(f, next, 4)) stsz->count = entries_that_fit(f, next, 4);
             if (sample_size != 0 && (uint64_t)stsz->count * sample_size > file_end) stsz->count = 0;
             if (stsz->sizes) { memop_free_raw(stsz->sizes); stsz->sizes = 0; }
 
@@ -295,7 +295,7 @@ static void parse_video_track_tables(FILE* f, uint64_t end, int is_video, StszDa
             mp4_fseek(f, 3, SEEK_CUR);  // flags
 
             stco->count = read32(f);
-            if (stco->count > cabem(f, next, stco->is_co64 ? 8 : 4)) stco->count = cabem(f, next, stco->is_co64 ? 8 : 4);
+            if (stco->count > entries_that_fit(f, next, stco->is_co64 ? 8 : 4)) stco->count = entries_that_fit(f, next, stco->is_co64 ? 8 : 4);
             if (stco->offsets) { memop_free_raw(stco->offsets); stco->offsets = 0; }
 
             if (stco->count > 0 && stco->count < 1000000)
@@ -342,7 +342,7 @@ FrameIndexList* mp4builder_get_frames(const char* path)
     FILE* f = fopen(path, "rb");
     if (!f)
     {
-        perror("Erro ao abrir arquivo");
+        perror("Failed to open the file");
         return NULL;
     }
     // Adicionado: Extrai metadata cedo para obter length_size do avcC
@@ -352,7 +352,7 @@ FrameIndexList* mp4builder_get_frames(const char* path)
     VideoMetadata meta = { 0 };
     if (mp4meta_load_video_metadata(f, &meta) != 0)
     {
-        printf("Falha ao carregar metadata para length_size.\n");
+        printf("Failed to load metadata for length_size.\n");
         fclose(f);
         return NULL;
     }
@@ -361,13 +361,13 @@ FrameIndexList* mp4builder_get_frames(const char* path)
     // Nao pega length_size, mas de onde vem isso? Assumiu que tem este dado. Perguntar como obter este dado
     // Daqui em diante 'meta' e dono do SPS/PPS/VPS (memop). Saida com erro tem de libera-los:
     // so viram da lista (e do mframe_list_release) no fim, quando a lista existe.
-    #define META_LIBERA() do { if (meta.Sps.Data) memop_free_raw(meta.Sps.Data); if (meta.Pps.Data) memop_free_raw(meta.Pps.Data); \
+    #define META_FREE() do { if (meta.Sps.Data) memop_free_raw(meta.Sps.Data); if (meta.Pps.Data) memop_free_raw(meta.Pps.Data); \
                                if (meta.Vps.Data) memop_free_raw(meta.Vps.Data); } while (0)
     int length_size = meta.LengthSize;  // Adicionado: Usa length_size extraído (geralmente 4, mas dinâmico)
     if (length_size < 1 || length_size > 4)
     {
-        printf("length_size inválido: %d\n", length_size);
-        META_LIBERA();
+        printf("Invalid length_size: %d\n", length_size);
+        META_FREE();
         fclose(f);
         return NULL;
     }
@@ -385,14 +385,14 @@ FrameIndexList* mp4builder_get_frames(const char* path)
     parse_video_track_tables(f, file_end, 0, &stsz, &stco, &stsc, &stts, &timescale, &meta.Codec, file_end, 0);
     if (stsz.count == 0 || meta.Codec == 0 || stco.count == 0 || stsc.count == 0)
     {
-        printf("Falha ao parsear tables de vídeo.\n");
+        printf("Failed to parse the video tables.\n");
         // as tabelas que chegaram a ser lidas antes da falha tambem ficavam para tras
         // (medido: 3 blocos por abertura que falha, com um MP4 sem stsz)
         if (stsz.sizes)   memop_free_raw(stsz.sizes);
         if (stco.offsets) memop_free_raw(stco.offsets);
         if (stsc.entries) memop_free_raw(stsc.entries);
         if (stts.entries) memop_free_raw(stts.entries);
-        META_LIBERA();
+        META_FREE();
         fclose(f);
         return NULL;
     }
@@ -403,31 +403,31 @@ FrameIndexList* mp4builder_get_frames(const char* path)
     // interrompido) tem as tabelas inteiras e as amostras pela metade, e e recusado aqui. Antes
     // um stsc vazio derrubava (ponteiro nulo) e amostra sem chunk ficava com posicao de lixo.
     uint64_t* sample_offsets = memop_alloc_raw((uint64_t)stsz.count * sizeof(uint64_t));
-    uint32_t amostra = 0, entrada = 0;
-    for (uint32_t c = 0; sample_offsets && c < stco.count && amostra < stsz.count; c++)
+    uint32_t sample_idx = 0, entry_idx = 0;
+    for (uint32_t c = 0; sample_offsets && c < stco.count && sample_idx < stsz.count; c++)
     {
-        while (entrada + 1 < stsc.count && (uint64_t)c + 1 >= stsc.entries[entrada + 1].first_chunk) entrada++;
+        while (entry_idx + 1 < stsc.count && (uint64_t)c + 1 >= stsc.entries[entry_idx + 1].first_chunk) entry_idx++;
         uint64_t off = stco.offsets[c];
-        for (uint32_t k = 0; k < stsc.entries[entrada].samples_per_chunk && amostra < stsz.count; k++, amostra++)
+        for (uint32_t k = 0; k < stsc.entries[entry_idx].samples_per_chunk && sample_idx < stsz.count; k++, sample_idx++)
         {
-            if (off > file_end || stsz.sizes[amostra] > file_end - off) { amostra = 0; c = stco.count; break; }
-            sample_offsets[amostra] = off;
-            off += stsz.sizes[amostra];
+            if (off > file_end || stsz.sizes[sample_idx] > file_end - off) { sample_idx = 0; c = stco.count; break; }
+            sample_offsets[sample_idx] = off;
+            off += stsz.sizes[sample_idx];
         }
     }
-    if (!sample_offsets || amostra != stsz.count)
+    if (!sample_offsets || sample_idx != stsz.count)
     {
-        printf("Amostras de video fora do arquivo ou sem chunk (arquivo cortado ou danificado).\n");
+        printf("Video samples outside the file or without a chunk (truncated or damaged file).\n");
         if (sample_offsets) memop_free_raw(sample_offsets);
         memop_free_raw(stsz.sizes);
         if (stco.offsets) memop_free_raw(stco.offsets);
         if (stsc.entries) memop_free_raw(stsc.entries);
         if (stts.entries) memop_free_raw(stts.entries);
-        META_LIBERA();
+        META_FREE();
         fclose(f);
         return NULL;
     }
-    #undef META_LIBERA
+    #undef META_FREE
 
     // Cria lista ordenada
     FrameIndexList* list = mframe_list_new(stsz.count);
@@ -495,7 +495,7 @@ FrameIndexList* mp4builder_get_frames(const char* path)
         // Adicionado: Verificação de depuração para garantir que todo o sample foi parseado
         if (pos != size)
         {
-            fprintf(stderr, "Aviso: Sample %u parseado incompleto (pos=%llu, size=%u)\n", i, (unsigned long long)pos, size);
+            fprintf(stderr, "Warning: sample %u was only partly parsed (pos=%llu, size=%u)\n", i, (unsigned long long)pos, size);
         }
         mframe_list_add(list, frame);
     }

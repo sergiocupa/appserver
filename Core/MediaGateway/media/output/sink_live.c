@@ -83,11 +83,11 @@ static int slive_write(MediaSink* sk, int track, const GwPacket* pkt)
     // O init so pode sair depois que SPS/PPS aparecem no bitstream (o avcC vem dali).
     if (!k->init_done && h26x_tl_ready(&k->conv))
     {
-        uint8_t* ini = 0; int ini_len = 0;
-        if (mp4_build_init(&ini, &ini_len, k->w, k->h, k->conv.cfg, k->conv.cfg_len) == 0 && ini)
+        uint8_t* init_data = 0; int init_len = 0;
+        if (mp4_build_init(&init_data, &init_len, k->w, k->h, k->conv.cfg, k->conv.cfg_len) == 0 && init_data)
         {
-            live_store_set_init(k->store, ini, ini_len, k->w, k->h, k->bw);
-            GW_FREE(ini);
+            live_store_set_init(k->store, init_data, init_len, k->w, k->h, k->bw);
+            GW_FREE(init_data);
             k->init_done = 1;
         }
     }

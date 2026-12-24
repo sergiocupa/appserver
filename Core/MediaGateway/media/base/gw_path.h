@@ -45,7 +45,9 @@ int   gw_fseek64(FILE* f, int64_t off, int origin);
 int64_t gw_ftell64(FILE* f);
 // Marca o arquivo (aberto para escrita) como esparso: um trecho pulado com seek nao ocupa disco.
 // No Linux os sistemas de arquivo comuns ja fazem isso; no NTFS precisa pedir. 1 = ok.
-int   gw_arquivo_esparso(FILE* f);
+int   gw_file_is_sparse(FILE* f);
+// Cuts the file (open for writing) at the current position. 1 = ok.
+int   gw_file_cut_here(FILE* f);
 
 // ---- gravacao conferida (RELEASE.html, item 2.1.4) -------------------------
 // Toda a saida do gateway (segmentos, init, manifestos, arquivo unico) passa por aqui. Antes o
@@ -58,8 +60,8 @@ int   gw_fprintf(FILE* f, const char* fmt, ...);          // idem, para texto
 int   gw_fclose(FILE* f);                                  // 0 = ok; -1 = alguma gravacao (ou o fechamento) falhou
 // So para teste: depois de 'bytes' gravados a partir de agora (somando todos os arquivos),
 // toda gravacao falha, como num disco que encheu. -1 desliga.
-void  gw_falha_de_gravacao_apos(long long bytes);
-// So para teste: se a cota ja cortou alguma gravacao desde o ultimo gw_falha_de_gravacao_apos, e
+void  gw_write_failure_after(long long bytes);
+// So para teste: se a cota ja cortou alguma gravacao desde o ultimo gw_write_failure_after, e
 // o total de bytes que ja passaram por gw_fwrite (para o teste saber quanto um preparo grava).
-int       gw_falha_de_gravacao_aconteceu(void);
-long long gw_bytes_gravados(void);
+int       gw_write_failure_happened(void);
+long long gw_bytes_written(void);

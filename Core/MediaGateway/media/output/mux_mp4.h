@@ -5,7 +5,7 @@
 //  prefixados por tamanho de 4 bytes), video-only:
 //    1) PROGRESSIVO single-file (convert -> .mp4 tocavel no Chrome): ftyp + mdat + moov.
 //    2) FRAGMENTADO/CMAF (HLS): init.mp4 (ftyp+moov+mvex) + segment_*.m4s (moof+mdat).
-//  Timescale = 1000 (ms). NAO TESTADO EM RUNTIME.
+//  Timescale = 1000 (ms). Testes: Video.*, GatewayMatriz.*, Gravacao.QuadrosRecebidos*.
 
 #pragma once
 #include <stdint.h>
@@ -45,9 +45,17 @@ void    mp4_set_audio_start(Mp4Mux* m, int64_t pts_ms);
 // Escreve 1 sample AAC codificado (bufferizado, gravado no fim). dur_units em unidades do timescale de audio.
 void    mp4_write_audio(Mp4Mux* m, int dur_units, const uint8_t* aac_sample, int size);
 int     mp4_close(Mp4Mux* m);   // 0 = arquivo gravado inteiro; -1 = alguma gravacao falhou (disco cheio, E/S)
+// Recordings: from here on every sample is also noted in 'journal' (sizes, times and the audio, which
+// otherwise is only in memory until the end), and both files are handed to the system at each sample:
+// if the process dies, mp4_recover makes the file playable. mp4_close deletes the journal. Call it
+// right after mp4_open*. A journal that cannot be written is dropped; the recording goes on.
+void    mp4_journal(Mp4Mux* m, const char* journal);
+// Finishes a file whose process died: cuts it after the last whole frame and writes the index.
+// Returns the number of frames (0 = none; -1 = could not write), and size and duration.
+int     mp4_recover(const char* path, const char* journal, int* width, int* height, int64_t* duration_ms);
 // So para teste: o proximo mp4_open* deixa um trecho esparso de 'bytes' no comeco do mdat, antes
 // das amostras -- um arquivo de varios GB sem gravar GB (RELEASE.html, item 2.1.11). 0 desliga.
-void    mp4_teste_lacuna_no_mdat(long long bytes);
+void    mp4_test_gap_in_mdat(long long bytes);
 
 // ---------- Fragmentado/CMAF (video-only H.264) ----------
 // init.mp4: ftyp + moov (trak + mvex/trex), sem amostras. Retorna 0 em sucesso.
@@ -55,9 +63,14 @@ int mp4_write_init(const char* path, int width, int height, const uint8_t* avcc,
 // Mesmo init, com o tipo da amostra (MP4_KIND_H264 ou MP4_KIND_HEVC): no HEVC a entrada e
 // hvc1 + hvcC. Gravar um HEVC com mp4_write_init deixava um init "avc1" com hvcC dentro.
 int mp4_write_init_kind(const char* path, int kind, int width, int height, const uint8_t* cfg, int cfg_len);
+// O mesmo, com a escala de tempo da faixa (mdhd) escolhida: o HLS grava o video em 90000 (pendencia
+// 3.4, 16/11), para que 29,97 qps tenha duracao exata por quadro (3003) e nao 33/34 ms alternados.
+// As amostras do segmento (mp4_write_segment*) vao entao nessa escala. 0 = 1000.
+int mp4_write_init_kind_scale(const char* path, int kind, int width, int height, const uint8_t* cfg, int cfg_len, uint32_t timescale);
 
 // Uma amostra codificada para um segmento em construcao.
-// Para faixa de audio, duration_ms e base_dt sao em unidades do timescale de audio (rate).
+// duration_ms e base_dt estao na escala da faixa: 1000 no padrao, a de mp4_write_init_kind_scale
+// quando foi ela que gravou o init, e o 'rate' na faixa de audio.
 typedef struct { const uint8_t* data; int size; int duration_ms; int keyframe; } Mp4Sample;
 
 // segment_*.m4s: moof(mfhd+traf[tfhd+tfdt+trun]) + mdat. base_dt_ms = tempo do 1o sample (ms).

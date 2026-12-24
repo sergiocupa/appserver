@@ -56,7 +56,7 @@ void dash_output_audio_write(DashOutput* out, int track, const GwPacket* packet)
 int dash_output_failed(const DashOutput* out)
 {
     if (!out || atomic_get_inline((xatomic_int*)&out->failed)) return 1;
-    for (int i = 0; i < out->audio_count; i++) if (aud_fmp4_falhou(out->audio[i])) return 1;
+    for (int i = 0; i < out->audio_count; i++) if (aud_fmp4_failed(out->audio[i])) return 1;
     return 0;
 }
 int dash_output_segment(DashOutput* out, int64_t start_ms, int64_t duration_ms)

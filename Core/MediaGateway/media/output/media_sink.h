@@ -32,6 +32,10 @@ struct MediaSink
 // Retorna NULL se o Container nao tiver sink disponivel.
 MediaSink* media_sink_open(const MediaProfile* profile, const char* base_dir, const GwFeedback* fb);
 
+// MediaProfile.Journal, HLS: publishes what a dead process had written in 'base_dir'. 1 = published,
+// 0 = no whole segment, -1 = failed. The duration in ms.
+int hls_recover(const char* base_dir, int64_t* duration_ms);
+
 // Implementacoes concretas (usadas pela fabrica).
 MediaSink* sink_mp4_open (const MediaProfile* profile, const char* base_dir, const GwFeedback* fb); // CONT_MP4_FILE
 MediaSink* sink_hls_open (const MediaProfile* profile, const char* base_dir, const GwFeedback* fb); // CONT_HLS_FMP4

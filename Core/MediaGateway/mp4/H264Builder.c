@@ -1,6 +1,6 @@
 #include "FileUtil.h"   // mp4_fseek/mp4_ftell: posicao de 64 bits
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
 //  MIT License – Modified for Mandatory Attribution
 //  
 //  Copyright(c) 2025 Sergio Paludo
@@ -50,13 +50,13 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
 {
     if (!frame || frame->Nals.Count == 0)
     {
-        fprintf(stderr, "Frame inválido ou sem NALs.\n");
+        fprintf(stderr, "Invalid frame or no NALs.\n");
         return -1;
     }
 
     if (!metadata || metadata->LengthSize < 1 || metadata->LengthSize > 4)
     {
-        fprintf(stderr, "Metadata ou length_size inválido.\n");
+        fprintf(stderr, "Invalid metadata or length_size.\n");
         return -2;
     }
 
@@ -103,7 +103,7 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
     // um buffer POR FRAME: os 6 chamadores reusam um MediaBuffer no laco e liberam um so.
     if (!mbuffer_ensure(output, total_size))
     {
-        fprintf(stderr, "Falha na alocação de memória (%zu bytes).\n", total_size);
+        fprintf(stderr, "Memory allocation failed (%zu bytes).\n", total_size);
         return -3;
     }
 
@@ -120,7 +120,7 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         pos += metadata->Sps.Size;
 
 #ifdef DEBUG_NALS
-        fprintf(stderr, "Injetado SPS (%d bytes) antes de IDR frame\n", metadata->sps_len);
+        fprintf(stderr, "Injected SPS (%d bytes) before IDR frame\n", metadata->sps_len);
 #endif
     }
 
@@ -135,7 +135,7 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         pos += metadata->Pps.Size;
 
 #ifdef DEBUG_NALS
-        fprintf(stderr, "Injetado PPS (%d bytes) antes de IDR frame\n", metadata->pps_len);
+        fprintf(stderr, "Injected PPS (%d bytes) before IDR frame\n", metadata->pps_len);
 #endif
     }
 
@@ -147,7 +147,7 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         // Adiciona start code Annex B: 00 00 00 01
         if (pos + 4 > total_size)
         {
-            fprintf(stderr, "Overflow no buffer Annex B (start code).\n");
+            fprintf(stderr, "Annex B buffer overflow (start code).\n");
             return -4;
         }
 
@@ -159,7 +159,7 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         // nal->Offset já aponta para o início do NAL (sem o prefixo de tamanho)
         if (mp4_fseek(f, nal->Offset, SEEK_SET) != 0)
         {
-            fprintf(stderr, "Erro no fseek para NAL %d (offset=%llu).\n", j, (unsigned long long)nal->Offset);
+            fprintf(stderr, "fseek failed for NAL %d (offset=%llu).\n", j, (unsigned long long)nal->Offset);
             return -5;
         }
 
@@ -168,7 +168,7 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
 
         if (pos + nal_data_size > total_size)
         {
-            fprintf(stderr, "NAL %d size (%zu) excede buffer alocado (pos=%zu, total=%zu).\n", j, nal_data_size, pos, total_size);
+            fprintf(stderr, "NAL %d size (%zu) exceeds the allocated buffer (pos=%zu, total=%zu).\n", j, nal_data_size, pos, total_size);
             return -6;
         }
 
@@ -176,12 +176,12 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         size_t bytes_read = fread(output->Data + pos, 1, nal_data_size, f);
         if (bytes_read != nal_data_size)
         {
-            fprintf(stderr, "Falha ao ler NAL %d: esperado %zu bytes, lido %zu bytes.\n", j, nal_data_size, bytes_read);
+            fprintf(stderr, "Failed to read NAL %d: expected %zu bytes, read %zu bytes.\n", j, nal_data_size, bytes_read);
             return -7;
         }
 
 #ifdef DEBUG_NALS
-        fprintf(stderr, "NAL %d: tipo=%d, size=%zu\n", j, nal->Type, nal_data_size);
+        fprintf(stderr, "NAL %d: type=%d, size=%zu\n", j, nal->Type, nal_data_size);
 #endif
 
         pos += nal_data_size;
@@ -192,7 +192,7 @@ int h264_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
     // Verificação de integridade
     if (pos != total_size)
     {
-        fprintf(stderr, "AVISO: Tamanho final (%zu) diferente do esperado (%zu).\n", pos, total_size);
+        fprintf(stderr, "WARNING: final size (%zu) differs from the expected size (%zu).\n", pos, total_size);
         return -8;
     }
 

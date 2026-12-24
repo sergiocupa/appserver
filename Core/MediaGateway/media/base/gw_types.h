@@ -112,6 +112,14 @@ typedef struct
     // AAC-LC para as pistas de lado menor acima de AudioLowSide, e AudioLowBps em HE-AAC para as
     // outras. A faixa em que o AAC da fonte cabe (AudioSourceBps, medido; 0 = nao se sabe) e copia.
     int AudioMainBps, AudioLowBps, AudioLowSide, AudioSourceBps;
+
+    // Limit for the smaller side when Width/Height are 0: a larger input is reduced to it, a smaller
+    // one is kept (never enlarged). 0 = no limit. media_profile_default() uses 1080.
+    int MaxSide;
+
+    // Recordings: keeps beside the output what is needed to publish it if this process dies in the
+    // middle (mp4_journal; for HLS the manifests of what is already written). frag_recording_recover uses it.
+    int Journal;
 } MediaProfile;
 
 typedef struct                              // uma pista de saida ja configurada (para o sink)

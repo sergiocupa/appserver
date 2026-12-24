@@ -1,6 +1,6 @@
 #include "FileUtil.h"   // mp4_fseek/mp4_ftell: posicao de 64 bits
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
 //  MIT License – Modified for Mandatory Attribution
 //  
 //  Copyright(c) 2025 Sergio Paludo
@@ -73,20 +73,20 @@ uint8_t* h265_create_annexb(VideoMetadata* meta, int* length)
 
     if (!meta->Vps.Data || vps_size == 0)
     {
-        fprintf(stderr, "AVISO: VPS não disponível, tentando sem VPS\n");
+        fprintf(stderr, "WARNING: VPS not available, trying without it\n");
         vps_size = 0;
     }
 
     if (!meta->Sps.Data || sps_size == 0)
     {
-        fprintf(stderr, "ERRO: SPS não encontrado para H.265\n");
+        fprintf(stderr, "ERROR: SPS not found for H.265\n");
         *length = 0;
         return NULL;
     }
 
     if (!meta->Pps.Data || pps_size == 0)
     {
-        fprintf(stderr, "ERRO: PPS não encontrado para H.265\n");
+        fprintf(stderr, "ERROR: PPS not found for H.265\n");
         *length = 0;
         return NULL;
     }
@@ -101,7 +101,7 @@ uint8_t* h265_create_annexb(VideoMetadata* meta, int* length)
     uint8_t* annexb = memop_alloc_raw(total_size);
     if (!annexb)
     {
-        fprintf(stderr, "ERRO: Falha ao alocar buffer Annex-B (%d bytes)\n", total_size);
+        fprintf(stderr, "ERROR: failed to allocate the Annex-B buffer (%d bytes)\n", total_size);
         *length = 0;
         return NULL;
     }
@@ -145,13 +145,13 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
 {
     if (!frame || frame->Nals.Count == 0)
     {
-        fprintf(stderr, "Frame inválido ou sem NALs.\n");
+        fprintf(stderr, "Invalid frame or no NALs.\n");
         return -1;
     }
 
     if (!metadata || metadata->LengthSize < 1 || metadata->LengthSize > 4)
     {
-        fprintf(stderr, "Metadata ou length_size inválido.\n");
+        fprintf(stderr, "Invalid metadata or length_size.\n");
         return -2;
     }
 
@@ -200,7 +200,7 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
     // la, em erro o buffer continua do chamador (nao se libera aqui).
     if (!mbuffer_ensure(output, total_size))
     {
-        fprintf(stderr, "Falha na alocação de memória (%zu bytes).\n", total_size);
+        fprintf(stderr, "Memory allocation failed (%zu bytes).\n", total_size);
         return -3;
     }
 
@@ -217,7 +217,7 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         pos += metadata->Vps.Size;
 
 #ifdef DEBUG_NALS
-        fprintf(stderr, "Injetado VPS (%d bytes) antes de IRAP frame\n", metadata->Vps.Size);
+        fprintf(stderr, "Injected VPS (%d bytes) before IRAP frame\n", metadata->Vps.Size);
 #endif
     }
 
@@ -232,7 +232,7 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         pos += metadata->Sps.Size;
 
 #ifdef DEBUG_NALS
-        fprintf(stderr, "Injetado SPS (%d bytes) antes de IRAP frame\n", metadata->Sps.Size);
+        fprintf(stderr, "Injected SPS (%d bytes) before IRAP frame\n", metadata->Sps.Size);
 #endif
     }
 
@@ -247,7 +247,7 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         pos += metadata->Pps.Size;
 
 #ifdef DEBUG_NALS
-        fprintf(stderr, "Injetado PPS (%d bytes) antes de IRAP frame\n", metadata->Pps.Size);
+        fprintf(stderr, "Injected PPS (%d bytes) before IRAP frame\n", metadata->Pps.Size);
 #endif
     }
 
@@ -259,7 +259,7 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         // Adiciona start code Annex B: 00 00 00 01
         if (pos + 4 > total_size)
         {
-            fprintf(stderr, "Overflow no buffer Annex B (start code).\n");
+            fprintf(stderr, "Annex B buffer overflow (start code).\n");
             return -4;
         }
 
@@ -271,7 +271,7 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         // nal->Offset já aponta para o início do NAL (sem o prefixo de tamanho)
         if (mp4_fseek(f, nal->Offset, SEEK_SET) != 0)
         {
-            fprintf(stderr, "Erro no fseek para NAL %d (offset=%llu).\n", j, (unsigned long long)nal->Offset);
+            fprintf(stderr, "fseek failed for NAL %d (offset=%llu).\n", j, (unsigned long long)nal->Offset);
             return -5;
         }
 
@@ -279,7 +279,7 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
 
         if (pos + nal_data_size > total_size)
         {
-            fprintf(stderr, "NAL %d size (%zu) excede buffer alocado (pos=%zu, total=%zu).\n",
+            fprintf(stderr, "NAL %d size (%zu) exceeds the allocated buffer (pos=%zu, total=%zu).\n",
                 j, nal_data_size, pos, total_size);
             return -6;
         }
@@ -288,13 +288,13 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
         size_t bytes_read = fread(output->Data + pos, 1, nal_data_size, f);
         if (bytes_read != nal_data_size)
         {
-            fprintf(stderr, "Falha ao ler NAL %d: esperado %zu bytes, lido %zu bytes.\n",
+            fprintf(stderr, "Failed to read NAL %d: expected %zu bytes, read %zu bytes.\n",
                 j, nal_data_size, bytes_read);
             return -7;
         }
 
 #ifdef DEBUG_NALS
-        fprintf(stderr, "NAL %d: tipo=%d, size=%zu\n", j, nal->Type, nal_data_size);
+        fprintf(stderr, "NAL %d: type=%d, size=%zu\n", j, nal->Type, nal_data_size);
 #endif
 
         pos += nal_data_size;
@@ -305,7 +305,7 @@ int h265_create_single_frame(FILE* f, FrameIndex* frame, VideoMetadata* metadata
     // Verificação de integridade
     if (pos != total_size)
     {
-        fprintf(stderr, "AVISO: Tamanho final (%zu) diferente do esperado (%zu).\n", pos, total_size);
+        fprintf(stderr, "WARNING: final size (%zu) differs from the expected size (%zu).\n", pos, total_size);
         return -8;
     }
 

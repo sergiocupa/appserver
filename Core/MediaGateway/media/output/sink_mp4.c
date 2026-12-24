@@ -27,11 +27,12 @@ typedef struct
     Mp4Mux*     mux;
     H26xToLen   v;
     AQItem*     aq; int aqn, aqcap;      // audio chegado antes do mux abrir
-    int64_t     a_ini_ms; int a_ini_ok;  // apresentacao do 1o pacote de audio (pode ser negativa)
+    int64_t     a_start_ms; int a_start_ok;  // apresentacao do 1o pacote de audio (pode ser negativa)
     int         kind;                    // MP4_KIND_*: H.264, HEVC, VP9 ou AV1
     int         fps;
     uint8_t     xcfg[160]; int xcfg_len; // VP9: 8 bytes do vpcC; AV1: av1C (4 bytes + cabecalho de sequencia)
     uint8_t*    tu; int tu_cap;          // AV1: a amostra sem os delimitadores de tempo
+    int         journal;                 // MediaProfile.Journal
     const GwFeedback* fb;
 }
 SinkMp4;
@@ -53,22 +54,22 @@ static int bits(const uint8_t* p, int n, int* pos, int qt)
 
 // av1C a partir do OBU de cabecalho de sequencia: perfil, nivel e camada lidos do proprio
 // cabecalho (8 bits, 4:2:0 -- e o que o encoder do projeto produz), mais o OBU inteiro.
-static void av1c_monta(SinkMp4* s, const uint8_t* obu, int obu_len, const uint8_t* pl, int pl_len)
+static void av1c_build(SinkMp4* s, const uint8_t* obu, int obu_len, const uint8_t* pl, int pl_len)
 {
-    int pos = 0, perfil = bits(pl, pl_len, &pos, 3), nivel = 8, camada = 0;
+    int pos = 0, seq_profile = bits(pl, pl_len, &pos, 3), level_value = 8, layer_id = 0;
     bits(pl, pl_len, &pos, 1);                              // still_picture
-    if (bits(pl, pl_len, &pos, 1)) nivel = bits(pl, pl_len, &pos, 5);   // reduced_still_picture_header
+    if (bits(pl, pl_len, &pos, 1)) level_value = bits(pl, pl_len, &pos, 5);   // reduced_still_picture_header
     else if (!bits(pl, pl_len, &pos, 1))                    // sem timing_info: os campos seguem direto
     {
         bits(pl, pl_len, &pos, 1);                          // initial_display_delay_present_flag
         bits(pl, pl_len, &pos, 5);                          // operating_points_cnt_minus_1
         bits(pl, pl_len, &pos, 12);                         // operating_point_idc[0]
-        nivel = bits(pl, pl_len, &pos, 5);
-        if (nivel > 7) camada = bits(pl, pl_len, &pos, 1);
+        level_value = bits(pl, pl_len, &pos, 5);
+        if (level_value > 7) layer_id = bits(pl, pl_len, &pos, 1);
     }
     s->xcfg[0] = 0x81;                                      // marker + version 1
-    s->xcfg[1] = (uint8_t)((perfil << 5) | (nivel & 31));
-    s->xcfg[2] = (uint8_t)((camada << 7) | 0x0C);           // 8 bits, subamostragem 4:2:0
+    s->xcfg[1] = (uint8_t)((seq_profile << 5) | (level_value & 31));
+    s->xcfg[2] = (uint8_t)((layer_id << 7) | 0x0C);           // 8 bits, subamostragem 4:2:0
     s->xcfg[3] = 0;
     GW_COPY(s->xcfg + 4, obu, obu_len);
     s->xcfg_len = 4 + obu_len;
@@ -76,7 +77,7 @@ static void av1c_monta(SinkMp4* s, const uint8_t* obu, int obu_len, const uint8_
 
 // Copia a unidade temporal SEM os OBUs delimitadores de tempo (no MP4 eles nao vao) e, na
 // primeira que trouxer o cabecalho de sequencia, monta o av1C. Devolve o tamanho da amostra.
-static int av1_amostra(SinkMp4* s, const uint8_t* d, int n, const uint8_t** out)
+static int av1_sample(SinkMp4* s, const uint8_t* d, int n, const uint8_t** out)
 {
     if (n > s->tu_cap) { s->tu_cap = n + 4096; s->tu = (uint8_t*)GW_REALLOC(s->tu, (size_t)s->tu_cap); }
     *out = s->tu;
@@ -84,28 +85,28 @@ static int av1_amostra(SinkMp4* s, const uint8_t* d, int n, const uint8_t** out)
     int o = 0, p = 0;
     while (p < n)
     {
-        int h = d[p], tipo = (h >> 3) & 0x0F, ext = (h >> 2) & 1, tem = (h >> 1) & 1;
-        int cab = 1 + ext, lb = 0; uint32_t tam = 0;
+        int h = d[p], type = (h >> 3) & 0x0F, ext = (h >> 2) & 1, has_size = (h >> 1) & 1;
+        int cab = 1 + ext, lb = 0; uint32_t obu_size = 0;
         if (p + cab > n) break;
-        if (tem) { lb = leb128(d + p + cab, n - p - cab, &tam); if (!lb) break; }
-        else tam = (uint32_t)(n - p - cab);                 // sem campo de tamanho: vai ate o fim
-        int total = cab + lb + (int)tam;
+        if (has_size) { lb = leb128(d + p + cab, n - p - cab, &obu_size); if (!lb) break; }
+        else obu_size = (uint32_t)(n - p - cab);                 // sem campo de tamanho: vai ate o fim
+        int total = cab + lb + (int)obu_size;
         if (total <= 0 || p + total > n) break;
-        if (tipo == 1 && !s->xcfg_len && tem && total <= (int)sizeof(s->xcfg) - 4)
-            av1c_monta(s, d + p, total, d + p + cab + lb, (int)tam);
-        if (tipo != 2) { GW_COPY(s->tu + o, d + p, total); o += total; }   // 2 = delimitador de tempo
+        if (type == 1 && !s->xcfg_len && has_size && total <= (int)sizeof(s->xcfg) - 4)
+            av1c_build(s, d + p, total, d + p + cab + lb, (int)obu_size);
+        if (type != 2) { GW_COPY(s->tu + o, d + p, total); o += total; }   // 2 = delimitador de tempo
         p += total;
     }
     return o;
 }
 
 // vpcC do VP9 (perfil 0, 8 bits, 4:2:0). O nivel sai do tamanho do quadro e da taxa.
-static void vpcc_monta(SinkMp4* s)
+static void vpcc_build(SinkMp4* s)
 {
-    long px = (long)s->vw * s->vh; int rapido = s->fps > 30;
-    int nivel = px <= 256L * 144 ? 10 : px <= 640L * 360 ? 21 : px <= 854L * 480 ? 30 : px <= 1280L * 720 ? 31
-              : px <= 1920L * 1080 ? (rapido ? 41 : 40) : (rapido ? 51 : 50);
-    s->xcfg[0] = 0; s->xcfg[1] = (uint8_t)nivel; s->xcfg[2] = 0x82;   // 8 bits | 4:2:0 | faixa limitada
+    long px = (long)s->vw * s->vh; int high_fps = s->fps > 30;
+    int level_value = px <= 256L * 144 ? 10 : px <= 640L * 360 ? 21 : px <= 854L * 480 ? 30 : px <= 1280L * 720 ? 31
+              : px <= 1920L * 1080 ? (high_fps ? 41 : 40) : (high_fps ? 51 : 50);
+    s->xcfg[0] = 0; s->xcfg[1] = (uint8_t)level_value; s->xcfg[2] = 0x82;   // 8 bits | 4:2:0 | faixa limitada
     s->xcfg[3] = 1; s->xcfg[4] = 1; s->xcfg[5] = 1;                   // BT.709
     s->xcfg[6] = 0; s->xcfg[7] = 0;                                   // sem dados de inicializacao
     s->xcfg_len = 8;
@@ -116,7 +117,7 @@ static void open_mux(SinkMp4* s)
     if (s->opened) return;
     if (s->kind == MP4_KIND_VP9 || s->kind == MP4_KIND_AV1)
     {
-        if (s->kind == MP4_KIND_VP9 && !s->xcfg_len) vpcc_monta(s);
+        if (s->kind == MP4_KIND_VP9 && !s->xcfg_len) vpcc_build(s);
         if (!s->xcfg_len) return;                           // AV1: espera o cabecalho de sequencia
         s->mux = mp4_open_kind(s->path, s->kind, s->vw, s->vh, s->xcfg, s->xcfg_len,
                                s->have_audio ? s->asc : 0, s->asc_len, s->a_rate, s->a_ch);
@@ -131,7 +132,8 @@ static void open_mux(SinkMp4* s)
                         s->have_audio ? s->asc : 0, s->asc_len, s->a_rate, s->a_ch);
     }
     s->opened = 1;
-    if (s->mux && s->a_ini_ok) mp4_set_audio_start(s->mux, s->a_ini_ms);
+    if (s->journal) { char j[1100]; snprintf(j, sizeof(j), "%s.journal", s->path); mp4_journal(s->mux, j); }
+    if (s->mux && s->a_start_ok) mp4_set_audio_start(s->mux, s->a_start_ms);
     for (int i = 0; s->mux && i < s->aqn; i++)   // drena o audio pendente
     {
         mp4_write_audio(s->mux, s->aq[i].dur_units, s->aq[i].data, s->aq[i].size);
@@ -179,7 +181,7 @@ static int smp4_write(MediaSink* k, int track, const GwPacket* pkt)
     if (track == s->vtrack && (s->kind == MP4_KIND_VP9 || s->kind == MP4_KIND_AV1))
     {
         const uint8_t* d = pkt->Data; int n = pkt->Size;
-        if (s->kind == MP4_KIND_AV1) n = av1_amostra(s, pkt->Data, pkt->Size, &d);
+        if (s->kind == MP4_KIND_AV1) n = av1_sample(s, pkt->Data, pkt->Size, &d);
         open_mux(s);
         if (s->opened && s->mux && n > 0) mp4_write_video2(s->mux, mt_to_ms(pkt->Pts), mt_to_ms(pkt->Dts), pkt->KeyFrame, d, n);
         return 0;
@@ -195,7 +197,7 @@ static int smp4_write(MediaSink* k, int track, const GwPacket* pkt)
     if (track == s->atrack && s->have_audio)
     {
         int dur = pkt->Dur > 0 ? (int)mt_to_scale(pkt->Dur, s->a_rate) : 1024;
-        if (!s->a_ini_ok) { s->a_ini_ok = 1; s->a_ini_ms = mt_to_ms(pkt->Pts); if (s->mux) mp4_set_audio_start(s->mux, s->a_ini_ms); }
+        if (!s->a_start_ok) { s->a_start_ok = 1; s->a_start_ms = mt_to_ms(pkt->Pts); if (s->mux) mp4_set_audio_start(s->mux, s->a_start_ms); }
         if (s->opened && s->mux) { mp4_write_audio(s->mux, dur, pkt->Data, pkt->Size); return 0; }
         // ainda sem mux: enfileira (copia)
         if (s->aqn == s->aqcap) { s->aqcap = s->aqcap ? s->aqcap * 2 : 64; s->aq = (AQItem*)GW_REALLOC(s->aq, s->aqcap * sizeof(AQItem)); }
@@ -228,11 +230,11 @@ static int smp4_close(MediaSink* k)
                 {
                     // Arquivo que nao se gravou inteiro nao fica como se fosse a saida (RELEASE.html, 2.1.4).
                     remove(s->path);
-                    gw_error(s->fb, "sink_mp4: falha ao gravar o arquivo (disco cheio ou erro de escrita); o arquivo foi descartado.");
+                    gw_error(s->fb, "sink_mp4: failed to write the file (disk full or write error); the file was discarded.");
                     k->Failed = 1; rc = -1;
                 }
             }
-            else { gw_error(s->fb, "sink_mp4: nenhum video codificado (avcC/hvcC ausente)."); rc = -1; }
+            else { gw_error(s->fb, "sink_mp4: no encoded video (missing avcC/hvcC)."); rc = -1; }
         }
         else if (s->mux) { mp4_close(s->mux); remove(s->path); }   // interrompido: fecha o arquivo (ficava aberto) e descarta a metade
         for (int i = 0; i < s->aqn; i++) GW_FREE(s->aq[i].data);
@@ -251,6 +253,7 @@ MediaSink* sink_mp4_open(const MediaProfile* profile, const char* base_dir, cons
     SinkMp4* s = (SinkMp4*)GW_CALLOC(1, sizeof(SinkMp4));
     if (!s) return 0;
     s->fb = fb;
+    s->journal = profile && profile->Journal;
     snprintf(s->rel, sizeof(s->rel), "output.mp4");
     snprintf(s->path, sizeof(s->path), "%s/output.mp4", base_dir ? base_dir : ".");
 

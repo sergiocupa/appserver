@@ -6,6 +6,7 @@
 //  misturado com as rotas HTTP; o comportamento e o mesmo.
 
 #include "frag_process.h"
+#include "frag_context_internal.h"   // o modo de corte e o prefixo moram no contexto (3.1)
 #include "media_source.h"   // source_file_open
 #include "mp4_timing.h"     // mp4_video_info / mp4_audio_info / lista de edicao
 #include "gw_path.h"
@@ -17,115 +18,112 @@
 #include <time.h>
 #endif
 
-static const char ERRO_FONTE[] = "Fonte nao encontrada. Refaca o upload.";
+static const char SOURCE_ERROR[] = "Source not found. Upload it again.";
 
 static MediaCodec codec_from_slug(const char* slug);
 
 // ---- configuracao ------------------------------------------------------------------------
 
-static GwCutMode g_cortado = GW_CUT_RECODE;
-static char      g_prefixo[128] = "/hls";
-
-static int modo_cortado(const char* modo, GwCutMode* out)
+static int parse_cut_mode(const char* mode, GwCutMode* out)
 {
-    if      (modo && strcmp(modo, "recode")  == 0) *out = GW_CUT_RECODE;
-    else if (modo && strcmp(modo, "smart")   == 0) *out = GW_CUT_SMART;
-    else if (modo && strcmp(modo, "copy")    == 0) *out = GW_CUT_COPY;
-    else if (modo && strcmp(modo, "showall") == 0) *out = GW_CUT_SHOW_ALL;
+    if      (mode && strcmp(mode, "recode")  == 0) *out = GW_CUT_RECODE;
+    else if (mode && strcmp(mode, "smart")   == 0) *out = GW_CUT_SMART;
+    else if (mode && strcmp(mode, "copy")    == 0) *out = GW_CUT_COPY;
+    else if (mode && strcmp(mode, "showall") == 0) *out = GW_CUT_SHOW_ALL;
     else return 0;
     return 1;
 }
 
-int frag_set_default_cut_mode(const char* modo) { return modo_cortado(modo, &g_cortado); }
+int frag_set_default_cut_mode_in(FragContext* ctx, const char* mode) { return parse_cut_mode(mode, &ctx->cut_mode); }
 
-void frag_set_public_prefix(const char* prefixo)
+void frag_set_public_prefix_in(FragContext* ctx, const char* prefix)
 {
-    snprintf(g_prefixo, sizeof(g_prefixo), "%s", prefixo ? prefixo : "");
-    size_t n = strlen(g_prefixo);
-    while (n > 0 && g_prefixo[n - 1] == '/') g_prefixo[--n] = '\0';   // a barra entra na montagem da URL
+    snprintf(ctx->prefix, sizeof(ctx->prefix), "%s", prefix ? prefix : "");
+    size_t n = strlen(ctx->prefix);
+    while (n > 0 && ctx->prefix[n - 1] == '/') ctx->prefix[--n] = '\0';   // a barra entra na montagem da URL
 }
 
-const char* frag_public_prefix(void) { return g_prefixo; }
+const char* frag_public_prefix_in(FragContext* ctx) { return ctx->prefix; }
 
 // ---- escada ------------------------------------------------------------------------------
 
 // Tabela do H.264 (bits/s), pelo lado MENOR do quadro: video em pe de 1080x1920 e "1080p", como
 // o 1920x1080 deitado. A banda e a de um quadro 16:9 dessa altura.
-#define ESCADA_N 8
-static const int   g_lado[ESCADA_N]  = { 2160, 1440, 1080, 720, 480, 360, 240, 144 };
-static const int   g_banda[ESCADA_N] = { 16000000, 8000000, 5000000, 3000000, 1400000, 800000, 500000, 300000 };
-static const char* g_nome[ESCADA_N]  = { "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p" };
+#define LADDER_N 8
+static const int   g_side[LADDER_N]  = { 2160, 1440, 1080, 720, 480, 360, 240, 144 };
+static const int   g_bandwidth[LADDER_N] = { 16000000, 8000000, 5000000, 3000000, 1400000, 800000, 500000, 300000 };
+static const char* g_label[LADDER_N]  = { "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p" };
 
 // Banda que cada codec precisa para a mesma qualidade, em fracao da do H.264. VP9 e AV1: 65%
 // (decisao de 2026-10-14). H.265 na SAIDA fica com a tabela do H.264 enquanto ninguem decide
 // outra coisa; como FONTE ele conta como os outros codecs novos (ver fator_fonte).
-static double fator_saida(MediaCodec c) { return (c == MEDIA_CODEC_VP9 || c == MEDIA_CODEC_AV1) ? 0.65 : 1.0; }
-static double fator_fonte(MediaCodec c) { return (c == MEDIA_CODEC_H265 || c == MEDIA_CODEC_VP9 || c == MEDIA_CODEC_AV1) ? 0.65 : 1.0; }
+static double output_factor(MediaCodec c) { return (c == MEDIA_CODEC_VP9 || c == MEDIA_CODEC_AV1) ? 0.65 : 1.0; }
+static double source_factor(MediaCodec c) { return (c == MEDIA_CODEC_H265 || c == MEDIA_CODEC_VP9 || c == MEDIA_CODEC_AV1) ? 0.65 : 1.0; }
 
 // Banda da tabela para um lado que nao e padrao: interpolada entre os dois degraus vizinhos pela
 // quantidade de pixels de um quadro 16:9, como a tabela (uma fonte 4:3 de 1200x900 fica com a
 // banda da 1600x900, senao a pista de 720p abaixo dela sairia da escada por nao economizar).
-static double banda_do_lado(int lado)
+static double bandwidth_for_side(int side)
 {
-    double px = (double)lado * lado;
-    for (int i = 0; i < ESCADA_N - 1; i++)
+    double px = (double)side * side;
+    for (int i = 0; i < LADDER_N - 1; i++)
     {
-        double pa = (double)g_lado[i] * g_lado[i], pb = (double)g_lado[i + 1] * g_lado[i + 1];
-        if (px >= pb) return g_banda[i + 1] + (px > pa ? 1.0 : (px - pb) / (pa - pb)) * (g_banda[i] - g_banda[i + 1]);
+        double pa = (double)g_side[i] * g_side[i], pb = (double)g_side[i + 1] * g_side[i + 1];
+        if (px >= pb) return g_bandwidth[i + 1] + (px > pa ? 1.0 : (px - pb) / (pa - pb)) * (g_bandwidth[i] - g_bandwidth[i + 1]);
     }
-    return g_banda[ESCADA_N - 1];
+    return g_bandwidth[LADDER_N - 1];
 }
 
-static int par(double v) { int n = (int)(v + 0.5); return n & 1 ? n + 1 : n; }
+static int make_even(double v) { int n = (int)(v + 0.5); return n & 1 ? n + 1 : n; }
 
-int frag_ladder_fonte(int source_width, int source_height, int source_video_bps, MediaCodec source_codec,
-                      MediaCodec saida, FragTrack* tracks, int max)
+int frag_ladder_source(int source_width, int source_height, int source_video_bps, MediaCodec source_codec,
+                      MediaCodec output_codec, FragTrack* tracks, int max)
 {
-    int count = 0, deitado = source_width >= source_height;
-    int lado = deitado ? source_height : source_width;   // lado menor da fonte
-    double fs = fator_saida(saida);
+    int count = 0, landscape = source_width >= source_height;
+    int side = landscape ? source_height : source_width;   // lado menor da fonte
+    double fs = output_factor(output_codec);
     // Teto: o bitrate da fonte convertido para o codec de saida. Fonte H.265 a 2 Mbps tem a
     // qualidade de um H.264 a ~3 Mbps; uma pista VP9 dela nao precisa passar de ~2 Mbps.
-    double teto = source_video_bps > 0 ? source_video_bps * fs / fator_fonte(source_codec) : 0;
+    double ceiling = source_video_bps > 0 ? source_video_bps * fs / source_factor(source_codec) : 0;
     if (!tracks || max <= 0 || source_width <= 0 || source_height <= 0) return 0;
 
     // Fonte de lado que nao e padrao, entre 144p e 2160p: a resolucao original no topo. Acima de
     // 2160p nao ha pista original (recodificar 8K nao esta no escopo): o topo e 2160p.
-    int padrao = 0, original = 0;
-    for (int i = 0; i < ESCADA_N; i++) if (g_lado[i] == lado) padrao = 1;
-    if (!padrao && lado > g_lado[ESCADA_N - 1] && lado < g_lado[0])
+    int default_index = 0, original = 0;
+    for (int i = 0; i < LADDER_N; i++) if (g_side[i] == side) default_index = 1;
+    if (!default_index && side > g_side[LADDER_N - 1] && side < g_side[0])
     {
         original = 1;
-        double b = banda_do_lado(lado) * fs;
-        if (teto > 0 && b > teto) b = teto;
+        double b = bandwidth_for_side(side) * fs;
+        if (ceiling > 0 && b > ceiling) b = ceiling;
         tracks[count].Width = source_width & ~1; tracks[count].Height = source_height & ~1;
         tracks[count].Bandwidth = (int)(b + 0.5); tracks[count].Name = "original";
         count++;
     }
 
-    for (int i = 0; i < ESCADA_N && count < max; i++)
+    for (int i = 0; i < LADDER_N && count < max; i++)
     {
-        if (g_lado[i] > lado) continue;                      // ninguem amplia
+        if (g_side[i] > side) continue;                      // ninguem amplia
         // Logo abaixo da original e quase do mesmo tamanho (ex.: 720p sob uma fonte de 800): a
         // original ja cobre essa resolucao.
-        if (count == 1 && original && g_lado[i] > lado * 0.85) continue;
-        double b = g_banda[i] * fs;
-        if (teto > 0 && b > teto) b = teto;
+        if (count == 1 && original && g_side[i] > side * 0.85) continue;
+        double b = g_bandwidth[i] * fs;
+        if (ceiling > 0 && b > ceiling) b = ceiling;
         // Cada pista pede no maximo 85% da de cima. Com o teto, as de cima ficam todas com a banda
         // da fonte; tira-las abriria um buraco (fonte 1080p de 1,5 Mbps ia de 1080p direto para
         // 360p, e quem tem 1,2 Mbps caia para 360p). Assim a escada desce em degraus de 15%.
         if (count > 0) { int lim = (int)((long long)tracks[count - 1].Bandwidth * 85 / 100); if (b > lim) b = lim; }
-        int outro = par((double)(deitado ? source_width : source_height) * g_lado[i] / lado);
-        tracks[count].Width  = deitado ? outro : g_lado[i];
-        tracks[count].Height = deitado ? g_lado[i] : outro;
+        int other_side = make_even((double)(landscape ? source_width : source_height) * g_side[i] / side);
+        tracks[count].Width  = landscape ? other_side : g_side[i];
+        tracks[count].Height = landscape ? g_side[i] : other_side;
         tracks[count].Bandwidth = (int)(b + 0.5);
-        tracks[count].Name = g_nome[i];
+        tracks[count].Name = g_label[i];
         count++;
     }
     if (count == 0)
     {
         double b = 600000 * fs;
-        if (teto > 0 && b > teto) b = teto;
+        if (ceiling > 0 && b > ceiling) b = ceiling;
         tracks[0].Height = source_height & ~1;
         tracks[0].Width = source_width & ~1;
         tracks[0].Bandwidth = (int)(b + 0.5);
@@ -137,7 +135,121 @@ int frag_ladder_fonte(int source_width, int source_height, int source_video_bps,
 
 int frag_ladder(int source_width, int source_height, FragTrack* tracks, int max)
 {
-    return frag_ladder_fonte(source_width, source_height, 0, MEDIA_CODEC_H264, MEDIA_CODEC_H264, tracks, max);
+    return frag_ladder_source(source_width, source_height, 0, MEDIA_CODEC_H264, MEDIA_CODEC_H264, tracks, max);
+}
+
+// ---- a fonte: MP4 ou WebM ------------------------------------------------------------------
+//
+// O upload grava qualquer arquivo como source.mp4 (o nome fixo da sessao) e a leitura escolhe o
+// demux pelo CONTEUDO (source_file_open). Os metadados, porem, eram lidos so pelo parse de MP4:
+// um WebM enviado (o que o MediaRecorder do navegador grava) nao gerava plano e nem chegava ao
+// demux de WebM (pendencia 3.3, 16/11). Fonte que nao e MP4 e lida pelo demux: as faixas pelo
+// Info, a duracao e os bitrates por uma passada nos pacotes (sem decodificar). Arquivo sem
+// nenhum quadro de video, ou com erro de leitura no meio, e recusado.
+
+typedef struct
+{
+    int    mp4;                                 // 1 = os metadados sairam do parse de MP4
+    int    w, h; double fps, dur;
+    char   vcodec[16]; int vbps;
+    char   acodec[16]; int arate, ach, abps;
+}
+SourceInfo;
+
+static const char* slug_of(MediaCodec c)
+{
+    switch (c)
+    {
+        case MEDIA_CODEC_H264: return "h264";
+        case MEDIA_CODEC_H265: return "hevc";
+        case MEDIA_CODEC_VP8:  return "vp8";
+        case MEDIA_CODEC_VP9:  return "vp9";
+        case MEDIA_CODEC_AV1:  return "av1";
+        case MEDIA_CODEC_AAC:  return "aac";
+        case MEDIA_CODEC_OPUS: return "opus";
+        default:               return "";
+    }
+}
+
+static int source_by_demux(const char* path, SourceInfo* fi)
+{
+    MediaSource* src = source_file_open(path);
+    if (!src) return 0;
+    MediaStreamInfo st[8]; int n = 0, vi = -1, ai = -1;
+    memset(st, 0, sizeof(st));
+    if (src->Info(src, st, 8, &n) < 0 || n < 0) n = 0;
+    for (int i = 0; i < n; i++)
+    {
+        if (st[i].Type == MSTREAM_VIDEO && vi < 0) vi = i;
+        if (st[i].Type == MSTREAM_AUDIO && ai < 0) ai = i;
+    }
+    if (vi < 0 || st[vi].Raw) { src->Close(src); return 0; }
+    fi->w = st[vi].Width; fi->h = st[vi].Height; fi->fps = st[vi].Fps;
+    snprintf(fi->vcodec, sizeof(fi->vcodec), "%s", slug_of(st[vi].Codec));
+    if (ai >= 0)
+    {
+        const char* a = slug_of(st[ai].Codec);
+        snprintf(fi->acodec, sizeof(fi->acodec), "%s", a[0] ? a : "unknown");
+        fi->arate = st[ai].SampleRate; fi->ach = st[ai].Channels;
+    }
+
+    GwPacket pkt; int rr; long long vbytes = 0, abytes = 0; int frame_count = 0;
+    mtime_us vini = MTIME_NONE, vmax = 0, v_end_us = 0, a_start_us = MTIME_NONE, a_end_us = 0;
+    while ((rr = src->Read(src, &pkt)) == 1)
+    {
+        mtime_us end = pkt.Pts + (pkt.Dur > 0 ? pkt.Dur : 0);
+        if (pkt.Stream == vi)
+        {
+            vbytes += pkt.Size; frame_count++;
+            if (vini == MTIME_NONE || pkt.Pts < vini) vini = pkt.Pts;
+            if (pkt.Pts > vmax) vmax = pkt.Pts;
+            if (end > v_end_us) v_end_us = end;
+        }
+        else if (pkt.Stream == ai)
+        {
+            abytes += pkt.Size;
+            if (a_start_us == MTIME_NONE || pkt.Pts < a_start_us) a_start_us = pkt.Pts;
+            if (end > a_end_us) a_end_us = end;
+        }
+    }
+    src->Close(src);
+    if (rr < 0 || frame_count == 0 || vini == MTIME_NONE) return 0;
+    // Quadros sem duracao no arquivo (SimpleBlock): o ultimo vale um intervalo medio.
+    double vdur;
+    if (v_end_us > vmax)       vdur = (double)(v_end_us - vini) / 1e6;
+    else if (frame_count > 1)  vdur = (double)(vmax - vini) / 1e6 * frame_count / (frame_count - 1);
+    else                   vdur = fi->fps > 0 ? 1.0 / fi->fps : 1.0 / 30;
+    if (vdur <= 0.0) return 0;
+    // A taxa medida vale mais que a declarada: sem DefaultDuration (o MediaRecorder nao grava) o
+    // demux declara 30 qps, um palpite.
+    if (frame_count > 1 && vmax > vini) fi->fps = (double)(frame_count - 1) * 1e6 / (double)(vmax - vini);
+    else if (fi->fps <= 0.0) fi->fps = frame_count / vdur;
+    fi->dur = vdur;
+    fi->vbps = (int)(vbytes * 8 / vdur);
+    if (ai >= 0 && a_start_us != MTIME_NONE && a_end_us > a_start_us) fi->abps = (int)(abytes * 8 / ((double)(a_end_us - a_start_us) / 1e6));
+    return fi->w > 0 && fi->h > 0;
+}
+
+// 1 = ha video legivel. Nao confere o arquivo inteiro (isso e do plano).
+static int source_info(const char* path, SourceInfo* fi)
+{
+    memset(fi, 0, sizeof(*fi));
+    if (!path || !*path) return 0;
+    char vc[8] = { 0 };
+    mp4_video_info(path, &fi->w, &fi->h, &fi->fps, vc, &fi->dur);
+    if (fi->w > 0 && fi->h > 0 && fi->dur > 0.0)
+    {
+        char ac[8] = { 0 };
+        fi->mp4 = 1;
+        snprintf(fi->vcodec, sizeof(fi->vcodec), "%s", vc);
+        fi->vbps = mp4_video_bitrate(path);
+        mp4_audio_info(path, ac, &fi->arate, &fi->ach);
+        snprintf(fi->acodec, sizeof(fi->acodec), "%s", ac);
+        if (ac[0]) fi->abps = mp4_audio_bitrate(path);
+        return 1;
+    }
+    memset(fi, 0, sizeof(*fi));
+    return source_by_demux(path, fi);
 }
 
 // ---- plano -------------------------------------------------------------------------------
@@ -148,6 +260,21 @@ int frag_plan(const char* source_path, FragPlan* p)
     memset(p, 0, sizeof(*p));
     p->SegmentSeconds = FRAG_HLS_SEGMENT_SECONDS;
     if (!source_path || !*source_path) return 0;
+
+    SourceInfo fi;
+    if (!source_info(source_path, &fi)) return 0;
+    if (!fi.mp4)
+    {
+        // WebM/Matroska: o que o demux leu. Sem lista de edicao nem tabela de amostras.
+        p->Width = fi.w; p->Height = fi.h; p->Fps = fi.fps; p->Duration = fi.dur;
+        snprintf(p->VideoCodec, sizeof(p->VideoCodec), "%s", fi.vcodec);
+        snprintf(p->AudioCodec, sizeof(p->AudioCodec), "%s", fi.acodec);
+        p->AudioSampleRate = fi.arate; p->AudioChannels = fi.ach; p->AudioBitrate = fi.abps;
+        p->VideoBitrate = fi.vbps;
+        p->TrackCount = frag_ladder_source(p->Width, p->Height, p->VideoBitrate, codec_from_slug(p->VideoCodec),
+                                          MEDIA_CODEC_H264, p->Tracks, FRAG_MAX_TRACKS);
+        return 1;
+    }
 
     // Metadados por parse EMBUTIDO do MP4 (sem ffprobe).
     mp4_video_info(source_path, &p->Width, &p->Height, &p->Fps, p->VideoCodec, &p->Duration);
@@ -160,7 +287,7 @@ int frag_plan(const char* source_path, FragPlan* p)
     if (p->AudioCodec[0]) p->AudioBitrate = mp4_audio_bitrate(source_path);
     // A escada do plano e a do HLS (H.264), com o teto no bitrate da fonte: e a que o preparo usa.
     p->VideoBitrate = mp4_video_bitrate(source_path);
-    p->TrackCount = frag_ladder_fonte(p->Width, p->Height, p->VideoBitrate, codec_from_slug(p->VideoCodec),
+    p->TrackCount = frag_ladder_source(p->Width, p->Height, p->VideoBitrate, codec_from_slug(p->VideoCodec),
                                       MEDIA_CODEC_H264, p->Tracks, FRAG_MAX_TRACKS);
 
     // Arquivo recortado sem recodificar: quanto do comeco a lista de edicao esconde. Quem
@@ -181,7 +308,7 @@ int frag_plan(const char* source_path, FragPlan* p)
 
 // ---- perfil de saida -----------------------------------------------------------------------
 
-static int igual_sem_caso(const char* a, const char* b)
+static int equal_no_case(const char* a, const char* b)
 {
     for (;; a++, b++)
     {
@@ -196,33 +323,32 @@ static int igual_sem_caso(const char* a, const char* b)
 static MediaCodec codec_from_slug(const char* slug)
 {
     if (!slug || !*slug) return MEDIA_CODEC_NONE;
-    if (igual_sem_caso(slug, "h264") || igual_sem_caso(slug, "avc"))  return MEDIA_CODEC_H264;
-    if (igual_sem_caso(slug, "h265") || igual_sem_caso(slug, "hevc")) return MEDIA_CODEC_H265;
-    if (igual_sem_caso(slug, "vp9"))  return MEDIA_CODEC_VP9;
-    if (igual_sem_caso(slug, "av1"))  return MEDIA_CODEC_AV1;
+    if (equal_no_case(slug, "h264") || equal_no_case(slug, "avc"))  return MEDIA_CODEC_H264;
+    if (equal_no_case(slug, "h265") || equal_no_case(slug, "hevc")) return MEDIA_CODEC_H265;
+    if (equal_no_case(slug, "vp8"))  return MEDIA_CODEC_VP8;
+    if (equal_no_case(slug, "vp9"))  return MEDIA_CODEC_VP9;
+    if (equal_no_case(slug, "av1"))  return MEDIA_CODEC_AV1;
     return MEDIA_CODEC_NONE;
 }
 
-// Modo de arquivo cortado do perfil: o da sessao (escolhido na tela) vale mais que o do servidor.
-static void aplica_modo_cortado(const char* session_id, MediaProfile* profile)
+// Modo de arquivo cortado: o da sessao (escolhido na tela) vale mais que o do servidor.
+static GwCutMode session_cut_mode(FragContext* ctx, const char* session_id)
 {
-    char modo[16] = { 0 };
-    profile->CutFileMode = g_cortado;
-    if (frag_session_get_cut_mode(session_id, modo, sizeof(modo)) && modo[0]) modo_cortado(modo, &profile->CutFileMode);
+    char mode[16] = { 0 };
+    GwCutMode m = ctx->cut_mode;
+    if (frag_session_get_cut_mode_in(ctx, session_id, mode, sizeof(mode)) && mode[0]) parse_cut_mode(mode, &m);
+    return m;
 }
 
 // Aplica no perfil o que a UI gravou em "output" da sessao. Campo em branco/zero fica
 // como esta: o gateway trata 0/NONE como "herda da entrada" e, se NADA mudar, faz bypass.
 // O codec so e sobrescrito quando o container aceita (WebM nao carrega H.26x).
-static void apply_session_output(const char* session_id, MediaProfile* profile)
+static void apply_output(const FragWork* k, MediaProfile* profile)
 {
-    char codec[32] = { 0 };
-    int  w = 0, h = 0, bitrate = 0;
-    double fps = 0.0;
+    int    w = k->Width, h = k->Height, bitrate = k->Bitrate;
+    double fps = k->Fps;
 
-    if (!frag_session_get_output(session_id, codec, sizeof(codec), &w, &h, &fps, &bitrate)) return;
-
-    MediaCodec chosen = codec_from_slug(codec);
+    MediaCodec chosen = codec_from_slug(k->WantCodec);
     if (chosen != MEDIA_CODEC_NONE)
     {
         int webm = (profile->Container == CONT_DASH_WEBM);
@@ -246,7 +372,7 @@ static void apply_session_output(const char* session_id, MediaProfile* profile)
 
 // ---- eventos: do gateway para quem pediu, com o contexto da execucao ----------------------
 
-static unsigned long long agora_ms(void)
+static unsigned long long now_ms(void)
 {
 #ifdef _WIN32
     return (unsigned long long)GetTickCount64();
@@ -261,10 +387,11 @@ typedef struct
     FragRun            run;
     FragEventFn        fn;
     void*              user;
+    FragContext*      ctx;           // a biblioteca desta execucao (o callback do gateway le daqui)
     unsigned long long start_ms;      // tick no START; a duracao sai no DONE
     char               url[400];
     char               dash[400];
-    char               aviso[220];    // aviso que sai logo depois do GW_EV_START (audio que nao e AAC)
+    char               codec[16];
     FragSessionResult  result;
     GwEvent            done;
     int                has_done, has_error;
@@ -274,20 +401,20 @@ Exec;
 
 // O gateway terminou os arquivos. Monta o candidato, mas o DONE so chega ao chamador
 // depois de fechar a fonte e persistir resultado + formatos + estado em uma transacao.
-static void prepara_resultado(Exec* x, const GwEvent* ev)
+static void prepare_result(FragContext* ctx, Exec* x, const GwEvent* ev)
 {
     const char* id  = x->run.SessionId;
     FragOutput  out = x->run.Output;
     char dir[768], arq[900];
 
-    x->run.Elapsed = x->start_ms ? (double)(agora_ms() - x->start_ms) / 1000.0 : 0.0;
+    x->run.Elapsed = x->start_ms ? (double)(now_ms() - x->start_ms) / 1000.0 : 0.0;
 
     // O sink do HLS grava tambem um manifesto DASH (master.mpd) sobre os mesmos segmentos.
     x->dash[0] = '\0';
-    if (out == FRAG_OUT_HLS && frag_session_dir(id, dir, sizeof(dir)))
+    if (out == FRAG_OUT_HLS && frag_session_dir_in(ctx, id, dir, sizeof(dir)))
     {
         gw_path_join(arq, sizeof(arq), dir, "master.mpd");
-        if (gw_file_exists(arq)) snprintf(x->dash, sizeof(x->dash), "%s/%s/master.mpd", g_prefixo, id);
+        if (gw_file_exists(arq)) snprintf(x->dash, sizeof(x->dash), "%s/%s/master.mpd", ctx->prefix, id);
         // Copia de arquivo cortado: o HLS manda comecar depois do trecho escondido com
         // EXT-X-START. O DASH nao tem equivalente no manifesto (o deslocamento de
         // apresentacao faz o navegador descartar ate o quadro-chave seguinte -- medido:
@@ -295,22 +422,22 @@ static void prepara_resultado(Exec* x, const GwEvent* ev)
         // ancora de MPD (#t=segundos), que o dash.js respeita.
         if (x->dash[0])
         {
-            char linha[256]; double ini = 0.0;
+            char line[256]; double start_offset_s = 0.0;
             gw_path_join(arq, sizeof(arq), dir, "master.m3u8");
             FILE* fh = gw_fopen_rb(arq);
             if (fh)
             {
-                while (fgets(linha, sizeof(linha), fh))
-                    if (strncmp(linha, "#EXT-X-START:TIME-OFFSET=", 25) == 0) { ini = atof(linha + 25); break; }
+                while (fgets(line, sizeof(line), fh))
+                    if (strncmp(line, "#EXT-X-START:TIME-OFFSET=", 25) == 0) { start_offset_s = atof(line + 25); break; }
                 fclose(fh);
             }
-            if (ini > 0.0) { size_t L = strlen(x->dash); snprintf(x->dash + L, sizeof(x->dash) - L, "#t=%.3f", ini); }
+            if (start_offset_s > 0.0) { size_t L = strlen(x->dash); snprintf(x->dash + L, sizeof(x->dash) - L, "#t=%.3f", start_offset_s); }
         }
     }
 
-    const char* nome = ev->Playlist ? ev->Playlist
+    const char* name = ev->Playlist ? ev->Playlist
                      : (out == FRAG_OUT_DASH ? "manifest.mpd" : (out == FRAG_OUT_HLS ? "master.m3u8" : "output.mp4"));
-    snprintf(x->url, sizeof(x->url), "%s/%s/%s", g_prefixo, id, nome);
+    snprintf(x->url, sizeof(x->url), "%s/%s/%s", ctx->prefix, id, name);
     x->run.Url = x->url; x->run.DashUrl = x->dash;
 
     x->result.Protocol = out == FRAG_OUT_DASH ? "dash" : (out == FRAG_OUT_HLS ? "hls" : "mp4");
@@ -329,10 +456,11 @@ static void prepara_resultado(Exec* x, const GwEvent* ev)
 
 }
 
-static void ao_evento(void* user, const GwEvent* ev)
+static void on_event(void* user, const GwEvent* ev)
 {
     Exec* x = (Exec*)user;
-    if (ev->Kind == GW_EV_START) x->start_ms = agora_ms();   // inicia o cronometro
+    FragContext* ctx = x->ctx;
+    if (ev->Kind == GW_EV_START) { if (!x->start_ms) x->start_ms = now_ms(); }   // inicia o cronometro
     else if (ev->Kind == GW_EV_DONE)
     {
         x->has_done = 1; x->done = *ev;
@@ -342,102 +470,44 @@ static void ao_evento(void* user, const GwEvent* ev)
         snprintf(x->done_message, sizeof(x->done_message), "%s", ev->Message ? ev->Message : "");
         x->done.Playlist = ev->Playlist ? x->done_playlist : 0;
         x->done.Name = ev->Name ? x->done_name : 0; x->done.Message = ev->Message ? x->done_message : 0;
-        prepara_resultado(x, ev);
+        prepare_result(ctx, x, ev);
         return;
     }
     if (ev->Kind == GW_EV_ERROR) x->has_error = 1;
     if (x->fn) x->fn(x->user, &x->run, ev);
-    if (ev->Kind == GW_EV_START && x->aviso[0])
-    {
-        GwEvent w; memset(&w, 0, sizeof(w)); w.Kind = GW_EV_WARNING; w.Message = x->aviso;
-        if (x->fn) x->fn(x->user, &x->run, &w);
-        x->aviso[0] = 0;
-    }
+}
+
+static void on_info(void* user, const FragWorkInfo* info)
+{
+    Exec* x = (Exec*)user;
+    x->run.Duration = info->Duration;
+    x->run.SegmentMs = info->SegmentMs;
+    if (info->Codec[0]) { snprintf(x->codec, sizeof(x->codec), "%s", info->Codec); x->run.Codec = x->codec; }
 }
 
 // Escada de audio no perfil (gw_audio.h). Audio que nao e AAC: a fonte nem o entrega ao gateway
 // (so o AAC e lido), entao o aviso sai daqui, de quem conhece o arquivo, e o preparo segue sem
 // audio (decisao do dono do projeto, 2026-10-14). Antes o video saia mudo, calado.
-static void escada_de_audio(const char* fonte, MediaProfile* profile, Exec* x)
+// Opus (WebM enviado) e convertido para AAC pelo gw_audio (pendencia 3.3).
+static void audio_ladder(const SourceInfo* fi, MediaProfile* profile, char* warning, size_t cap)
 {
-    char ac[8] = { 0 }; int taxa = 0, canais = 0;
-    profile->AudioMainBps = FRAG_AUDIO_BPS; profile->AudioLowBps = FRAG_AUDIO_BAIXO_BPS; profile->AudioLowSide = FRAG_AUDIO_BAIXO_LADO;
-    profile->AudioSourceBps = mp4_audio_bitrate(fonte);
-    if (mp4_audio_info(fonte, ac, &taxa, &canais) >= 0 && ac[0] && strcmp(ac, "aac") != 0)
-        snprintf(x->aviso, sizeof(x->aviso), "O audio da fonte esta em %s, que o preparo nao converte: o video sai sem audio.", ac);
+    profile->AudioMainBps = FRAG_AUDIO_BPS; profile->AudioLowBps = FRAG_AUDIO_LOW_BPS; profile->AudioLowSide = FRAG_AUDIO_LOW_SIDE;
+    profile->AudioSourceBps = fi->abps;
+    if (fi->acodec[0] && strcmp(fi->acodec, "aac") != 0 && strcmp(fi->acodec, "opus") != 0)
+        snprintf(warning, cap, "The source audio is %s, which the preparation does not convert: no audio output.", fi->acodec);
 }
 
 // ---- execucao ----------------------------------------------------------------------------
 
-// Roda o gateway sob o registro de jobs da sessao: o id fica associado a um GwControl,
-// entao frag_session_cancel(id) interrompe de forma cooperativa e a saida NAO e
-// publicada. Sem isso, quem pediu ir embora nao parava nada -- o processamento
-// seguia ate o fim gravando numa sessao que o usuario ja tinha abandonado.
-// Assume a posse de 'src': fecha a fonte AQUI, antes de encerrar o job. O balanco de
-// memoria da sessao e medido no job_end, e a fonte MP4 segura o indice de frames e os
-// buffers de leitura -- medir antes de fecha-la contabilizava esses blocos como se
-// fossem sobra da sessao. Tambem garante que a fonte fecha em todos os caminhos.
-static int run_gateway_session(const char* session_id, MediaSource* src, const MediaProfile* profile,
-                               const char* base_dir, const GwFeedback* fb)
-{
-    Exec* x = (Exec*)fb->User;
-    GwControl* ctl = frag_session_job_begin(session_id);
-    if (!ctl)
-    {
-        gw_error(fb, frag_session_running(session_id)
-                     ? "ja existe uma fragmentacao em andamento nesta pasta"
-                     : "nao foi possivel salvar o inicio do preparo ou nao ha vaga; verifique o armazenamento e tente novamente");
-        src->Close(src);
-        return -1;
-    }
-
-    int rc = gateway_run(src, profile, base_dir, fb, ctl);
-    src->Close(src); // posse da fonte termina AQUI, em qualquer retorno do gateway
-    int cancelled = ctl->Stop;
-    if (rc == 0 && !x->has_done)
-    {
-        rc = FRAG_ERR_PERSISTENCE;
-        gw_error(fb, "o preparo terminou sem confirmar a publicacao da saida");
-    }
-    // Cancelamento depois da publicacao chegou tarde: o resultado ja esta completo.
-    FragState state = rc == 0 ? FRAG_DONE : (cancelled ? FRAG_CANCELLED : FRAG_ERROR);
-    const char* message = rc == 0 ? "" : cancelled == 2 ? "cancelada: o servidor foi encerrado no meio do preparo"
-                         : cancelled ? "cancelada pelo usuario" : "falha na preparacao";
-    int saved = frag_session_job_finish(session_id, state, message, rc == 0 ? &x->result : 0);
-    if (!saved)
-    {
-        x->run.Url = ""; x->run.DashUrl = "";
-        if (!x->has_error) gw_error(fb, "a saida foi preservada, mas nao foi possivel salvar o estado final; verifique o armazenamento e tente novamente");
-        return FRAG_ERR_PERSISTENCE;
-    }
-    if (rc == 0 && x->fn) x->fn(x->user, &x->run, &x->done);
-    return rc;
-}
-
-// Pasta e fonte da sessao. 0 = nome de sessao que nao serve de pasta.
-static int caminhos(const char* session_id, char* base, size_t base_size, char* fonte, size_t fonte_size)
-{
-    return frag_session_dir(session_id, base, base_size) && frag_session_source_path(session_id, fonte, fonte_size);
-}
-
-static void exec_init(Exec* x, const char* session_id, FragOutput out, FragEventFn fn, void* user)
-{
-    memset(x, 0, sizeof(*x));
-    x->fn = fn; x->user = user;
-    x->run.SessionId = session_id ? session_id : "";
-    x->run.Output = out;
-    x->run.Codec = ""; x->run.Ext = ""; x->run.Url = ""; x->run.DashUrl = "";
-}
-
 // Escada da fonte no formato que o perfil do gateway espera, no codec que o perfil ja tem.
-// Chamada DEPOIS de apply_session_output: a sessao pode ter trocado o codec (a banda muda) ou
+// Chamada DEPOIS de apply_output: a sessao pode ter trocado o codec (a banda muda) ou
 // escolhido a resolucao a mao (pista unica, sem escada).
-static void escada_do_perfil(const char* fonte, int sw, int sh, const char* src_codec, MediaProfile* profile, PipeTrack* pts)
+static void profile_ladder(const SourceInfo* fi, MediaProfile* profile, PipeTrack* pts)
 {
     FragTrack tracks[FRAG_MAX_TRACKS];
     memset(pts, 0, sizeof(PipeTrack) * FRAG_MAX_TRACKS);
     if (profile->Width > 0 && profile->Height > 0) { profile->Renditions = 0; profile->RenditionCount = 0; return; }
-    int n = frag_ladder_fonte(sw, sh, mp4_video_bitrate(fonte), codec_from_slug(src_codec), profile->VideoCodec, tracks, FRAG_MAX_TRACKS);
+    int n = frag_ladder_source(fi->w, fi->h, fi->vbps, codec_from_slug(fi->vcodec), profile->VideoCodec, tracks, FRAG_MAX_TRACKS);
     for (int i = 0; i < n; i++)
     {
         pts[i].Width = tracks[i].Width; pts[i].Height = tracks[i].Height;
@@ -446,96 +516,173 @@ static void escada_do_perfil(const char* fonte, int sw, int sh, const char* src_
     profile->Renditions = pts; profile->RenditionCount = n;
 }
 
-// HLS (H.264 multi-resolucao): source_mp4 -> decode/scale/encode -> sink_hls.
+// Repassa os eventos do gateway e solta o aviso do audio logo depois do GW_EV_START.
+typedef struct { const GwFeedback* fb; char warning[220]; } WorkEvents;
+static void work_event(void* user, const GwEvent* ev)
+{
+    WorkEvents* w = (WorkEvents*)user;
+    gw_emit(w->fb, ev);
+    if (ev->Kind == GW_EV_START && w->warning[0]) { gw_warning(w->fb, w->warning); w->warning[0] = 0; }
+}
+
+// A parte que toca o arquivo: nao conhece sessao nem session.json, por isso pode rodar noutro
+// processo (FragRunner).
+int frag_work_run(const FragWork* k, FragWorkInfoFn info, void* info_user, const GwFeedback* fb, GwControl* ctl)
+{
+    SourceInfo fi;
+    if (!source_info(k->Source, &fi)) { gw_error(fb, SOURCE_ERROR); return -1; }
+
+    PipeTrack pts[FRAG_MAX_TRACKS];
+    WorkEvents ev; memset(&ev, 0, sizeof(ev)); ev.fb = fb;
+    GwFeedback out = { work_event, &ev };
+    FragWorkInfo wi; memset(&wi, 0, sizeof(wi));
+    MediaProfile profile; memset(&profile, 0, sizeof(profile));
+    profile.Mode = GW_VOD;
+    profile.CutFileMode = (GwCutMode)k->CutMode;
+    if (k->Output == FRAG_OUT_HLS)
+    {
+        // H.264 multi-resolucao: source_mp4 -> decode/scale/encode -> sink_hls.
+        profile.Container = CONT_HLS_FMP4; profile.VideoCodec = MEDIA_CODEC_H264; profile.AudioCodec = MEDIA_CODEC_AAC;
+        profile.SegmentMs = FRAG_HLS_SEGMENT_SECONDS * 1000;
+    }
+    else if (k->Output == FRAG_OUT_DASH)
+    {
+        // VP9/AV1 em WebM, com o AAC da fonte numa faixa fMP4 propria.
+        profile.Container = CONT_DASH_WEBM; profile.VideoCodec = codec_from_slug(k->Codec); profile.AudioCodec = MEDIA_CODEC_OPUS;
+        profile.SegmentMs = 2000;
+    }
+    else
+    {
+        // Arquivo unico. VP9/AV1 tambem vao em MP4, com o AAC original: no WebM o audio teria de virar
+        // Opus, e sem decoder de AAC o arquivo saia mudo.
+        profile.Container = CONT_MP4_FILE; profile.VideoCodec = codec_from_slug(k->Codec); profile.AudioCodec = MEDIA_CODEC_AAC;
+        profile.SegmentMs = 2000;
+    }
+    if (k->Output != FRAG_OUT_FILE) audio_ladder(&fi, &profile, ev.warning, sizeof(ev.warning));
+    apply_output(k, &profile);
+    if (k->Output != FRAG_OUT_FILE)
+    {
+        profile_ladder(&fi, &profile, pts);
+        wi.Duration = fi.dur; wi.SegmentMs = profile.SegmentMs;
+    }
+    if (k->Output == FRAG_OUT_DASH)   // a saida escolhida na sessao pode ter trocado o codec
+        snprintf(wi.Codec, sizeof(wi.Codec), "%s", profile.VideoCodec == MEDIA_CODEC_AV1 ? "av1" : "vp9");
+    if (info) info(info_user, &wi);
+
+    MediaSource* src = source_file_open(k->Source);
+    if (!src) { gw_error(fb, SOURCE_ERROR); return -1; }
+    int rc = gateway_run(src, &profile, k->Base, &out, ctl);
+    src->Close(src);
+    return rc;
+}
+
+// Roda o trabalho sob o registro de jobs da sessao: o id fica associado a um GwControl,
+// entao frag_session_cancel(id) interrompe de forma cooperativa e a saida NAO e
+// publicada. Sem isso, quem pediu ir embora nao parava nada -- o processamento
+// seguia ate o fim gravando numa sessao que o usuario ja tinha abandonado.
+// O balanco de memoria e medido no job_end, com a fonte ja fechada pelo frag_work_run.
+static int run_session(FragContext* ctx, const char* session_id, FragOutput output, const char* codec, FragEventFn fn, void* user)
+{
+    Exec x; memset(&x, 0, sizeof(x));
+    x.fn = fn; x.user = user; x.ctx = ctx;
+    x.run.SessionId = session_id ? session_id : "";
+    x.run.Output = output;
+    x.run.Codec = codec; x.run.Ext = output == FRAG_OUT_FILE ? "mp4" : ""; x.run.Url = ""; x.run.DashUrl = "";
+    GwFeedback fb = { on_event, &x };
+
+    FragWork k; memset(&k, 0, sizeof(k));
+    k.Output = output;
+    snprintf(k.Codec, sizeof(k.Codec), "%s", codec);
+    if (!frag_session_dir_in(ctx, session_id, k.Base, sizeof(k.Base)) || !frag_session_source_path_in(ctx, session_id, k.Source, sizeof(k.Source))
+        || !gw_file_exists(k.Source)) { gw_error(&fb, SOURCE_ERROR); return -1; }
+    if (output == FRAG_OUT_FILE && strcmp(codec, "h264") && strcmp(codec, "h265") && strcmp(codec, "vp9") && strcmp(codec, "av1"))
+    { gw_error(&fb, "Unknown codec (use h264/h265/vp9/av1)."); return -1; }
+    k.CutMode = session_cut_mode(ctx, session_id);
+    frag_session_get_output_in(ctx, session_id, k.WantCodec, sizeof(k.WantCodec), &k.Width, &k.Height, &k.Fps, &k.Bitrate);
+
+    GwControl* ctl = frag_session_job_begin_in(ctx, session_id);
+    if (!ctl)
+    {
+        gw_error(&fb, frag_session_running_in(ctx, session_id)
+                     ? "a fragmentation is already running in this folder"
+                     : "could not save the preparation start or no slot is free; check the storage and try again");
+        return -1;
+    }
+
+    FragWorkMemory mem; memset(&mem, 0, sizeof(mem));
+    int rc = ctx->runner ? ctx->runner(ctx->runner_user, session_id, &k, on_info, &x, &fb, ctl, &mem)
+                         : frag_work_run(&k, on_info, &x, &fb, ctl);
+    if (mem.Valid) frag_session_job_memory_in(ctx, session_id, &mem);
+    int cancelled = ctl->Stop;
+    if (rc == 0 && !x.has_done)
+    {
+        rc = FRAG_ERR_PERSISTENCE;
+        gw_error(&fb, "the preparation ended without confirming publication");
+    }
+    // Cancelamento depois da publicacao chegou tarde: o resultado ja esta completo.
+    FragState state = rc == 0 ? FRAG_DONE : (cancelled ? FRAG_CANCELLED : FRAG_ERROR);
+    const char* message = rc == 0 ? "" : cancelled == 2 ? "cancelled: the server shut down during preparation"
+                         : cancelled ? "cancelled by the user"
+                         : rc == FRAG_ERR_CRASHED ? "the file made the processing fail" : "preparation failed";
+    int saved = frag_session_job_finish_in(ctx, session_id, state, message, rc == 0 ? &x.result : 0);
+    if (!saved)
+    {
+        x.run.Url = ""; x.run.DashUrl = "";
+        if (!x.has_error) gw_error(&fb, "the output was preserved, but the final state could not be saved; check the storage and try again");
+        return FRAG_ERR_PERSISTENCE;
+    }
+    if (rc == 0 && x.fn) x.fn(x.user, &x.run, &x.done);
+    return rc;
+}
+
+int frag_process_hls_in(FragContext* ctx, const char* session_id, FragEventFn fn, void* user)
+{
+    return run_session(ctx, session_id, FRAG_OUT_HLS, "", fn, user);
+}
+
+int frag_process_dash_in(FragContext* ctx, const char* session_id, int av1, FragEventFn fn, void* user)
+{
+    return run_session(ctx, session_id, FRAG_OUT_DASH, av1 ? "av1" : "vp9", fn, user);
+}
+
+// Transcodifica a fonte inteira para um MP4 no codec pedido (o AAC original vai junto). Fonte no
+// mesmo codec e resolucao => copia sem recodificar.
+int frag_process_file_in(FragContext* ctx, const char* session_id, const char* codec, FragEventFn fn, void* user)
+{
+    return run_session(ctx, session_id, FRAG_OUT_FILE, codec ? codec : "", fn, user);
+}
+
+void frag_set_runner_in(FragContext* ctx, FragRunner run, void* user) { ctx->runner_user = user; ctx->runner = run; }
+void frag_set_runner(FragRunner run, void* user) { frag_set_runner_in(frag_context_default(), run, user); }
+
+// ---- o contexto padrao: a API de sempre (uma biblioteca por processo) ----------------------
+
+void frag_set_public_prefix(const char* prefix)
+{
+    frag_set_public_prefix_in(frag_context_default(), prefix);
+}
+
 int frag_process_hls(const char* session_id, FragEventFn fn, void* user)
 {
-    Exec x; exec_init(&x, session_id, FRAG_OUT_HLS, fn, user);
-    GwFeedback fb = { ao_evento, &x };
-    char base[768], fonte[900];
-    if (!caminhos(session_id, base, sizeof(base), fonte, sizeof(fonte))) { gw_error(&fb, ERRO_FONTE); return -1; }
-
-    int sw = 0, sh = 0; double duration = 0.0; char src_codec[16] = { 0 };
-    mp4_video_info(fonte, &sw, &sh, 0, src_codec, &duration);
-    if (sw <= 0 || sh <= 0 || duration <= 0.0) { gw_error(&fb, ERRO_FONTE); return -1; }
-
-    PipeTrack pts[FRAG_MAX_TRACKS];
-    MediaProfile profile; memset(&profile, 0, sizeof(profile));
-    profile.Container = CONT_HLS_FMP4; profile.VideoCodec = MEDIA_CODEC_H264; profile.AudioCodec = MEDIA_CODEC_AAC;
-    profile.SegmentMs = FRAG_HLS_SEGMENT_SECONDS * 1000; profile.Mode = GW_VOD;
-    escada_de_audio(fonte, &profile, &x);
-    aplica_modo_cortado(session_id, &profile);
-    apply_session_output(session_id, &profile);
-    escada_do_perfil(fonte, sw, sh, src_codec, &profile, pts);
-
-    x.run.Duration = duration; x.run.SegmentMs = profile.SegmentMs;
-
-    MediaSource* src = source_file_open(fonte);
-    if (!src) { gw_error(&fb, ERRO_FONTE); return -1; }
-    return run_gateway_session(session_id, src, &profile, base, &fb);   // fecha a fonte
+    return frag_process_hls_in(frag_context_default(), session_id, fn, user);
 }
 
-// DASH + VP9/AV1 (WebM): source_mp4 -> decode/scale/encode {VP9|AV1} -> sink_dash, com o AAC
-// da fonte numa faixa fMP4 propria.
 int frag_process_dash(const char* session_id, int av1, FragEventFn fn, void* user)
 {
-    Exec x; exec_init(&x, session_id, FRAG_OUT_DASH, fn, user);
-    GwFeedback fb = { ao_evento, &x };
-    char base[768], fonte[900];
-    if (!caminhos(session_id, base, sizeof(base), fonte, sizeof(fonte))) { gw_error(&fb, ERRO_FONTE); return -1; }
-
-    int sw = 0, sh = 0; double duration = 0.0; char src_codec[16] = { 0 };
-    mp4_video_info(fonte, &sw, &sh, 0, src_codec, &duration);
-    if (sw <= 0 || sh <= 0 || duration <= 0.0) { gw_error(&fb, ERRO_FONTE); return -1; }
-
-    PipeTrack pts[FRAG_MAX_TRACKS];
-    MediaProfile profile; memset(&profile, 0, sizeof(profile));
-    profile.Container = CONT_DASH_WEBM; profile.VideoCodec = av1 ? MEDIA_CODEC_AV1 : MEDIA_CODEC_VP9; profile.AudioCodec = MEDIA_CODEC_OPUS;
-    profile.SegmentMs = 2000; profile.Mode = GW_VOD;
-    escada_de_audio(fonte, &profile, &x);
-    aplica_modo_cortado(session_id, &profile);
-    apply_session_output(session_id, &profile);
-    escada_do_perfil(fonte, sw, sh, src_codec, &profile, pts);
-
-    x.run.Duration = duration; x.run.SegmentMs = profile.SegmentMs;
-    x.run.Codec = (profile.VideoCodec == MEDIA_CODEC_AV1) ? "av1" : "vp9";   // o perfil da sessao pode ter trocado
-
-    MediaSource* src = source_file_open(fonte);
-    if (!src) { gw_error(&fb, ERRO_FONTE); return -1; }
-    return run_gateway_session(session_id, src, &profile, base, &fb);   // fecha a fonte
+    return frag_process_dash_in(frag_context_default(), session_id, av1, fn, user);
 }
 
-// Arquivo unico: transcodifica a fonte inteira para um MP4 no codec pedido (o AAC original
-// vai junto). Fonte no mesmo codec e resolucao => copia sem recodificar.
 int frag_process_file(const char* session_id, const char* codec, FragEventFn fn, void* user)
 {
-    Exec x; exec_init(&x, session_id, FRAG_OUT_FILE, fn, user);
-    GwFeedback fb = { ao_evento, &x };
-    char base[768], fonte[900];
-    if (!codec) codec = "";
-    x.run.Codec = codec; x.run.Ext = "mp4";
-    if (!caminhos(session_id, base, sizeof(base), fonte, sizeof(fonte))) { gw_error(&fb, ERRO_FONTE); return -1; }
+    return frag_process_file_in(frag_context_default(), session_id, codec, fn, user);
+}
 
-    int sw = 0, sh = 0; double dur = 0.0; char src_codec[16] = { 0 };
-    mp4_video_info(fonte, &sw, &sh, 0, src_codec, &dur);
-    if (dur <= 0.0) { gw_error(&fb, ERRO_FONTE); return -1; }
+int frag_set_default_cut_mode(const char* mode)
+{
+    return frag_set_default_cut_mode_in(frag_context_default(), mode);
+}
 
-    MediaCodec vcodec;
-    if      (strcmp(codec, "av1")  == 0) vcodec = MEDIA_CODEC_AV1;
-    else if (strcmp(codec, "vp9")  == 0) vcodec = MEDIA_CODEC_VP9;
-    else if (strcmp(codec, "h265") == 0) vcodec = MEDIA_CODEC_H265;
-    else if (strcmp(codec, "h264") == 0) vcodec = MEDIA_CODEC_H264;
-    else { gw_error(&fb, "Codec desconhecido (use h264/h265/vp9/av1)."); return -1; }
-
-    // VP9/AV1 tambem vao em MP4, com o AAC original: no WebM o audio teria de virar Opus, e
-    // sem decoder de AAC o arquivo saia mudo.
-    MediaProfile profile; memset(&profile, 0, sizeof(profile));
-    profile.Container = CONT_MP4_FILE;
-    profile.VideoCodec = vcodec;
-    profile.AudioCodec = MEDIA_CODEC_AAC; profile.SegmentMs = 2000; profile.Mode = GW_VOD;
-    aplica_modo_cortado(session_id, &profile);
-    apply_session_output(session_id, &profile);
-
-    MediaSource* src = source_file_open(fonte);
-    if (!src) { gw_error(&fb, ERRO_FONTE); return -1; }
-    return run_gateway_session(session_id, src, &profile, base, &fb);   // fecha a fonte
+const char* frag_public_prefix(void)
+{
+    return frag_public_prefix_in(frag_context_default());
 }

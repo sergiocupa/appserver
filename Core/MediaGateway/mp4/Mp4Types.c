@@ -1,5 +1,5 @@
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
 #include "Mp4Demux.h"
 #include "Mp4Types.h"
 #include <stdlib.h>
@@ -33,7 +33,7 @@ void mbuffer_resize(MediaBuffer* buffer, int length)
 
 
 
-// imagep_list_add/init/new/release movidos para codecs/media/codec_video.c (camada de codecs).
+// imagep_list_add/init/new/release movidos para Core/codecs/media/codec_video.c (camada de codecs).
 
 
 

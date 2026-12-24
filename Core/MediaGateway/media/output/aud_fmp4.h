@@ -24,7 +24,7 @@
 typedef struct AudFmp4 AudFmp4;
 
 // Abre e grava o init. NULL se nao der (sem ASC, sem disco).
-AudFmp4* aud_fmp4_open(const char* base_dir, const char* prefixo, const uint8_t* asc, int asc_len,
+AudFmp4* aud_fmp4_open(const char* base_dir, const char* prefix, const uint8_t* asc, int asc_len,
                        int rate, int channels, int seg_ms);
 
 // Um pacote AAC da fonte (Pts/Dur em mtime_us).
@@ -33,7 +33,7 @@ void aud_fmp4_write(AudFmp4* a, const GwPacket* pkt);
 // Grava o ultimo segmento. Chamar antes de aud_fmp4_mpd.
 void aud_fmp4_finish(AudFmp4* a);
 // 1 = alguma gravacao da faixa falhou (init foi conferido na abertura; aqui, os segmentos).
-int  aud_fmp4_falhou(const AudFmp4* a);
+int  aud_fmp4_failed(const AudFmp4* a);
 
 // Duracao total gravada, em segundos.
 double aud_fmp4_duration(const AudFmp4* a);

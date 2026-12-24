@@ -7,20 +7,20 @@
 //  pelo registro, como a qualquer codec (media_decoder_open(MEDIA_CODEC_AAC); quem atende e
 //  o plugin codec_aac). Aqui so se le o conteiner: o AAC sai codificado (aac_read_raw).
 //
-//  O moov vem de arquivo que pode estar cortado ou danificado: a leitura e a de mp4_caixa.h,
+//  O moov vem de arquivo que pode estar cortado ou danificado: a leitura e a de mp4_box.h,
 //  com cada contagem conferida contra a caixa e cada amostra contra o tamanho do arquivo
 //  (RELEASE.html, item 2.1.1). Limitacao conhecida: assume 1 sample entry de audio.
 
 #include "audio_aac.h"
 #include "mp4_timing.h"      // mp4_moov_read / mp4_moov_libera: o moov conferido contra o arquivo
-#include "mp4_caixa.h"
+#include "mp4_box.h"
 #include "memory_pool.h"   // memop_* (evita declaracao implicita -> ponteiro truncado em x64)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define rd32 mp4c_rd32
-#define find_box mp4c_acha
+#define find_box mp4c_find
 
 typedef struct
 {
@@ -68,21 +68,21 @@ static int parse_esds_asc(const uint8_t* esds, uint32_t len, uint8_t* asc, uint3
 
 // Constroi a tabela plana de samples a partir de stsz/stsc/stco(co64)/stts do stbl de audio.
 // Cada amostra tem de cair num chunk e terminar dentro do arquivo ('tam').
-static int build_samples(Aac* a, const uint8_t* stbl, uint32_t stbl_len, uint64_t tam)
+static int build_samples(Aac* a, const uint8_t* stbl, uint32_t stbl_len, uint64_t file_bytes)
 {
-    const uint8_t *szs, *stts; uint32_t fixo, ns, stts_n = 0, si = 0, e;
+    const uint8_t *szs, *stts; uint32_t fixed_size, ns, stts_n = 0, si = 0, e;
 
-    if (mp4c_stsz(stbl, stbl_len, &fixo, &ns, &szs) != 1 || ns == 0 || ns > tam) return 0;   // cada amostra ocupa ao menos 1 byte
+    if (mp4c_stsz(stbl, stbl_len, &fixed_size, &ns, &szs) != 1 || ns == 0 || ns > file_bytes) return 0;   // cada amostra ocupa ao menos 1 byte
     a->off = (uint64_t*)memop_alloc_raw(sizeof(uint64_t) * ns);
     a->sz  = (uint32_t*)memop_alloc_raw(sizeof(uint32_t) * ns);
     a->dur = (uint64_t*)memop_alloc_raw(sizeof(uint64_t) * ns);
     if (!a->off || !a->sz || !a->dur) return 0;
     a->count = ns;
 
-    if (mp4c_amostras(stbl, stbl_len, tam, a->off, a->sz, ns) != (int64_t)ns) return 0;
+    if (mp4c_samples(stbl, stbl_len, file_bytes, a->off, a->sz, ns) != (int64_t)ns) return 0;
 
     // duracoes (expande stts); sem stts, ou curto, repete a ultima (1024 = um quadro AAC)
-    if (mp4c_tabela(stbl, stbl_len, BOXT('s','t','t','s'), 8, &stts, &stts_n, 0) < 0) return 0;
+    if (mp4c_table(stbl, stbl_len, BOXT('s','t','t','s'), 8, &stts, &stts_n, 0) < 0) return 0;
     for (e = 0; e < stts_n && si < ns; e++)
     {
         uint32_t cnt = rd32(stts + (size_t)e * 8), delta = rd32(stts + (size_t)e * 8 + 4), k;
@@ -96,29 +96,29 @@ static int build_samples(Aac* a, const uint8_t* stbl, uint32_t stbl_len, uint64_
 // Retorna Aac* (sem decoder) ou NULL. Sempre compilado.
 static Aac* aac_demux_open(const char* mp4_path)
 {
-    uint8_t* moov = 0; uint32_t moov_len = 0, p = 0, t, o, s; uint64_t tam = 0;
+    uint8_t* moov = 0; uint32_t moov_len = 0, p = 0, t, o, s; uint64_t file_bytes = 0;
     const uint8_t* stbl = 0; uint32_t stbl_len = 0, timescale = 0;
     FILE* fp = 0; Aac* a;
 
     // 1) moov para a memoria, conferido contra o arquivo
-    if (mp4_moov_read(mp4_path, &moov, &moov_len, &tam) != 0) return 0;
+    if (mp4_moov_read(mp4_path, &moov, &moov_len, &file_bytes) != 0) return 0;
 
     // 2) achar a trak de audio ('soun'): itera 'trak' -> mdia -> hdlr.
-    while (mp4c_proxima(moov, moov_len, &p, &t, &o, &s))
+    while (mp4c_next(moov, moov_len, &p, &t, &o, &s))
     {
         const uint8_t* trak = moov + o; const uint8_t* mdia;
         uint32_t mo, ml, ho, hl, mdo, mdl, io, il, so, sl;
         if (t != BOXT('t','r','a','k') || !find_box(trak, s, BOXT('m','d','i','a'), &mo, &ml)) continue;
         mdia = trak + mo;
         if (!find_box(mdia, ml, BOXT('h','d','l','r'), &ho, &hl) || hl < 12 || rd32(mdia + ho + 8) != BOXT('s','o','u','n')) continue;
-        if (find_box(mdia, ml, BOXT('m','d','h','d'), &mdo, &mdl)) timescale = mp4c_escala(mdia + mdo, mdl);
+        if (find_box(mdia, ml, BOXT('m','d','h','d'), &mdo, &mdl)) timescale = mp4c_scale(mdia + mdo, mdl);
         if (find_box(mdia, ml, BOXT('m','i','n','f'), &io, &il) && find_box(mdia + io, il, BOXT('s','t','b','l'), &so, &sl)) { stbl = mdia + io + so; stbl_len = sl; }
         break;
     }
-    if (!stbl || fopen_s(&fp, mp4_path, "rb") != 0 || !fp) { mp4_moov_libera(moov); return 0; }
+    if (!stbl || fopen_s(&fp, mp4_path, "rb") != 0 || !fp) { mp4_moov_free(moov); return 0; }
 
     a = (Aac*)memop_calloc_raw(1, sizeof(Aac));
-    if (!a) { mp4_moov_libera(moov); fclose(fp); return 0; }
+    if (!a) { mp4_moov_free(moov); fclose(fp); return 0; }
     a->fp = fp; a->timescale = timescale ? timescale : 48000;
 
     // 3) ASC via stsd->mp4a->esds; rate/channels do mp4a.
@@ -147,8 +147,8 @@ static Aac* aac_demux_open(const char* mp4_path)
     if (a->rate <= 0) a->rate = (int)a->timescale;
 
     {
-        int oks = build_samples(a, stbl, stbl_len, tam);
-        mp4_moov_libera(moov);
+        int oks = build_samples(a, stbl, stbl_len, file_bytes);
+        mp4_moov_free(moov);
         if (!oks || a->asc_len == 0) { aac_close(a); return 0; }
     }
     return a;
@@ -172,7 +172,7 @@ int aac_open_raw(const char* mp4_path, AacRawInfo* info, void** ctx)
 }
 
 // Le a amostra 'idx' para o buffer interno. 1 = ok; -1 = falha de leitura ou de memoria.
-static int le_amostra(Aac* a, uint32_t idx)
+static int read_sample(Aac* a, uint32_t idx)
 {
     uint32_t need = a->sz[idx];
     if (need > a->sbuf_cap)
@@ -191,7 +191,7 @@ int aac_read_raw(void* ctx, const uint8_t** data, int* size, int64_t* dts_units,
     Aac* a = (Aac*)ctx;
     if (!a || a->index >= a->count) return 0;
     uint32_t idx = a->index++;
-    if (le_amostra(a, idx) != 1) return -1;
+    if (read_sample(a, idx) != 1) return -1;
     if (data) *data = a->sbuf;
     if (size) *size = (int)a->sz[idx];
     if (dts_units) *dts_units = (int64_t)a->ts_acc;

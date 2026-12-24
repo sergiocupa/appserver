@@ -1,5 +1,5 @@
 // H26xBuilder.c (era VideoCodecWrapper.c) — camada de CONTAINER: annexb + fragmentos H26x.
-// (O DECODE H26x + tipos de imagem foram para codecs/media/codec_video.c.)
+// (O DECODE H26x + tipos de imagem foram para Core/codecs/media/codec_video.c.)
 #include "H264Builder.h"
 #include "H265Builder.h"
 #include "Mp4Demux.h"

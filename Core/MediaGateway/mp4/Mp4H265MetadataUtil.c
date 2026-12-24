@@ -1,5 +1,5 @@
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
 //  MIT License – Modified for Mandatory Attribution
 //  
 //  Copyright(c) 2025 Sergio Paludo
@@ -273,7 +273,7 @@ int mp4meta_load_h265_metadata(FILE* f, VideoMetadata* meta)
 
     if (ret != 0)
     {
-        fprintf(stderr, "Falha ao carregar hvcC (H.265 metadata)\n");
+        fprintf(stderr, "Failed to load hvcC (H.265 metadata)\n");
         return ret;
     }
 

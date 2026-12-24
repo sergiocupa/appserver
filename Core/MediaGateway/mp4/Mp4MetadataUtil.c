@@ -1,5 +1,5 @@
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
-#include "../../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/memory_pool.h"
+#include "../../../Libs/xplatbase/Xplatbase/Xplatbase/src/string_handler.h"
 #include "Mp4Demux.h"
 #include "Mp4Diag.h"
 #include "FileUtil.h"
@@ -235,7 +235,7 @@ static int load_vps_sps_pps_hevc(FILE* f, uint8_t** vps, int* vps_len, uint8_t**
 // Le o cabecalho de uma caixa. *tam = tamanho de verdade, inclusive o de 64 bits (size == 1);
 // antes quem chamava usava 16 (o tamanho do cabecalho) e varria o conteudo de um mdat grande
 // como se fosse uma lista de caixas, sem nunca chegar ao moov (RELEASE.html, item 2.1.11).
-static int read_box_header(FILE* f, uint32_t* size, char type[5], uint64_t* payload_start, uint64_t* tam)
+static int read_box_header(FILE* f, uint32_t* size, char type[5], uint64_t* payload_start, uint64_t* real_size)
 {
     long long pos = mp4_ftell(f);
     if (pos < 0) return -1;
@@ -252,7 +252,7 @@ static int read_box_header(FILE* f, uint32_t* size, char type[5], uint64_t* payl
     if (box_size < 8) return -1;
 
     *payload_start = pos + (*size == 1 ? 16 : 8);
-    *tam = box_size;
+    *real_size = box_size;
     return 0;
 }
 
@@ -268,16 +268,16 @@ static int load_codec_type(FILE* f)
 
     char type[5] = { 0 };
     uint32_t size;
-    uint64_t payload_start, tam_caixa = 0;
+    uint64_t payload_start, full_box_size = 0;
 
     while (mp4_ftell(f) < file_size)
     {
         long long box_start = mp4_ftell(f);
-        if (read_box_header(f, &size, type, &payload_start, &tam_caixa) < 0) break;
+        if (read_box_header(f, &size, type, &payload_start, &full_box_size) < 0) break;
 
         uint64_t box_size = size;
         if (size == 1) {
-            box_size = tam_caixa;
+            box_size = full_box_size;
         }
         else if (size == 0) {
             box_size = file_size - box_start;
@@ -361,16 +361,16 @@ static int load_width_height(FILE* f, int* width_out, int* height_out)
 
     char type[5] = { 0 };
     uint32_t size;
-    uint64_t payload_start, tam_caixa = 0;
+    uint64_t payload_start, full_box_size = 0;
 
     while (mp4_ftell(f) < file_size)
     {
         long long box_start = mp4_ftell(f);
-        if (read_box_header(f, &size, type, &payload_start, &tam_caixa) < 0) break;
+        if (read_box_header(f, &size, type, &payload_start, &full_box_size) < 0) break;
 
         uint64_t box_size = size;
         if (size == 1) {
-            box_size = tam_caixa;
+            box_size = full_box_size;
         }
         else if (size == 0) {
             box_size = file_size - box_start;
@@ -477,7 +477,7 @@ static int load_timescale_and_fps(FILE* f, uint32_t* timescale_out, double* fps_
 
     char type[5] = { 0 };
     uint32_t size;
-    uint64_t payload_start, tam_caixa = 0;
+    uint64_t payload_start, full_box_size = 0;
     uint32_t timescale = 0;
     double total_ticks = 0;
     uint32_t total_samples = 0;
@@ -487,12 +487,12 @@ static int load_timescale_and_fps(FILE* f, uint32_t* timescale_out, double* fps_
     while (mp4_ftell(f) < file_size)
     {
         long long box_start = mp4_ftell(f);
-        if (read_box_header(f, &size, type, &payload_start, &tam_caixa) < 0) break;
+        if (read_box_header(f, &size, type, &payload_start, &full_box_size) < 0) break;
 
         uint64_t box_size = size;
         if (size == 1) {
             // Size estendido já foi tratado em read_box_header
-            box_size = tam_caixa;
+            box_size = full_box_size;
         }
         else if (size == 0) {
             box_size = file_size - box_start;

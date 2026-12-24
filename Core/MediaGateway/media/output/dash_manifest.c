@@ -28,7 +28,7 @@ int dash_manifest_write(const char* dir, int av1, int opus, int64_t duration_ms,
             int64_t end = t->Timeline[t->Count - 1].t + t->Timeline[t->Count - 1].d;
             if (end > duration_ms) duration_ms = end;
         }
-        if (i && !mpd_seg_iguais(tracks[0].Timeline, tracks[0].Count, t->Timeline, t->Count)) aligned = 0;
+        if (i && !mpd_seg_equal(tracks[0].Timeline, tracks[0].Count, t->Timeline, t->Count)) aligned = 0;
     }
     for (int i = 0; i < audio_count; i++)
     {
@@ -52,7 +52,7 @@ int dash_manifest_write(const char* dir, int av1, int opus, int64_t duration_ms,
         gw_fprintf(f, "      </SegmentTemplate>\n");
         for (int i = 0; i < count; i++)
             gw_fprintf(f, "      <Representation id=\"%s\" bandwidth=\"%d\" width=\"%d\" height=\"%d\"/>\n",
-                       tracks[i].Id, mpd_pico_chunks(dir, tracks[i].Id, tracks[i].Timeline, tracks[i].Count, tracks[i].Bandwidth),
+                       tracks[i].Id, mpd_peak_chunks(dir, tracks[i].Id, tracks[i].Timeline, tracks[i].Count, tracks[i].Bandwidth),
                        tracks[i].Width, tracks[i].Height);
     }
     else
@@ -60,7 +60,7 @@ int dash_manifest_write(const char* dir, int av1, int opus, int64_t duration_ms,
         for (int i = 0; i < count; i++)
         {
             gw_fprintf(f, "      <Representation id=\"%s\" bandwidth=\"%d\" width=\"%d\" height=\"%d\">\n        %s",
-                       tracks[i].Id, mpd_pico_chunks(dir, tracks[i].Id, tracks[i].Timeline, tracks[i].Count, tracks[i].Bandwidth),
+                       tracks[i].Id, mpd_peak_chunks(dir, tracks[i].Id, tracks[i].Timeline, tracks[i].Count, tracks[i].Bandwidth),
                        tracks[i].Width, tracks[i].Height, TPL);
             mpd_timeline(f, tracks[i].Timeline, tracks[i].Count, "          ");
             gw_fprintf(f, "        </SegmentTemplate>\n      </Representation>\n");

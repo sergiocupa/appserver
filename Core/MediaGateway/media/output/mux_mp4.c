@@ -2,7 +2,8 @@
 //  Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
 //  Muxer MP4 (ISO BMFF) embutido, video-only H.264 (amostras AVCC). Timescale=1000 (ms).
-//  Progressivo (ftyp+mdat+moov) e Fragmentado (init + moof/mdat). NAO TESTADO EM RUNTIME.
+//  Progressivo (ftyp+mdat+moov) e Fragmentado (init + moof/mdat). Executado pelos testes de MP4
+//  e HLS (Video.*, GatewayMatriz.*, Gravacao.QuadrosRecebidos*, Mp4Ruim.*).
 
 #include "mux_mp4.h"
 #include "gw_path.h"      // gw_fwrite/gw_fclose: gravacao conferida (RELEASE.html, item 2.1.4)
@@ -61,9 +62,9 @@ static void wr_vse(Buf* b, int is_hevc, int w, int h, const uint8_t* cfg, int cf
 // deslocamento era truncado num arquivo grande (RELEASE.html, item 2.1.11).
 static void wr_chunk_off(Buf* b, int count, uint64_t chunk_off)
 {
-    int largo = chunk_off > 0xFFFFFFFFull;
-    size_t s = box_begin(b, largo ? "co64" : "stco"); b32(b,0); b32(b, count>0?1:0);
-    if (count > 0) { if (largo) b64(b, chunk_off); else b32(b, (uint32_t)chunk_off); }
+    int use_co64 = chunk_off > 0xFFFFFFFFull;
+    size_t s = box_begin(b, use_co64 ? "co64" : "stco"); b32(b,0); b32(b, count>0?1:0);
+    if (count > 0) { if (use_co64) b64(b, chunk_off); else b32(b, (uint32_t)chunk_off); }
     box_end(b, s);
 }
 
@@ -112,27 +113,27 @@ static void wr_stbl(Buf* b, int is_hevc, int w, int h, const uint8_t* cfg, int c
 // Lista de edicao de UMA faixa: edicao vazia de 'vazio_ms' (escala do filme) se a faixa entra
 // atrasada, e depois a midia a partir de 'media_time' (escala da faixa) por 'dur_ms'.
 // Nada e escrito quando os dois sao zero (a faixa comeca em zero, como sempre foi).
-static void wr_edts(Buf* b, int64_t vazio_ms, int64_t media_time, uint64_t dur_ms)
+static void wr_edts(Buf* b, int64_t empty_ms, int64_t media_time, uint64_t dur_ms)
 {
-    if (vazio_ms <= 0 && media_time <= 0) return;
-    size_t e=box_begin(b,"edts"); size_t l=box_begin(b,"elst"); b32(b,0); b32(b, vazio_ms>0?2:1);
-    if (vazio_ms>0){ b32(b,(uint32_t)vazio_ms); b32(b,0xFFFFFFFFu); b32(b,0x00010000); }
+    if (empty_ms <= 0 && media_time <= 0) return;
+    size_t e=box_begin(b,"edts"); size_t l=box_begin(b,"elst"); b32(b,0); b32(b, empty_ms>0?2:1);
+    if (empty_ms>0){ b32(b,(uint32_t)empty_ms); b32(b,0xFFFFFFFFu); b32(b,0x00010000); }
     b32(b,(uint32_t)dur_ms); b32(b,(uint32_t)(media_time>0?media_time:0)); b32(b,0x00010000);
     box_end(b,l); box_end(b,e);
 }
 
 static void wr_video_trak(Buf* b, int is_hevc, int w, int h, uint64_t duration, const uint8_t* cfg, int cfg_len,
                           const int64_t* pts, const int64_t* cts, const int* size, const int* key, int count, uint64_t chunk_off,
-                          uint64_t tk_dur, int64_t ed_vazio, int64_t ed_media)
+                          uint64_t tk_dur, int64_t ed_empty, int64_t ed_media, uint32_t timescale)
 {
     size_t p=box_begin(b,"trak");
     { size_t s=box_begin(b,"tkhd"); b8(b,0); b8(b,0);b8(b,0);b8(b,7); // v0, flags enabled|inmovie|inpreview
       b32(b,0); b32(b,0); b32(b,1); b32(b,0); b32(b,(uint32_t)tk_dur);
       zero(b,8); b16(b,0); b16(b,0); b16(b,0); b16(b,0); bytes(b,MATRIX,36);
       b32(b,(uint32_t)w<<16); b32(b,(uint32_t)h<<16); box_end(b,s); }
-    wr_edts(b, ed_vazio, ed_media, tk_dur > (uint64_t)(ed_vazio>0?ed_vazio:0) ? tk_dur - (uint64_t)(ed_vazio>0?ed_vazio:0) : 0);
+    wr_edts(b, ed_empty, ed_media, tk_dur > (uint64_t)(ed_empty>0?ed_empty:0) ? tk_dur - (uint64_t)(ed_empty>0?ed_empty:0) : 0);
     { size_t m=box_begin(b,"mdia");
-      { size_t s=box_begin(b,"mdhd"); b32(b,0); b32(b,0); b32(b,0); b32(b,TS); b32(b,(uint32_t)duration); b16(b,0x55C4); b16(b,0); box_end(b,s); }
+      { size_t s=box_begin(b,"mdhd"); b32(b,0); b32(b,0); b32(b,0); b32(b,timescale); b32(b,(uint32_t)duration); b16(b,0x55C4); b16(b,0); box_end(b,s); }
       { size_t s=box_begin(b,"hdlr"); b32(b,0); b32(b,0); typ(b,"vide"); zero(b,12); bytes(b,"VideoHandler",12); b8(b,0); box_end(b,s); }
       { size_t f=box_begin(b,"minf");
         { size_t s=box_begin(b,"vmhd"); b8(b,0);b8(b,0);b8(b,0);b8(b,1); b16(b,0); b16(b,0);b16(b,0);b16(b,0); box_end(b,s); }
@@ -195,14 +196,14 @@ static void wr_audio_stbl(Buf* b, int rate, int channels, const uint8_t* asc, in
 
 static void wr_audio_trak(Buf* b, int rate, int channels, uint64_t movie_dur_ms, const uint8_t* asc, int asc_len,
                           const int64_t* dur, const int* size, int count, uint64_t chunk_off,
-                          uint64_t media_dur_units, uint32_t track_id, int64_t ed_vazio, int64_t ed_media)
+                          uint64_t media_dur_units, uint32_t track_id, int64_t ed_empty, int64_t ed_media)
 {
     size_t p=box_begin(b,"trak");
     { size_t s=box_begin(b,"tkhd"); b8(b,0); b8(b,0);b8(b,0);b8(b,7);
       b32(b,0); b32(b,0); b32(b,track_id); b32(b,0); b32(b,(uint32_t)movie_dur_ms);
       zero(b,8); b16(b,0); b16(b,0); b16(b,0x0100); b16(b,0); bytes(b,MATRIX,36);  // volume=1.0
       b32(b,0); b32(b,0); box_end(b,s); }                                          // width/height = 0
-    wr_edts(b, ed_vazio, ed_media, movie_dur_ms > (uint64_t)(ed_vazio>0?ed_vazio:0) ? movie_dur_ms - (uint64_t)(ed_vazio>0?ed_vazio:0) : 0);
+    wr_edts(b, ed_empty, ed_media, movie_dur_ms > (uint64_t)(ed_empty>0?ed_empty:0) ? movie_dur_ms - (uint64_t)(ed_empty>0?ed_empty:0) : 0);
     { size_t m=box_begin(b,"mdia");
       { size_t s=box_begin(b,"mdhd"); b32(b,0); b32(b,0); b32(b,0); b32(b,(uint32_t)rate); b32(b,(uint32_t)media_dur_units); b16(b,0x55C4); b16(b,0); box_end(b,s); }
       { size_t s=box_begin(b,"hdlr"); b32(b,0); b32(b,0); typ(b,"soun"); zero(b,12); bytes(b,"SoundHandler",12); b8(b,0); box_end(b,s); }
@@ -230,11 +231,12 @@ struct Mp4Mux
     uint8_t* asc;
     int64_t* a_dur; int* a_size; int a_count, a_cap;
     uint8_t* a_data; size_t a_len, a_cap_bytes;   // bytes de audio bufferizados
-    int erro;                                     // alguma gravacao falhou: mp4_close devolve -1
+    int error;                                     // alguma gravacao falhou: mp4_close devolve -1
+    FILE* j; char* jpath;                          // mp4_journal
 };
 
-static long long g_lacuna = 0;   // so teste: trecho esparso no comeco do mdat (mp4_teste_lacuna_no_mdat)
-void mp4_teste_lacuna_no_mdat(long long bytes) { g_lacuna = bytes > 0 ? bytes : 0; }
+static long long g_gap = 0;   // so teste: trecho esparso no comeco do mdat (mp4_test_gap_in_mdat)
+void mp4_test_gap_in_mdat(long long bytes) { g_gap = bytes > 0 ? bytes : 0; }
 
 Mp4Mux* mp4_open_full(const char* path, int is_hevc, int width, int height, const uint8_t* cfg, int cfg_len,
                       const uint8_t* asc, int asc_len, int rate, int channels)
@@ -248,12 +250,12 @@ Mp4Mux* mp4_open_full(const char* path, int is_hevc, int width, int height, cons
         m->asc=(uint8_t*)memop_alloc_raw(asc_len); memcpy(m->asc,asc,asc_len); m->asc_len=asc_len;
     }
 
-    Buf b={0}; wr_ftyp(&b); if(!gw_fwrite(b.d,b.len,m->f)) m->erro=1; memop_free_raw(b.d);
+    Buf b={0}; wr_ftyp(&b); if(!gw_fwrite(b.d,b.len,m->f)) m->error=1; memop_free_raw(b.d);
     // 'free' de 8 bytes antes do mdat: se o mdat passar de 4 GB, os dois viram um cabecalho de mdat
     // de 64 bits no fechamento (como o ffmpeg faz). Abaixo disso o 'free' fica, inofensivo.
     m->mdat_size_pos=gw_ftell64(m->f);
-    { uint8_t hdr[16]={0,0,0,8,'f','r','e','e', 0,0,0,0,'m','d','a','t'}; if(!gw_fwrite(hdr,16,m->f)) m->erro=1; }
-    if (g_lacuna > 0) { gw_arquivo_esparso(m->f); gw_fseek64(m->f, g_lacuna, SEEK_CUR); g_lacuna = 0; }   // so teste
+    { uint8_t hdr[16]={0,0,0,8,'f','r','e','e', 0,0,0,0,'m','d','a','t'}; if(!gw_fwrite(hdr,16,m->f)) m->error=1; }
+    if (g_gap > 0) { gw_file_is_sparse(m->f); gw_fseek64(m->f, g_gap, SEEK_CUR); g_gap = 0; }   // so teste
     m->first_sample_off=(uint64_t)gw_ftell64(m->f);
     return m;
 }
@@ -281,6 +283,36 @@ Mp4Mux* mp4_open_hevc(const char* path, int width, int height, const uint8_t* hv
     return mp4_open_full(path,1,width,height,hvcc,hvcc_len,asc,asc_len,rate,channels);
 }
 
+// ---- journal: a head and then one record per sample, each handed to the system when whole ----
+#define JOURNAL_MAGIC 0x314A5747   // "GWJ1"
+typedef struct { int32_t magic, kind, w, h, cfg_len, asc_len, rate, channels; int64_t mdat_pos, first_off; } JHead;
+typedef struct { int32_t type, a, b, pad; int64_t x, y; } JRec;   // 'V' size, key, pts, dts; 'A' dur, size + data; 'S' start
+
+static void journal_drop(Mp4Mux* m)
+{
+    if (m->j) { gw_fclose(m->j); m->j = 0; remove(m->jpath); }
+    memop_free_raw(m->jpath); m->jpath = 0;
+}
+
+static void journal_put(Mp4Mux* m, int type, int a, int b, int64_t x, int64_t y, const uint8_t* d, int n)
+{
+    if (!m->j) return;
+    JRec r = { type, a, b, 0, x, y };
+    // the file first: the journal never tells of a frame that is not there
+    if ((type == 'V' && fflush(m->f) != 0) || !gw_fwrite(&r, sizeof r, m->j) || (n > 0 && !gw_fwrite(d, (size_t)n, m->j)) || fflush(m->j) != 0) journal_drop(m);
+}
+
+void mp4_journal(Mp4Mux* m, const char* journal)
+{
+    if (!m || m->j || !journal) return;
+    if (fopen_s(&m->j, journal, "wb") != 0 || !m->j) { m->j = 0; return; }
+    size_t n = strlen(journal) + 1;
+    m->jpath = (char*)memop_alloc_raw(n); memcpy(m->jpath, journal, n);
+    JHead h = { JOURNAL_MAGIC, m->is_hevc, m->w, m->h, m->avcc_len, m->asc_len, m->a_rate, m->a_channels, m->mdat_size_pos, (int64_t)m->first_sample_off };
+    if (!gw_fwrite(&h, sizeof h, m->j) || !gw_fwrite(m->avcc, (size_t)m->avcc_len, m->j)
+        || (m->asc_len > 0 && !gw_fwrite(m->asc, (size_t)m->asc_len, m->j)) || fflush(m->f) != 0 || fflush(m->j) != 0) journal_drop(m);
+}
+
 void mp4_write_audio(Mp4Mux* m, int dur_units, const uint8_t* s, int size)
 {
     if(!m||!m->has_audio||!s||size<=0) return;
@@ -288,14 +320,21 @@ void mp4_write_audio(Mp4Mux* m, int dur_units, const uint8_t* s, int size)
     m->a_dur[m->a_count]=dur_units>0?dur_units:1024; m->a_size[m->a_count]=size; m->a_count++;
     if(m->a_len+size>m->a_cap_bytes){ size_t c=m->a_cap_bytes?m->a_cap_bytes:65536; while(c<m->a_len+size)c*=2; m->a_data=(uint8_t*)memop_realloc_raw(m->a_data,c); m->a_cap_bytes=c; }
     memcpy(m->a_data+m->a_len,s,size); m->a_len+=size;
+    journal_put(m,'A',dur_units,size,0,0,s,size);
+}
+
+static void note_video(Mp4Mux* m, int64_t pts_ms, int64_t dts_ms, int keyframe, int size)
+{
+    if(m->count==m->cap){ m->cap=m->cap?m->cap*2:1024; m->pts=(int64_t*)memop_realloc_raw(m->pts,m->cap*sizeof(int64_t)); m->dts=(int64_t*)memop_realloc_raw(m->dts,m->cap*sizeof(int64_t)); m->size=(int*)memop_realloc_raw(m->size,m->cap*sizeof(int)); m->key=(int*)memop_realloc_raw(m->key,m->cap*sizeof(int)); }
+    m->pts[m->count]=pts_ms; m->dts[m->count]=dts_ms; m->size[m->count]=size; m->key[m->count]=keyframe?1:0; m->count++;
 }
 
 void mp4_write_video2(Mp4Mux* m, int64_t pts_ms, int64_t dts_ms, int keyframe, const uint8_t* s, int size)
 {
     if(!m||!s||size<=0) return;
-    if(m->count==m->cap){ m->cap=m->cap?m->cap*2:1024; m->pts=(int64_t*)memop_realloc_raw(m->pts,m->cap*sizeof(int64_t)); m->dts=(int64_t*)memop_realloc_raw(m->dts,m->cap*sizeof(int64_t)); m->size=(int*)memop_realloc_raw(m->size,m->cap*sizeof(int)); m->key=(int*)memop_realloc_raw(m->key,m->cap*sizeof(int)); }
-    m->pts[m->count]=pts_ms; m->dts[m->count]=dts_ms; m->size[m->count]=size; m->key[m->count]=keyframe?1:0; m->count++;
-    if(!gw_fwrite(s,(size_t)size,m->f)) m->erro=1;
+    note_video(m,pts_ms,dts_ms,keyframe,size);
+    if(!gw_fwrite(s,(size_t)size,m->f)) m->error=1;
+    else journal_put(m,'V',size,keyframe,pts_ms,dts_ms,0,0);
 }
 
 void mp4_write_video(Mp4Mux* m, int64_t pts_ms, int keyframe, const uint8_t* s, int size)
@@ -305,7 +344,7 @@ void mp4_write_video(Mp4Mux* m, int64_t pts_ms, int keyframe, const uint8_t* s, 
 
 void mp4_set_audio_start(Mp4Mux* m, int64_t pts_ms)
 {
-    if (m && !m->a_start_set) { m->a_start = pts_ms; m->a_start_set = 1; }
+    if (m && !m->a_start_set) { m->a_start = pts_ms; m->a_start_set = 1; journal_put(m,'S',0,0,pts_ms,0,0,0); }
 }
 
 int mp4_close(Mp4Mux* m)
@@ -314,7 +353,7 @@ int mp4_close(Mp4Mux* m)
 
     // Audio (se houver) vai como um 2o chunk no mesmo mdat, apos todo o video.
     uint64_t a_off = (uint64_t)gw_ftell64(m->f);
-    if (m->has_audio && m->a_len && !gw_fwrite(m->a_data,m->a_len,m->f)) m->erro=1;
+    if (m->has_audio && m->a_len && !gw_fwrite(m->a_data,m->a_len,m->f)) m->error=1;
 
     int64_t end=gw_ftell64(m->f);
     // tamanho do mdat (video + audio). Ate 4 GB: os 32 bits do mdat, depois do 'free'. Acima: o
@@ -325,15 +364,15 @@ int mp4_close(Mp4Mux* m)
     {
         gw_fseek64(m->f, m->mdat_size_pos + 8, SEEK_SET);
         uint8_t sz[4]={ (uint8_t)((mdat_size>>24)&0xFF),(uint8_t)((mdat_size>>16)&0xFF),(uint8_t)((mdat_size>>8)&0xFF),(uint8_t)(mdat_size&0xFF) };
-        if(!gw_fwrite(sz,4,m->f)) m->erro=1;
+        if(!gw_fwrite(sz,4,m->f)) m->error=1;
     }
     else
     {
-        uint64_t largo = mdat_size + 8;   // cobre tambem os 8 bytes do 'free' absorvido
+        uint64_t use_co64 = mdat_size + 8;   // cobre tambem os 8 bytes do 'free' absorvido
         uint8_t h[16]={ 0,0,0,1,'m','d','a','t' };
-        for (int k = 0; k < 8; k++) h[8 + k] = (uint8_t)(largo >> (56 - 8 * k));
+        for (int k = 0; k < 8; k++) h[8 + k] = (uint8_t)(use_co64 >> (56 - 8 * k));
         gw_fseek64(m->f, m->mdat_size_pos, SEEK_SET);
-        if(!gw_fwrite(h,16,m->f)) m->erro=1;
+        if(!gw_fwrite(h,16,m->f)) m->error=1;
     }
     gw_fseek64(m->f,0,SEEK_END);
 
@@ -346,50 +385,109 @@ int mp4_close(Mp4Mux* m)
     int64_t lastd = m->count>1 ? (m->dts[m->count-1]-m->dts[m->count-2]) : (TS/30); if (lastd<=0) lastd=TS/30;
     for (int i=0;i<m->count;i++){ m->pts[i]-=d0; m->dts[i]-=d0; }                 // relativos a d0 (>= 0)
     uint64_t vdur = m->count>0 ? (uint64_t)(m->dts[m->count-1] + lastd) : 0;      // duracao da MIDIA
-    int64_t v_vazio = pmin>0 ? pmin : 0;
-    int64_t v_media = v_vazio - d0;                                              // >= 0, pois d0 <= pmin
-    int64_t v_fim   = pmax + lastd; if (v_fim < v_vazio) v_fim = v_vazio;         // fim da apresentacao
+    int64_t v_empty = pmin>0 ? pmin : 0;
+    int64_t v_media = v_empty - d0;                                              // >= 0, pois d0 <= pmin
+    int64_t v_end   = pmax + lastd; if (v_end < v_empty) v_end = v_empty;         // fim da apresentacao
 
     // AUDIO: comeca em a_start (0 se ninguem informou).
     uint64_t a_units=0; for(int i=0;i<m->a_count;i++) a_units+=(uint64_t)m->a_dur[i];
     uint64_t adur_ms = (m->has_audio && m->a_rate>0) ? (a_units*1000/(uint64_t)m->a_rate) : 0;
     int64_t a0 = m->a_start_set ? m->a_start : 0;
-    int64_t a_vazio = a0>0 ? a0 : 0;
+    int64_t a_empty = a0>0 ? a0 : 0;
     int64_t a_media = (a0<0 && m->a_rate>0) ? (-a0)*(int64_t)m->a_rate/1000 : 0;  // unidades da faixa
-    int64_t a_fim   = a0 + (int64_t)adur_ms; if (a_fim < a_vazio) a_fim = a_vazio;
+    int64_t a_end   = a0 + (int64_t)adur_ms; if (a_end < a_empty) a_end = a_empty;
 
     // duracao do filme (timescale=1000) = fim da apresentacao mais tardio
-    uint64_t mv_dur = (uint64_t)(v_fim>a_fim ? v_fim : a_fim);
+    uint64_t mv_dur = (uint64_t)(v_end>a_end ? v_end : a_end);
     uint32_t next_track = m->has_audio && m->a_count>0 ? 3 : 2;
 
     Buf b={0}; size_t p=box_begin(&b,"moov");
     { size_t s=box_begin(&b,"mvhd"); b32(&b,0); b32(&b,0); b32(&b,0); b32(&b,TS); b32(&b,(uint32_t)mv_dur);
       b32(&b,0x00010000); b16(&b,0x0100); b16(&b,0); b32(&b,0); b32(&b,0); bytes(&b,MATRIX,36); zero(&b,24); b32(&b,next_track); box_end(&b,s); }
     wr_video_trak(&b, m->is_hevc, m->w, m->h, vdur, m->avcc, m->avcc_len, m->dts, m->pts, m->size, m->key, m->count, m->first_sample_off,
-                  (uint64_t)v_fim, v_vazio, v_media);
+                  (uint64_t)v_end, v_empty, v_media, TS);
     if (m->has_audio && m->a_count>0)
-        wr_audio_trak(&b, m->a_rate, m->a_channels, (uint64_t)a_fim, m->asc, m->asc_len,
-                      m->a_dur, m->a_size, m->a_count, a_off, a_units, 2, a_vazio, a_media);
+        wr_audio_trak(&b, m->a_rate, m->a_channels, (uint64_t)a_end, m->asc, m->asc_len,
+                      m->a_dur, m->a_size, m->a_count, a_off, a_units, 2, a_empty, a_media);
     box_end(&b,p);
-    if(!gw_fwrite(b.d,b.len,m->f)) m->erro=1; memop_free_raw(b.d);
+    if(!gw_fwrite(b.d,b.len,m->f)) m->error=1; memop_free_raw(b.d);
 
-    if(gw_fclose(m->f)!=0) m->erro=1; memop_free_raw(m->avcc); memop_free_raw(m->pts); memop_free_raw(m->dts); memop_free_raw(m->size); memop_free_raw(m->key);
+    if(gw_fclose(m->f)!=0) m->error=1;
+    journal_drop(m);
+    memop_free_raw(m->avcc); memop_free_raw(m->pts); memop_free_raw(m->dts); memop_free_raw(m->size); memop_free_raw(m->key);
     memop_free_raw(m->asc); memop_free_raw(m->a_dur); memop_free_raw(m->a_size); memop_free_raw(m->a_data);
-    { int rc = m->erro ? -1 : 0; memop_free_raw(m); return rc; }
+    { int rc = m->error ? -1 : 0; memop_free_raw(m); return rc; }
 }
 
 // ---------------- Fragmentado (CMAF) ----------------
+int mp4_recover(const char* path, const char* journal, int* width, int* height, int64_t* duration_ms)
+{
+    FILE* j = gw_fopen_rb(journal);
+    if (!j) return 0;
+    JHead h;
+    Mp4Mux* m = (Mp4Mux*)memop_calloc_raw(1, sizeof(Mp4Mux));
+    uint8_t* d = 0; int cap = 0, n = 0;
+    int ok = m && fread(&h, sizeof h, 1, j) == 1 && h.magic == JOURNAL_MAGIC && h.cfg_len > 0 && h.cfg_len < 65536 && h.asc_len >= 0 && h.asc_len < 65536;
+    if (ok)
+    {
+        m->is_hevc = h.kind; m->w = h.w; m->h = h.h; m->avcc_len = h.cfg_len; m->asc_len = h.asc_len;
+        m->has_audio = h.asc_len > 0; m->a_rate = h.rate; m->a_channels = h.channels;
+        m->mdat_size_pos = h.mdat_pos; m->first_sample_off = (uint64_t)h.first_off;
+        m->avcc = (uint8_t*)memop_alloc_raw(h.cfg_len);
+        m->asc = (uint8_t*)memop_alloc_raw(h.asc_len + 1);
+        ok = fread(m->avcc, 1, (size_t)h.cfg_len, j) == (size_t)h.cfg_len && fread(m->asc, 1, (size_t)h.asc_len, j) == (size_t)h.asc_len;
+        if (ok && (fopen_s(&m->f, path, "r+b") != 0 || !m->f)) { m->f = 0; ok = 0; n = -1; }
+    }
+    if (ok)
+    {
+        gw_fseek64(m->f, 0, SEEK_END);
+        int64_t size = gw_ftell64(m->f), at = h.first_off;
+        for (JRec r; fread(&r, sizeof r, 1, j) == 1; )
+        {
+            if (r.type == 'V')
+            {
+                if (r.a <= 0 || at + r.a > size) break;
+                note_video(m, r.x, r.y, r.b, r.a);
+                at += r.a;
+            }
+            else if (r.type == 'S') mp4_set_audio_start(m, r.x);
+            else if (r.type == 'A' && r.b > 0 && r.b < (1 << 20))
+            {
+                if (r.b > cap) { cap = r.b * 2; d = (uint8_t*)memop_realloc_raw(d, cap); }
+                if (fread(d, 1, (size_t)r.b, j) != (size_t)r.b) break;
+                mp4_write_audio(m, r.a, d, r.b);
+            }
+            else break;
+        }
+        n = m->count;
+        if (width) *width = m->w;
+        if (height) *height = m->h;
+        if (duration_ms) *duration_ms = n > 1 ? m->pts[n-1] - m->pts[0] + (m->pts[n-1] - m->pts[n-2]) : 0;
+        if (n > 0)
+        {
+            gw_fseek64(m->f, at, SEEK_SET);
+            if (!gw_file_cut_here(m->f)) m->error = 1;
+            if (mp4_close(m) != 0) n = -1;
+            m = 0;
+        }
+    }
+    fclose(j);
+    memop_free_raw(d);
+    if (m) { if (m->f) gw_fclose(m->f); memop_free_raw(m->avcc); memop_free_raw(m->asc); memop_free_raw(m->a_dur); memop_free_raw(m->a_size); memop_free_raw(m->a_data); memop_free_raw(m); }
+    return n;
+}
+
 // Os dois build_* montam em MEMORIA; os write_* sao eles mais um fwrite. O ao vivo de
 // camera serve init/segmento direto da RAM (nunca toca o disco), e o VOD continua
 // gravando -- um so lugar monta as caixas.
-static int build_init(uint8_t** out, int* out_len, int kind, int width, int height, const uint8_t* avcc, int avcc_len)
+static int build_init(uint8_t** out, int* out_len, int kind, int width, int height, const uint8_t* avcc, int avcc_len, uint32_t timescale)
 {
     if (!out || !out_len) return -1;
     Buf b={0}; wr_ftyp(&b);
     size_t p=box_begin(&b,"moov");
     { size_t s=box_begin(&b,"mvhd"); b32(&b,0); b32(&b,0); b32(&b,0); b32(&b,TS); b32(&b,0);
       b32(&b,0x00010000); b16(&b,0x0100); b16(&b,0); b32(&b,0); b32(&b,0); bytes(&b,MATRIX,36); zero(&b,24); b32(&b,2); box_end(&b,s); }
-    wr_video_trak(&b, kind, width, height, 0, avcc, avcc_len, 0, 0, 0, 0, 0, 0, 0, 0, 0);  // stbl vazio
+    wr_video_trak(&b, kind, width, height, 0, avcc, avcc_len, 0, 0, 0, 0, 0, 0, 0, 0, 0, timescale);  // stbl vazio
     { size_t mx=box_begin(&b,"mvex");
       { size_t tx=box_begin(&b,"trex"); b32(&b,0); b32(&b,1); b32(&b,1); b32(&b,0); b32(&b,0); b32(&b,0); box_end(&b,tx); }
       box_end(&b,mx);
@@ -401,7 +499,7 @@ static int build_init(uint8_t** out, int* out_len, int kind, int width, int heig
 
 int mp4_build_init(uint8_t** out, int* out_len, int width, int height, const uint8_t* avcc, int avcc_len)
 {
-    return build_init(out, out_len, MP4_KIND_H264, width, height, avcc, avcc_len);
+    return build_init(out, out_len, MP4_KIND_H264, width, height, avcc, avcc_len, TS);
 }
 
 int mp4_write_init(const char* path, int width, int height, const uint8_t* avcc, int avcc_len)
@@ -411,8 +509,14 @@ int mp4_write_init(const char* path, int width, int height, const uint8_t* avcc,
 
 int mp4_write_init_kind(const char* path, int kind, int width, int height, const uint8_t* avcc, int avcc_len)
 {
+    return mp4_write_init_kind_scale(path, kind, width, height, avcc, avcc_len, TS);
+}
+
+int mp4_write_init_kind_scale(const char* path, int kind, int width, int height, const uint8_t* avcc, int avcc_len, uint32_t timescale)
+{
     uint8_t* data=0; int len=0;
-    if (build_init(&data,&len,kind,width,height,avcc,avcc_len)!=0 || !data) return -1;
+    if (timescale == 0) timescale = TS;
+    if (build_init(&data,&len,kind,width,height,avcc,avcc_len,timescale)!=0 || !data) return -1;
     FILE* f=0; if (fopen_s(&f,path,"wb")!=0 || !f) { memop_free_raw(data); return -1; }
     int ok = gw_fwrite(data,(size_t)len,f); if (gw_fclose(f)!=0) ok = 0; memop_free_raw(data);
     return ok ? 0 : -1;
@@ -421,7 +525,7 @@ int mp4_write_init_kind(const char* path, int kind, int width, int height, const
 static int build_segment(uint8_t** out, int* out_len, uint32_t seq, int64_t base_dt_ms, const Mp4Sample* samples, int count, const int* cts)
 {
     if(count<=0 || !out || !out_len) return -1;
-    int com_cts = 0; if (cts) for(int i=0;i<count;i++) if(cts[i]!=0){ com_cts=1; break; }
+    int with_cts = 0; if (cts) for(int i=0;i<count;i++) if(cts[i]!=0){ with_cts=1; break; }
 
     Buf mf={0}; size_t moof=box_begin(&mf,"moof");
     { size_t s=box_begin(&mf,"mfhd"); b32(&mf,0); b32(&mf,seq); box_end(&mf,s); }
@@ -433,14 +537,14 @@ static int build_segment(uint8_t** out, int* out_len, uint32_t seq, int64_t base
         // version(1)=0 + flags(3)=0x000701:
         //   data-offset(0x000001) + sample-duration(0x000100) + sample-size(0x000200) + sample-flags(0x000400)
         // com quadros B: + sample-composition-time-offset(0x000800), version 1 (com sinal)
-        b8(&mf,com_cts?1:0); b8(&mf,0x00); b8(&mf,com_cts?0x0F:0x07); b8(&mf,0x01);
+        b8(&mf,with_cts?1:0); b8(&mf,0x00); b8(&mf,with_cts?0x0F:0x07); b8(&mf,0x01);
         b32(&mf,(uint32_t)count);
         data_off_pos=mf.len; b32(&mf,0); // data_offset (patch depois)
         for(int i=0;i<count;i++){
             b32(&mf,(uint32_t)(samples[i].duration_ms>0?samples[i].duration_ms:(TS/30)));
             b32(&mf,(uint32_t)samples[i].size);
             b32(&mf, samples[i].keyframe ? 0x02000000u : 0x01010000u); // sample_flags (sync / non-sync)
-            if (com_cts) b32(&mf,(uint32_t)(int32_t)cts[i]);
+            if (with_cts) b32(&mf,(uint32_t)(int32_t)cts[i]);
         }
         box_end(&mf,s);
       }

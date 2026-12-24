@@ -1,7 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <Filter Include="simulador">
+    <Filter Include="simulator">
       <UniqueIdentifier>{3F9A7C21-5D48-4E6B-9A0C-7E1B2D4F8A63}</UniqueIdentifier>
       <Extensions>c;h</Extensions>
     </Filter>
@@ -21,12 +21,12 @@
   <ItemGroup>
     <ClCompile Include="H26XDesktopRendererTest.c" />
     <ClCompile Include="MediaSourceSim.c">
-      <Filter>simulador</Filter>
+      <Filter>simulator</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="MediaSourceSim.h">
-      <Filter>simulador</Filter>
+      <Filter>simulator</Filter>
     </ClInclude>
     <ClInclude Include="deps\sdl2\include\SDL2\begin_code.h">
       <Filter>deps\sdl2\include\SDL2</Filter>

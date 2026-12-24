@@ -190,12 +190,12 @@
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
-      <AdditionalIncludeDirectories>$(SolutionDir)MediaGateway\mp4;$(SolutionDir)MediaGateway\media\base;$(SolutionDir)MediaGateway\media\entrada;$(SolutionDir)MediaGateway\media\processo;$(SolutionDir)MediaGateway\media\saida;$(SolutionDir)test\H26XDesktopRendererTest\deps\sdl2\include;$(SolutionDir)codecs\media;$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\src;$(SolutionDir)codecs\openh264\include;$(SolutionDir)codecs\libde265\include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)Core\MediaGateway\mp4;$(SolutionDir)Core\MediaGateway\media\base;$(SolutionDir)Core\MediaGateway\media\input;$(SolutionDir)Core\MediaGateway\media\process;$(SolutionDir)Core\MediaGateway\media\output;$(SolutionDir)test\H26XDesktopRendererTest\deps\sdl2\include;$(SolutionDir)Core\codecs\media;$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\src;$(SolutionDir)Core\codecs\openh264\include;$(SolutionDir)Core\codecs\libde265\include</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>$(SolutionDir)MediaGateway\x64\Debug;$(SolutionDir)test\H26XDesktopRendererTest\deps\sdl2\lib;$(SolutionDir)codecs\$(Platform)\$(Configuration);$(SolutionDir)appserver\submodules\xplatbase\Xplatbase\Xplatbase\$(Platform)\$(Configuration)\dll;E:\git\appserver\codecs\openh264;E:\git\appserver\codecs\libde265;</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(SolutionDir)Core\MediaGateway\x64\Debug;$(SolutionDir)test\H26XDesktopRendererTest\deps\sdl2\lib;$(SolutionDir)Core\codecs\$(Platform)\$(Configuration);$(SolutionDir)Libs\xplatbase\Xplatbase\Xplatbase\$(Platform)\$(Configuration)\dll;E:\git\appserver\codecs\openh264;E:\git\appserver\codecs\libde265;</AdditionalLibraryDirectories>
       <AdditionalDependencies>codec_core.lib;codec_hw.lib;mfplat.lib;mf.lib;mfreadwrite.lib;mfuuid.lib;ole32.lib;Xplatbase.lib;SDL2.lib;de265.lib;openh264.lib;MediaGateway.lib</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>

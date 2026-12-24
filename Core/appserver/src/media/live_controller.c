@@ -1,62 +1,27 @@
 //  MIT License - Modified for Mandatory Attribution
 //  Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
-//  live_controller: ver live_controller.h.
+//  live_controller: see live_controller.h.
 //
-//  Duas diferencas em relacao a fragmentacao de arquivo:
-//   1) a fragmentacao roda numa THREAD propria, nao dentro da requisicao: ao vivo nao tem
-//      fim, entao segurar a conexao HTTP ate acabar nunca devolveria a pagina;
-//   2) a saida vai para uma JANELA EM MEMORIA (live_store), nao para a pasta da sessao.
+//  HTTP only (item 3.5, 16/11): the transmission -- the session, the camera, the profile, the thread
+//  and the memory window -- belongs to the media library (Core/MediaGateway/fragmenter/frag_live). This
+//  file used to build the profile and call the core directly (the exception to rule M6).
 //
-//  Tempo de vida: o LiveStore e' criado no start e liberado no stop, sempre com o registro
-//  travado e DEPOIS do join da thread -- assim nenhuma leitura em voo enxerga memoria
-//  liberada, e a captura nunca espera por um socket lento (a leitura copia e solta).
+//  Two differences from file fragmentation, now inside frag_live:
+//   1) fragmentation runs on a thread of its OWN, not inside the request: live has no end, so
+//      holding the HTTP connection until it finished would never return the page;
+//   2) the output goes to a MEMORY WINDOW, not to the session folder. Reads return copies, so the
+//      capture never waits for a slow socket.
 
 #include "live_controller.h"
-#include "frag_session.h"
-#include "sync_gateway.h"
-#include "media_source.h"
-#include "live_store.h"
-#include "media_codec.h"
+#include "frag_live.h"
+#include "memory_pool.h"
 #include "yason_build.h"
-#include "thread_handler.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
-#define LIVE_MAX        4      // sessoes ao vivo simultaneas
-#define LIVE_WINDOW     6      // segmentos vivos na janela (6 x 2s = 12s de retrocesso)
-#define LIVE_SEGMENT_MS 2000
-
-typedef struct
-{
-    char       id[80];
-    LiveStore* store;
-    GwControl  ctl;
-    Thread*    thread;
-    volatile int running;
-    int        width, height, fps, bitrate;   // SAIDA (resolucao vem da barra do player)
-    int        in_w, in_h; double in_fps;     // ENTRADA: o modo de captura escolhido
-    char       in_format[32];                 // codec ("h264") ou formato cru ("nv12") da camera
-    char       codec[16];
-    char       device[256];
-    char       encoder[256];
-    char       error[256];
-}
-LiveSession;
-
-static LiveSession g_live[LIVE_MAX];
-static xmutex_t    g_lock;
-static int         g_ready;
-
-static void live_init_once(void)
-{
-    if (g_ready) return;
-    thread_mutex_init_inline(&g_lock);
-    g_ready = 1;
-}
-
-// ---- helpers de rota/resposta ---------------------------------------------
+// ---- route/response helpers -------------------------------------------------
 
 static void route_at(Message* message, int idx, char* out, size_t out_size)
 {
@@ -77,7 +42,7 @@ static void respond_element(Message* message, Element* root, int status)
         message->Response = message_response_create_content(status, APPLICATION_JSON, s->Content, (int)s->Length);
         yb_free_render(s);
     }
-    else message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "render falhou");
+    else message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "render failed");
     yb_free(root);
 }
 
@@ -89,242 +54,71 @@ static void respond_error(Message* message, int status, const char* msg)
     respond_element(message, root, status);
 }
 
-// ---- registro ---------------------------------------------------------------
-// Chamar com o registro travado.
-static LiveSession* find_locked(const char* id)
-{
-    for (int i = 0; i < LIVE_MAX; i++)
-        if (g_live[i].store && strcmp(g_live[i].id, id) == 0) return &g_live[i];
-    return 0;
-}
+static void playlist_url(const char* id, char* url, size_t n) { snprintf(url, n, "/api/live/media/%s/live.m3u8", id); }
 
-static LiveSession* free_slot_locked(void)
-{
-    for (int i = 0; i < LIVE_MAX; i++) if (!g_live[i].store) return &g_live[i];
-    return 0;
-}
-
-// Formato CRU da camera (a UI grava o pixfmt quando o modo nao e' comprimido).
-static GwPixFmt pixfmt_from_slug(const char* slug)
-{
-    if (!slug || !*slug) return GW_PIX_NONE;
-    if (_stricmp(slug, "nv12")  == 0) return GW_PIX_NV12;
-    if (_stricmp(slug, "i420")  == 0 || _stricmp(slug, "yv12") == 0) return GW_PIX_I420;
-    if (_stricmp(slug, "yuyv")  == 0 || _stricmp(slug, "yuy2") == 0) return GW_PIX_YUYV;
-    if (_stricmp(slug, "rgb24") == 0) return GW_PIX_RGB24;
-    return GW_PIX_NONE;
-}
-
-static MediaCodec codec_from_slug(const char* slug)
-{
-    if (!slug || !*slug) return MEDIA_CODEC_NONE;
-    if (_stricmp(slug, "h264") == 0 || _stricmp(slug, "avc")  == 0) return MEDIA_CODEC_H264;
-    if (_stricmp(slug, "h265") == 0 || _stricmp(slug, "hevc") == 0) return MEDIA_CODEC_H265;
-    if (_stricmp(slug, "vp9")  == 0) return MEDIA_CODEC_VP9;
-    if (_stricmp(slug, "av1")  == 0) return MEDIA_CODEC_AV1;
-    return MEDIA_CODEC_NONE;
-}
-
-// ---- thread da transmissao --------------------------------------------------
-
-static void live_feedback(void* user, const GwEvent* ev)
-{
-    LiveSession* s = (LiveSession*)user;
-    if (!s || !ev) return;
-    if (ev->Kind == GW_EV_TRACK_START && ev->Message)
-        snprintf(s->encoder, sizeof(s->encoder), "%s", ev->Message);
-    else if (ev->Kind == GW_EV_ERROR && ev->Message)
-        snprintf(s->error, sizeof(s->error), "%s", ev->Message);
-}
-
-static xthread_result_t live_thread(void* arg)
-{
-    LiveSession* s = (LiveSession*)arg;
-
-    // A camera abre no modo escolhido na ENTRADA (resolucao, taxa e formato). A resolucao
-    // de SAIDA e' outra coisa: se diferir, quem reduz e' o gateway.
-    CameraParams cam; memset(&cam, 0, sizeof(cam));
-    cam.Device = s->device[0] ? s->device : 0;
-    cam.Width  = s->in_w; cam.Height = s->in_h; cam.Fps = s->in_fps;
-    cam.Codec  = codec_from_slug(s->in_format);
-    cam.PixFmt = pixfmt_from_slug(s->in_format);
-    cam.Mode   = cam.Codec  != MEDIA_CODEC_NONE ? SRC_ENCODED
-               : cam.PixFmt != GW_PIX_NONE      ? SRC_RAW
-                                                : SRC_AUTO;   // formato que nao reconhecemos
-
-    MediaSource* src = source_camera_open(&cam);
-    if (!src)
-    {
-        snprintf(s->error, sizeof(s->error), "nao foi possivel abrir a camera");
-        s->running = 0;
-        return (xthread_result_t)0;
-    }
-
-    MediaProfile profile; memset(&profile, 0, sizeof(profile));
-    profile.Container  = CONT_LIVE_MEM;
-    profile.VideoCodec = codec_from_slug(s->codec);     // NONE = herda o da camera
-    profile.AudioCodec = MEDIA_CODEC_NONE;              // ao vivo: so video por enquanto
-    profile.SegmentMs  = LIVE_SEGMENT_MS;
-    profile.Mode       = GW_LIVE;
-    profile.Width      = s->width; profile.Height = s->height;
-    profile.Fps        = s->fps;   profile.BitrateBps = s->bitrate;
-    profile.Live       = s->store;
-
-    GwFeedback fb = { live_feedback, s };
-    int rc = gateway_run(src, &profile, 0, &fb, &s->ctl);
-    src->Close(src);
-    printf("[live] sessao '%s' terminou rc=%d stop=%d erro='%s'\n", s->id, rc, s->ctl.Stop, s->error);
-
-    s->running = 0;
-    return (xthread_result_t)0;
-}
-
-// ---- acoes ------------------------------------------------------------------
-
-static void live_stop_session(LiveSession* s)
-{
-    // Ordem importa: sinaliza, espera a thread morrer e so entao libera a janela --
-    // a leitura HTTP so enxerga o store com o registro travado.
-    s->ctl.Stop = 1;
-    if (s->thread) thread_join(&s->thread);
-    s->thread = 0;
-    s->running = 0;
-
-    thread_mutex_lock_inline(&g_lock);
-    LiveStore* store = s->store;
-    s->store = 0;
-    s->id[0] = '\0';
-    thread_mutex_unlock_inline(&g_lock);
-
-    live_store_free(&store);
-}
+// ---- actions ------------------------------------------------------------------
 
 static void live_start(Message* message, const char* id)
 {
-    if (!id || !id[0] || !frag_session_exists(id))
-    { respond_error(message, HTTP_STATUS_BAD_REQUEST, "sessao inexistente"); return; }
-
-    // Ja rodando: para e recomeca com a configuracao nova (trocar resolucao ao vivo
-    // significa reabrir a camera e o encoder; nao ha estado a preservar).
-    thread_mutex_lock_inline(&g_lock);
-    LiveSession* old = find_locked(id);
-    thread_mutex_unlock_inline(&g_lock);
-    if (old) live_stop_session(old);
-
-    char kind[16] = { 0 }, device[256] = { 0 }, in_codec[32] = { 0 };
-    int  in_w = 0, in_h = 0; double in_fps = 0.0;
-    frag_session_get_input(id, kind, sizeof(kind), device, sizeof(device),
-                           in_codec, sizeof(in_codec), &in_w, &in_h, &in_fps);
-    if (strcmp(kind, "camera") != 0)
-    { respond_error(message, HTTP_STATUS_BAD_REQUEST, "a entrada da sessao nao e uma camera"); return; }
-
-    char out_codec[32] = { 0 };
-    int  out_w = 0, out_h = 0, bitrate = 0; double out_fps = 0.0;
-    frag_session_get_output(id, out_codec, sizeof(out_codec), &out_w, &out_h, &out_fps, &bitrate);
-
-    thread_mutex_lock_inline(&g_lock);
-    LiveSession* s = free_slot_locked();
-    if (s)
+    FragLiveState e; char err[160];
+    if (!frag_live_start(id, &e, err, sizeof(err)))
     {
-        memset(s, 0, sizeof(*s));
-        snprintf(s->id, sizeof(s->id), "%s", id);
-        snprintf(s->device, sizeof(s->device), "%s", device);
-        snprintf(s->codec, sizeof(s->codec), "%s", out_codec);
-        snprintf(s->in_format, sizeof(s->in_format), "%s", in_codec);
-        s->in_w = in_w; s->in_h = in_h; s->in_fps = in_fps;
-        // Resolucao da SAIDA (a barra do player); em branco, a da propria camera.
-        s->width  = out_w > 0 ? out_w : in_w;
-        s->height = out_h > 0 ? out_h : in_h;
-        s->fps     = (int)((out_fps > 0.0 ? out_fps : in_fps) + 0.5);
-        s->bitrate = bitrate;
-        s->store   = live_store_create(LIVE_WINDOW, LIVE_SEGMENT_MS / 1000);
-        s->running = 1;
-    }
-    thread_mutex_unlock_inline(&g_lock);
-
-    if (!s)        { respond_error(message, HTTP_STATUS_INTERNAL_ERROR, "limite de transmissoes simultaneas"); return; }
-    if (!s->store) { s->running = 0; respond_error(message, HTTP_STATUS_INTERNAL_ERROR, "sem memoria para a janela"); return; }
-
-    int status = 0;
-    s->thread = thread_create(live_thread, s, &status);
-    if (!s->thread)
-    {
-        live_stop_session(s);
-        respond_error(message, HTTP_STATUS_INTERNAL_ERROR, "nao foi possivel criar a thread da transmissao");
+        // a wrong request (session that does not exist or is not a camera one) is 400; the rest, the server's
+        // (the messages are the MediaGateway's: "session not found", "is not a camera")
+        int bad_request = strcmp(err, "session not found") == 0 || strstr(err, "is not a camera") != 0;
+        respond_error(message, bad_request ? HTTP_STATUS_BAD_REQUEST : HTTP_STATUS_INTERNAL_ERROR, err);
         return;
     }
-
     Element* root = yb_root_object();
+    char url[256]; playlist_url(id, url, sizeof(url));
     yb_bool(root, "ok", 1);
     yb_str (root, "id", (char*)id);
-    yb_int (root, "width",  s->width);
-    yb_int (root, "height", s->height);
-    yb_int (root, "fps",    s->fps);
-    {
-        char url[256]; snprintf(url, sizeof(url), "/api/live/media/%s/live.m3u8", id);
-        yb_str(root, "playlist", url);
-    }
+    yb_int (root, "width",  e.width);
+    yb_int (root, "height", e.height);
+    yb_int (root, "fps",    e.qps);
+    yb_str (root, "playlist", url);
     respond_element(message, root, HTTP_STATUS_OK);
 }
 
 static void live_stop(Message* message, const char* id)
 {
-    thread_mutex_lock_inline(&g_lock);
-    LiveSession* s = find_locked(id);
-    thread_mutex_unlock_inline(&g_lock);
-
-    if (s) live_stop_session(s);
-
+    int was_running = frag_live_stop(id);
     Element* root = yb_root_object();
     yb_bool(root, "ok", 1);
-    yb_bool(root, "wasRunning", s ? 1 : 0);
+    yb_bool(root, "wasRunning", was_running ? 1 : 0);
     respond_element(message, root, HTTP_STATUS_OK);
 }
 
 static void live_status(Message* message, const char* id)
 {
+    FragLiveState e;
     Element* root = yb_root_object();
-
-    thread_mutex_lock_inline(&g_lock);
-    LiveSession* s = find_locked(id);
-    if (s)
+    if (frag_live_state(id, &e))
     {
-        int w = 0, h = 0, bw = 0, segs = 0, fin = 0; long long last = -1;
-        live_store_info(s->store, &w, &h, &bw, &last, &segs, &fin);
-        yb_bool(root, "live",     s->running ? 1 : 0);
-        yb_int (root, "width",    w > 0 ? w : s->width);
-        yb_int (root, "height",   h > 0 ? h : s->height);
-        yb_int (root, "fps",      s->fps);
-        yb_int (root, "segments", segs);
-        yb_int (root, "lastSeq",  (long long)last);
-        yb_str (root, "encoder",  s->encoder);
-        yb_str (root, "error",    s->error);
-        char url[256]; snprintf(url, sizeof(url), "/api/live/media/%s/live.m3u8", id);
-        yb_str(root, "playlist", url);
+        char url[256]; playlist_url(id, url, sizeof(url));
+        yb_bool(root, "live",     e.is_live ? 1 : 0);
+        yb_int (root, "width",    e.width);
+        yb_int (root, "height",   e.height);
+        yb_int (root, "fps",      e.qps);
+        yb_int (root, "segments", e.segment_count);
+        yb_int (root, "lastSeq",  e.last_seq);
+        yb_str (root, "encoder",  e.encoder);
+        yb_str (root, "error",    e.error);
+        yb_str (root, "notice",   e.notice);          // interrupted and starting again: not the end
+        yb_str (root, "playlist", url);
     }
     else yb_bool(root, "live", 0);
-    thread_mutex_unlock_inline(&g_lock);
-
     respond_element(message, root, HTTP_STATUS_OK);
 }
 
-// Leitura da janela. A COPIA sai com o registro travado (garante que o store existe) e o
-// envio acontece depois, fora do lock.
+// Reading the window: the library returns a copy, and sending happens without any lock.
 static void live_media(Message* message, const char* id, const char* file)
 {
-    char       play[4096];
-    uint8_t*   data = 0;
-    int        size = 0, play_len = 0;
-
-    thread_mutex_lock_inline(&g_lock);
-    LiveSession* s = find_locked(id);
-    if (s)
-    {
-        if (strcmp(file, "live.m3u8") == 0)   play_len = live_store_playlist(s->store, play, sizeof(play));
-        else if (strcmp(file, "init.mp4") == 0) live_store_init_copy(s->store, &data, &size);
-        else if (strncmp(file, "seg-", 4) == 0) live_store_segment_copy(s->store, atoll(file + 4), &data, &size);
-    }
-    thread_mutex_unlock_inline(&g_lock);
+    char play[4096]; uint8_t* data = 0; int size = 0, play_len = 0;
+    if (strcmp(file, "live.m3u8") == 0)    play_len = frag_live_playlist(id, play, sizeof(play));
+    else if (strcmp(file, "init.mp4") == 0) frag_live_init_part(id, 0, &data, &size);
+    else if (strncmp(file, "init-", 5) == 0 && atoi(file + 5) > 0) frag_live_init_part(id, atoi(file + 5), &data, &size);
+    else if (strncmp(file, "seg-", 4) == 0) frag_live_segment(id, atoll(file + 4), &data, &size);
 
     if (play_len > 0)
     {
@@ -334,26 +128,25 @@ static void live_media(Message* message, const char* id, const char* file)
     if (data && size > 0)
     {
         message->Response = message_response_create_content(HTTP_STATUS_OK, VIDEO_MP4, (char*)data, size);
-        memop_free_raw(data);   // a resposta copiou o conteudo
+        memop_free_raw(data);   // the response copied the content
         return;
     }
-    // Sem transmissao, ou segmento que ja saiu da janela: 404 e' o que o player espera.
-    message->Response = message_response_create_text(HTTP_STATUS_NOT_FOUND, "nao disponivel");
+    // No transmission, or a segment that already left the window: 404 is what the player expects.
+    message->Response = message_response_create_text(HTTP_STATUS_NOT_FOUND, "not available");
 }
 
-Element* live_route(Message* message)
+Element* appmedia_live_route(Message* message)
 {
     if (!message) return 0;
-    live_init_once();
 
-    // Ancora em "live" para nao depender do prefixo configurado no appserver_create.
+    // Anchored on "live" so it does not depend on the prefix configured in appserver_create.
     int base = -1;
     for (int i = 0; i < message->Route.Count; i++)
     {
         StringX* s = (StringX*)message->Route.Items[i];
         if (s->Length == 4 && memcmp(s->Content, "live", 4) == 0) { base = i; break; }
     }
-    if (base < 0) { respond_error(message, HTTP_STATUS_BAD_REQUEST, "rota invalida"); return 0; }
+    if (base < 0) { respond_error(message, HTTP_STATUS_BAD_REQUEST, "invalid route"); return 0; }
 
     char action[32], id[80], file[64];
     route_at(message, base + 1, action, sizeof(action));
@@ -365,18 +158,8 @@ Element* live_route(Message* message)
     if (strcmp(action, "stop") == 0)   { live_stop(message, id);   return 0; }
     if (strcmp(action, "status") == 0) { live_status(message, id); return 0; }
 
-    respond_error(message, HTTP_STATUS_BAD_REQUEST, "acao invalida (start|stop|status|media)");
+    respond_error(message, HTTP_STATUS_BAD_REQUEST, "invalid action (start|stop|status|media)");
     return 0;
 }
 
-void live_shutdown_all(void)
-{
-    if (!g_ready) return;
-    for (int i = 0; i < LIVE_MAX; i++)
-    {
-        thread_mutex_lock_inline(&g_lock);
-        LiveSession* s = g_live[i].store ? &g_live[i] : 0;
-        thread_mutex_unlock_inline(&g_lock);
-        if (s) live_stop_session(s);
-    }
-}
+void appmedia_live_shutdown_all(void) { frag_live_stop_all(); }

@@ -2,12 +2,20 @@
 
 #include "appserver.h"
 
-// Rota UNICA de configuracao de entrada:
-//   GET /api/media/devices            -> todas as cameras + suas combinacoes
-//   GET /api/media/devices/<sessao>   -> idem, mais o arquivo da sessao como um
-//                                        "device" de kind "file" (campos read-only)
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// SINGLE input configuration route:
+//   GET /api/media/devices            -> every camera + its combinations
+//   GET /api/media/devices/<session>  -> the same, plus the session file as a "device" of kind
+//                                        "file" (read-only fields)
 //
-// Uma consulta so devolve a arvore inteira (device -> stream -> resolucao -> fps),
-// porque as opcoes NAO sao independentes: uma camera pode dar 1080p a 30fps em MJPG
-// e so 5fps em YUY2. Rotas separadas por parametro entregariam combinacoes invalidas.
-Element* device_route(Message* message);
+// One query returns the whole tree (device -> stream -> resolution -> fps), because the options
+// are NOT independent: a camera may give 1080p at 30 fps in MJPG and only 5 fps in YUY2. Separate
+// routes per parameter would deliver invalid combinations.
+Element* appmedia_device_route(Message* message);
+
+#ifdef __cplusplus
+}
+#endif

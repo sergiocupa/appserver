@@ -1,8 +1,8 @@
 //  MIT License - Modified for Mandatory Attribution
 //  Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
-//  Rotas de sessao de fragmentacao. Toda resposta e montada com yason (nada de sprintf
-//  em buffer fixo, que truncava calado quando a lista crescia).
+//  Fragmentation session routes. Every response is built with yason (no sprintf into a fixed
+//  buffer, which silently truncated when the list grew).
 
 #include "session_controller.h"
 #include "frag_session.h"
@@ -11,7 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-// Copia o segmento de rota no indice absoluto 'idx' (vazio se fora da faixa).
+// Copies the route segment at absolute index 'idx' (empty if out of range).
 static void route_at(Message* message, int idx, char* out, size_t out_size)
 {
     if (out_size > 0) out[0] = '\0';
@@ -30,11 +30,11 @@ static void respond_element(Message* message, Element* root, int status)
         message->Response = message_response_create_content(status, APPLICATION_JSON, s->Content, (int)s->Length);
         yb_free_render(s);
     }
-    else message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "render falhou");
+    else message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "render failed");
     yb_free(root);
 }
 
-// Leitores tolerantes: campo ausente vira ""/0, que e a convencao de "nao escolhido".
+// Tolerant readers: a missing field becomes ""/0, which is the "not chosen" convention.
 static const char* field_text(Element* obj, const char* name)
 {
     Element* e = obj ? yason_find_element(obj, name) : 0;
@@ -61,19 +61,19 @@ static void respond_error(Message* message, int status, const char* msg)
     respond_element(message, root, status);
 }
 
-Element* session_route(Message* message)
+Element* appmedia_session_route(Message* message)
 {
     if (!message) return 0;
 
-    // Rota: .../session/<action>[/<id>]  -- ancora em "session" para nao depender do
-    // prefixo configurado no appserver_create.
+    // Route: .../session/<action>[/<id>]  -- anchored on "session" so it does not depend on the
+    // prefix configured in appserver_create.
     int base = -1;
     for (int i = 0; i < message->Route.Count; i++)
     {
         StringX* s = (StringX*)message->Route.Items[i];
         if (s->Length == 7 && memcmp(s->Content, "session", 7) == 0) { base = i; break; }
     }
-    if (base < 0) { respond_error(message, HTTP_STATUS_BAD_REQUEST, "rota invalida"); return 0; }
+    if (base < 0) { respond_error(message, HTTP_STATUS_BAD_REQUEST, "invalid route"); return 0; }
 
     char action[32], id[80];
     route_at(message, base + 1, action, sizeof(action));
@@ -88,7 +88,7 @@ Element* session_route(Message* message)
 
     if (strcmp(action, "create") == 0)
     {
-        // Nome opcional no corpo JSON: {"name":"..."} (o appserver ja parseou em Object).
+        // Optional name in the JSON body: {"name":"..."} (the appserver already parsed it into Object).
         const char* name = 0;
         Element* obj = (Element*)message->Object;
         if (obj)
@@ -99,21 +99,21 @@ Element* session_route(Message* message)
 
         char new_id[80];
         if (!frag_session_create(name, new_id, sizeof(new_id)))
-        { respond_error(message, HTTP_STATUS_INTERNAL_ERROR, "nao foi possivel criar a sessao"); return 0; }
+        { respond_error(message, HTTP_STATUS_INTERNAL_ERROR, "could not create the session"); return 0; }
 
         Element* root = frag_session_read(new_id);
-        if (!root) { respond_error(message, HTTP_STATUS_INTERNAL_ERROR, "sessao criada mas ilegivel"); return 0; }
+        if (!root) { respond_error(message, HTTP_STATUS_INTERNAL_ERROR, "session created but unreadable"); return 0; }
         respond_element(message, root, HTTP_STATUS_OK);
         return 0;
     }
 
     if (id[0] == '\0')
-    { respond_error(message, HTTP_STATUS_BAD_REQUEST, "id de sessao ausente (use create|list|get/<id>|cancel/<id>|delete/<id>)"); return 0; }
+    { respond_error(message, HTTP_STATUS_BAD_REQUEST, "missing session id (use create|list|get/<id>|cancel/<id>|delete/<id>)"); return 0; }
 
     if (strcmp(action, "get") == 0)
     {
         Element* root = frag_session_read(id);
-        if (!root) { respond_error(message, HTTP_STATUS_NOT_FOUND, "sessao nao encontrada"); return 0; }
+        if (!root) { respond_error(message, HTTP_STATUS_NOT_FOUND, "session not found"); return 0; }
         yb_bool(root, "running", frag_session_running(id));
         respond_element(message, root, HTTP_STATUS_OK);
         return 0;
@@ -121,10 +121,10 @@ Element* session_route(Message* message)
 
     if (strcmp(action, "config") == 0)
     {
-        // Grava as escolhas de ENTRADA e SAIDA na sessao. O que vier ausente ou zerado
-        // fica como "nao escolhido": o gateway herda da entrada na hora de fragmentar.
+        // Writes the INPUT and OUTPUT choices into the session. Whatever comes missing or zero stays
+        // "not chosen": the gateway inherits from the input when fragmenting.
         Element* obj = (Element*)message->Object;
-        if (!obj) { respond_error(message, HTTP_STATUS_BAD_REQUEST, "corpo JSON ausente"); return 0; }
+        if (!obj) { respond_error(message, HTTP_STATUS_BAD_REQUEST, "missing JSON body"); return 0; }
 
         Element* in = yason_find_element(obj, "input");
         if (in)
@@ -144,13 +144,13 @@ Element* session_route(Message* message)
                 field_dbl(out, "fps"), field_int(out, "bitrate"));
         }
 
-        // Arquivo cortado: "recode" | "smart" | "copy"; vazio = vale o do servidor.
+        // Cut file: "recode" | "smart" | "copy"; empty = the server's applies.
         Element* cut = yason_find_element(obj, "cutFiles");
         if (cut && !frag_session_set_cut_mode(id, cut->Value.Length > 0 ? cut->Value.Content : ""))
-        { respond_error(message, HTTP_STATUS_BAD_REQUEST, "cutFiles invalido (use recode, smart, copy ou vazio)"); return 0; }
+        { respond_error(message, HTTP_STATUS_BAD_REQUEST, "invalid cutFiles (use recode, smart, copy or empty)"); return 0; }
 
         Element* root = frag_session_read(id);
-        if (!root) { respond_error(message, HTTP_STATUS_NOT_FOUND, "sessao nao encontrada"); return 0; }
+        if (!root) { respond_error(message, HTTP_STATUS_NOT_FOUND, "session not found"); return 0; }
         respond_element(message, root, HTTP_STATUS_OK);
         return 0;
     }
@@ -161,7 +161,7 @@ Element* session_route(Message* message)
         Element* root = yb_root_object();
         yb_bool(root, "ok", 1);
         yb_str(root, "id", id);
-        // 0 = nao havia nada rodando; nao e erro (cancelar duas vezes e inofensivo).
+        // 0 = nothing was running; not an error (cancelling twice is harmless).
         yb_bool(root, "wasRunning", had);
         respond_element(message, root, HTTP_STATUS_OK);
         return 0;
@@ -173,11 +173,11 @@ Element* session_route(Message* message)
         Element* root = yb_root_object();
         yb_bool(root, "ok", ok);
         yb_str(root, "id", id);
-        if (!ok) yb_str(root, "error", "nao foi possivel remover (arquivo em uso?)");
+        if (!ok) yb_str(root, "error", "could not remove (file in use?)");
         respond_element(message, root, ok ? HTTP_STATUS_OK : HTTP_STATUS_INTERNAL_ERROR);
         return 0;
     }
 
-    respond_error(message, HTTP_STATUS_BAD_REQUEST, "acao desconhecida");
+    respond_error(message, HTTP_STATUS_BAD_REQUEST, "unknown action");
     return 0;
 }

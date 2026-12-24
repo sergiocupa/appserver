@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="src\ai">
+      <UniqueIdentifier>{df967f9f-da16-498a-897a-f8ccd917fc17}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\stream">
+      <UniqueIdentifier>{de15527e-382c-4a9a-9503-b8b38b208d30}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="include">
+      <UniqueIdentifier>{a42835f0-3ad6-4906-b1da-1d3040e5d76d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src">
+      <UniqueIdentifier>{e474680e-7cdd-48af-8b06-18e9bb3fc820}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\realtime_video">
+      <UniqueIdentifier>{750d4679-0f1a-4169-9847-9ef674b62dda}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\realtime_video\core">
+      <UniqueIdentifier>{6ea054c7-1fc0-4f79-aab5-50a6a5d03e9c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\realtime_video\routes">
+      <UniqueIdentifier>{c24ce47c-ca9f-4d3f-a745-3228dd60c280}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\media">
+      <UniqueIdentifier>{511e81de-b35d-4c97-8471-242fcb5c4cbb}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\ipc">
+      <UniqueIdentifier>{79849403-5f9b-482e-969e-569aaa9f76bc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\start">
+      <UniqueIdentifier>{3c7d2a51-8e4f-4b6a-9d12-5f0e8a7b6c41}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="src\users">
+      <UniqueIdentifier>{8b1e4c27-6f3a-4d95-a0c8-2e7d9f5b3a16}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="include\appserver_realtime_video.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="include\appserver_media.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\core\admission_moderation.h">
+      <Filter>src\realtime_video\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\core\camera_capture.h">
+      <Filter>src\realtime_video\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\core\datachannel_sync.h">
+      <Filter>src\realtime_video\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\core\file_metadata.h">
+      <Filter>src\realtime_video\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\core\protocol_contracts.h">
+      <Filter>src\realtime_video\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\core\quality_adaptation.h">
+      <Filter>src\realtime_video\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\core\sfu_router.h">
+      <Filter>src\realtime_video\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\core\sfu_session_manager.h">
+      <Filter>src\realtime_video\core</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\routes\room_controller.h">
+      <Filter>src\realtime_video\routes</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\routes\realtime_controller.h">
+      <Filter>src\realtime_video\routes</Filter>
+    </ClInclude>
+    <ClInclude Include="src\realtime_video\routes\direct_controller.h">
+      <Filter>src\realtime_video\routes</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\video_controller.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\sse_json.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\session_controller.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\device_controller.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="src\media\live_controller.h">
+      <Filter>src\media</Filter>
+    </ClInclude>
+    <ClInclude Include="include\appserver_start.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClInclude Include="src\start\start_controller.h">
+      <Filter>src\start</Filter>
+    </ClInclude>
+    <ClInclude Include="include\appserver_ai.h">
+      <Filter>src\ai</Filter>
+    </ClInclude>
+    <ClInclude Include="include\appserver_stream.h">
+      <Filter>src\stream</Filter>
+    </ClInclude>
+    <ClInclude Include="include\appserver_users.h">
+      <Filter>include</Filter>
+    </ClInclude>
+    <ClCompile Include="src\realtime_video\realtime_video.c">
+      <Filter>src\realtime_video</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\appmedia.c">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\core\admission_moderation.c">
+      <Filter>src\realtime_video\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\core\camera_capture.c">
+      <Filter>src\realtime_video\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\core\datachannel_sync.c">
+      <Filter>src\realtime_video\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\core\file_metadata.c">
+      <Filter>src\realtime_video\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\core\protocol_contracts.c">
+      <Filter>src\realtime_video\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\core\quality_adaptation.c">
+      <Filter>src\realtime_video\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\routes\video_tuning.c">
+      <Filter>src\realtime_video\routes</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\core\sfu_router.c">
+      <Filter>src\realtime_video\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\core\sfu_session_manager.c">
+      <Filter>src\realtime_video\core</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\routes\room_controller.c">
+      <Filter>src\realtime_video\routes</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\routes\realtime_controller.c">
+      <Filter>src\realtime_video\routes</Filter>
+    </ClCompile>
+    <ClCompile Include="src\realtime_video\routes\direct_controller.c">
+      <Filter>src\realtime_video\routes</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\video_controller.c">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\sse_json.c">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\session_controller.c">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\device_controller.c">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\media\live_controller.c">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\ipc_channel.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\media_dump.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\media_incident.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\media_supervisor.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\media_jobs.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\media_job_source.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\media_job_sink.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\media_job_task.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ipc\media_tasks.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClInclude Include="src\ipc\media_tasks.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClCompile Include="src\ipc\media_link.c">
+      <Filter>src\ipc</Filter>
+    </ClCompile>
+    <ClInclude Include="src\ipc\ipc_channel.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc\media_dump.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc\media_incident.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc\media_supervisor.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc\media_jobs.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc\media_job.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc\media_link.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ipc\media_link_proto.h">
+      <Filter>src\ipc</Filter>
+    </ClInclude>
+    <ClCompile Include="src\media\disk_guard.c">
+      <Filter>src\media</Filter>
+    </ClCompile>
+    <ClCompile Include="src\start\appstart.c">
+      <Filter>src\start</Filter>
+    </ClCompile>
+    <ClCompile Include="src\start\start_controller.c">
+      <Filter>src\start</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ai\appserver_ai.c">
+      <Filter>src\ai</Filter>
+    </ClCompile>
+    <ClCompile Include="src\stream\appstream.c">
+      <Filter>src\stream</Filter>
+    </ClCompile>
+    <ClCompile Include="src\users\users.c">
+      <Filter>src\users</Filter>
+    </ClCompile>
+  </ItemGroup>
+</Project>

@@ -1,20 +1,20 @@
-//  Rotas de video: upload da fonte e pedidos de preparo (HLS, DASH, arquivo unico).
+//  Video routes: source upload and preparation requests (HLS, DASH, single file).
 //
-//  Camada: servidor. Aqui ficam o HTTP (cabecalhos, rotas, corpo do upload), a orquestracao
-//  da FONTE (onde o arquivo enviado entra, em que sessao) e a traducao dos eventos do
-//  processamento para o protocolo SSE que a pagina consome. O que fazer com o video -- escada
-//  de resolucoes, perfil de saida, arquivo cortado, chamada do gateway, registro do resultado
-//  -- e do MediaGateway (fragmenter/frag_process.h): este arquivo nao monta perfil nem abre
-//  fonte.
+//  Layer: server. Here are the HTTP (headers, routes, upload body), the orchestration of the SOURCE
+//  (where the uploaded file goes, in which session) and the translation of the processing events
+//  into the SSE protocol the page consumes. What to do with the video -- resolution ladder, output
+//  profile, cut file, gateway call, result record -- belongs to the MediaGateway
+//  (fragmenter/frag_process.h): this file neither builds a profile nor opens a source.
 
 #include "video_controller.h"
+#include "appserver_log.h"
 
 #ifdef _WIN32
-#include <winsock2.h>   // antes do windows.h: senao entra o winsock 1 e conflita
+#include <winsock2.h>   // before windows.h: otherwise winsock 1 comes in and conflicts
 #include <direct.h>
 #include <windows.h>
 #endif
-// SSE sai pelo servidor (app_assinar / topicos): este controller nao toca em socket.
+// SSE goes out through the server (app_subscribe / topics): this controller does not touch sockets.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,15 +22,17 @@
 
 #pragma comment(lib, "ws2_32.lib")
 
-#include "frag_session.h" // sessao: estado em disco, pasta, biblioteca, cancelamento
-#include "frag_process.h" // processamento: plano, escada, execucao e eventos
-#include "sse_json.h"     // texto JSON dos eventos para a pagina
+#include "frag_session.h" // session: state on disk, folder, library, cancellation
+#include "frag_process.h" // processing: plan, ladder, execution and events
+#include "../ipc/media_link.h" // reading the uploaded file (in the media process)
+#include "sse_json.h"     // JSON text of the events for the page
+#include "disk_guard.h"   // free space of the library
 
-// Nome de pasta que cabe num id de sessao (frag_session recusa 64 ou mais).
+// Folder name that fits in a session id (frag_session refuses 64 or more).
 #define FOLDER_MAX 64
 
-// Por THREAD: cada requisicao roda na sua, e o texto e escrito e lido dentro da mesma
-// requisicao. Global, dois uploads ao mesmo tempo misturavam as mensagens de erro.
+// Per THREAD: each request runs on its own, and the text is written and read within the same
+// request. Global, two simultaneous uploads mixed up the error messages.
 #ifdef _MSC_VER
   static __declspec(thread) char g_last_error[512];
 #else
@@ -39,29 +41,29 @@
 
 static int write_input(Message* message, const char* path)
 {
-    // O arquivo anterior pode estar com lock transitorio (antivirus escaneando o
-    // mp4 recem-criado, exclusao pendente apos rmdir, ou leitura em voo). Remove
-    // atributos, apaga e tenta algumas vezes ate liberar.
+    // The previous file may have a transient lock (antivirus scanning the freshly created mp4, a
+    // pending delete after rmdir, or a read in flight). Clears the attributes, deletes and retries a
+    // few times until it is released.
     //
-    // app_corpo_salvar: upload grande ja chegou em arquivo temporario e aqui so e MOVIDO
-    // (sem copiar nada); upload pequeno, em memoria, e gravado. Antes o corpo inteiro ficava
-    // em memoria (um video de 1 GB = 1 GB de RAM) e era regravado aqui.
+    // app_body_save: a big upload already arrived in a temporary file and is only MOVED here (no
+    // copy); a small one, in memory, is written. The whole body used to stay in memory (a 1 GB video
+    // = 1 GB of RAM) and was written again here.
 #ifdef _WIN32
-    SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);   // tira somente-leitura antes de apagar
+    SetFileAttributesA(path, FILE_ATTRIBUTE_NORMAL);   // removes read-only before deleting
 #endif
     DeleteFileA(path);
 
     for (int attempt = 0; attempt < 15; attempt++)
     {
-        if (app_corpo_salvar(message, path)) return 1;
+        if (app_body_save(message, path)) return 1;
         Sleep(200);
     }
-    sprintf_s(g_last_error, sizeof(g_last_error), "nao gravou o corpo em '%s' (%lld bytes, apos retries)", path, (long long)message->ContentLength);
-    printf("[hls] %s\n", g_last_error);
+    sprintf_s(g_last_error, sizeof(g_last_error), "could not write the body to '%s' (%lld bytes, after retries)", path, (long long)message->ContentLength);
+    app_log(APPLOG_WARN, "hls", NULL, NULL, "%s\n", g_last_error);
     return 0;
 }
 
-// Le um header HTTP pelo nome (case-insensitive) de message->Fields.
+// Reads an HTTP header by name (case-insensitive) from message->Fields.
 static int read_header(Message* message, const char* name, char* out, size_t out_size)
 {
     size_t name_len = strlen(name);
@@ -99,7 +101,7 @@ static int read_header(Message* message, const char* name, char* out, size_t out
     return 0;
 }
 
-// Mantem apenas caracteres seguros para nome de subpasta em web\hls\<folder>.
+// Keeps only characters safe for a subfolder name in <library>\<folder>.
 static void sanitize_folder(const char* in, char* out, size_t out_size)
 {
     size_t o = 0;
@@ -117,7 +119,7 @@ static void sanitize_folder(const char* in, char* out, size_t out_size)
         strcpy_s(out, out_size, "current");
 }
 
-// Texto para dentro de uma string JSON: aspas, barra invertida e controles escapados.
+// Text for inside a JSON string: quotes, backslash and control characters escaped.
 static void json_esc(const char* in, char* out, size_t cap)
 {
     size_t o = 0;
@@ -130,7 +132,7 @@ static void json_esc(const char* in, char* out, size_t cap)
     out[o] = '\0';
 }
 
-// %XX -> byte (o nome do arquivo vem com encodeURIComponent: UTF-8 e espacos preservados).
+// %XX -> byte (the file name comes through encodeURIComponent: UTF-8 and spaces preserved).
 static void url_decode(const char* in, char* out, size_t cap)
 {
     size_t o = 0;
@@ -146,30 +148,112 @@ static void url_decode(const char* in, char* out, size_t cap)
     out[o] = '\0';
 }
 
-// ---- Adaptador: eventos do processamento (FragRun + GwEvent) -> SSE do protocolo do front ----
-// O texto de cada evento e montado em sse_json.c (testado sem servidor); aqui so se publica.
+// ---- Adapter: processing events (FragRun + GwEvent) -> SSE of the front-end protocol ----
+// The text of each event is built in sse_json.c (tested without a server); here it is only published.
 typedef struct
 {
-    AppJob*   job;                           // publica no topico do job (quem acompanha assina)
-    SseTracks pistas;                        // acumulo p/ o "done" do hls/dash
+    AppJob*   job;                           // publishes on the job's topic (whoever follows subscribes)
+    SseTracks tracks;                        // accumulated for the hls/dash "done"
 }
 SseAdapter;
 
 static void sse_feedback(void* user, const FragRun* run, const GwEvent* ev)
 {
     SseAdapter* a = (SseAdapter*)user; char buf[4096], slot[96];
-    int como = sse_json_evento(run, ev, &a->pistas, buf, sizeof(buf), slot, sizeof(slot));
-    if (como == 1) app_job_publicar(a->job, 0, buf);          // acumula: todo assinante novo recebe, em ordem
-    else if (como == 2) app_job_publicar(a->job, slot, buf);  // substitui: so o ultimo de cada slot fica retido
+    int how = sse_json_event(run, ev, &a->tracks, buf, sizeof(buf), slot, sizeof(slot));
+    if (how == 1) app_job_publish(a->job, 0, buf);          // accumulates: every new subscriber receives it, in order
+    else if (how == 2) app_job_publish(a->job, slot, buf);  // replaces: only the last of each slot is retained
 }
 
-// ---- Passo 1: upload + plano (POST /video/prepare) -------------------------
+// ---- Step 1: upload + plan (POST /video/prepare) ---------------------------
 
-Element* hls_prepare_video(Message* message)
+// The file was read: it goes to its place in the library, and the answer says what will be generated.
+// 'folder' has FOLDER_MAX bytes and gets the final name.
+static void prepare_answer(Message* message, char* folder, MediaProbed* file, int in_session)
+{
+    // Library: each video in the folder of its OWN hash (descriptive metadata or, without them, the
+    // content). The session created by the screen gets its final name here; if the same video was
+    // prepared before, it joins its folder. Outside a session (typed folder, legacy use), nothing changes.
+    int by_meta = file->ByMetadata;
+    char file_name[512] = { 0 };
+    if (in_session)
+    {
+        const char* vid = file->Id;
+        if (file->HasId)
+        {
+            int r = frag_session_adopt(folder, vid);
+            if (r < 0)
+            {
+                message->Response = message_response_create_text(HTTP_STATUS_CONFLICT,
+                    "This video is already being prepared (another session). Wait for it to finish or cancel it.");
+                return;
+            }
+            if (r == 0)
+            {
+                message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "Could not register the video; the previous session was kept.");
+                return;
+            }
+            if (strcmp(folder, vid) != 0)
+            {
+                app_log(APPLOG_INFO, "hls", NULL, NULL, "session '%s' -> video folder '%s' (hash by %s)\n", folder, vid, by_meta ? "metadata" : "content");
+                strcpy_s(folder, FOLDER_MAX, vid);
+            }
+        }
+        char name_raw[512];
+        read_header(message, "X-File-Name", name_raw, sizeof(name_raw));
+        url_decode(name_raw, file_name, sizeof(file_name));
+        frag_session_set_media(folder, &file->Meta, file_name, by_meta, file->Plan.Duration, file->Plan.Width, file->Plan.Height);
+    }
+
+    // Source stream statistics for the panel (no ffprobe).
+    char v_fps[16]; sprintf_s(v_fps, sizeof(v_fps), "%.3f", file->Plan.Fps);
+    const char* v_pixfmt = "yuv420p";   // typical 8-bit H.264/H.265 (the parse does not read pix_fmt)
+    // Video bitrate measured on the samples (the ladder's ceiling); without it, the approximate total.
+    int  v_bitrate = file->Plan.VideoBitrate > 0 ? file->Plan.VideoBitrate
+                   : (file->Plan.Duration > 0.0) ? (int)((double)message->ContentLength * 8.0 / file->Plan.Duration) : 0;
+    int  a_bitrate = file->Plan.AudioBitrate;   // measured on the audio samples (decides the copy on the audio ladder)
+
+    // Returns the track plan (without fragmenting yet). Fragmentation happens in step 2 through an
+    // EventSource on /video/prepare-stream/<folder>.
+    // "hidden": a cut file without re-encoding -- the screen asks what to do with the hidden stretch
+    // before fragmenting.
+    char e_title[800], e_author[800], e_file[1600];
+    json_esc(file->Meta.Title, e_title, sizeof(e_title)); json_esc(file->Meta.Author, e_author, sizeof(e_author)); json_esc(file_name, e_file, sizeof(e_file));
+    char json[6144];
+    int offset = sprintf_s(json, sizeof(json),
+        "{\"folder\":\"%s\",\"media\":{\"title\":\"%s\",\"author\":\"%s\",\"fileName\":\"%s\",\"hashFrom\":\"%s\"},"
+        "\"duration\":%.3f,\"width\":%d,\"height\":%d,\"segmentDuration\":%d,"
+        "\"hidden\":{\"seconds\":%.3f,\"frames\":%d,\"recorded\":%.3f},"
+        "\"stream\":\"/api/video/prepare-stream/%s\",\"dashStream\":\"/api/video/prepare-dash/%s\","
+        "\"source\":{\"vcodec\":\"%s\",\"pixfmt\":\"%s\",\"fps\":\"%s\",\"vbitrate\":%d,\"acodec\":\"%s\",\"achannels\":%d,\"asamplerate\":%d,\"abitrate\":%d},"
+        "\"tracks\":[",
+        folder, e_title, e_author, e_file, by_meta ? "metadata" : "content",
+        file->Plan.Duration, file->Plan.Width, file->Plan.Height, file->Plan.SegmentSeconds,
+        file->Plan.HiddenSeconds, file->Plan.HiddenFrames, file->Plan.Duration + file->Plan.HiddenSeconds, folder, folder,
+        file->Plan.VideoCodec, v_pixfmt, v_fps, v_bitrate, file->Plan.AudioCodec, file->Plan.AudioChannels, file->Plan.AudioSampleRate, a_bitrate);
+    for (int i = 0; i < file->Plan.TrackCount; i++)
+    {
+        offset += sprintf_s(json + offset, sizeof(json) - offset,
+            "%s{\"name\":\"%s\",\"width\":%d,\"height\":%d,\"bandwidth\":%d}",
+            i ? "," : "", file->Plan.Tracks[i].Name, file->Plan.Tracks[i].Width, file->Plan.Tracks[i].Height, file->Plan.Tracks[i].Bandwidth);
+    }
+    sprintf_s(json + offset, sizeof(json) - offset, "]}");
+
+    message->Response = message_response_create_content(
+        HTTP_STATUS_OK, APPLICATION_JSON, json, (int)strlen(json));
+}
+
+Element* appmedia_video_prepare(Message* message)
 {
     if (!message || message->ContentLength <= 0)
     {
         message->Response = message_response_create_text(HTTP_STATUS_BAD_REQUEST, "Video body is empty.");
+        return 0;
+    }
+    char no_space[300];
+    if (disk_guard_refuses(no_space, sizeof no_space))
+    {
+        message->Response = message_response_create_text(HTTP_STATUS_INSUFFICIENT_STORAGE, no_space);
         return 0;
     }
 
@@ -178,46 +262,46 @@ Element* hls_prepare_video(Message* message)
     read_header(message, "X-Hls-Folder", folder_raw, sizeof(folder_raw));
     sanitize_folder(folder_raw, folder, sizeof(folder));
 
-    printf("[hls] prepare folder='%s' content_length=%llu\n", folder, (unsigned long long)message->ContentLength);
+    app_log(APPLOG_INFO, "hls", NULL, NULL, "prepare folder='%s' content_length=%llu\n", folder, (unsigned long long)message->ContentLength);
 
-    // A sessao selecionada ja guarda um video (preparado ou nao): o upload vai para uma sessao
-    // NOVA com a mesma configuracao. Antes ele sobrescrevia a fonte e apagava a saida do video
-    // anterior -- escolher um segundo arquivo na mesma sessao destruia o primeiro.
+    // The selected session already holds a video (prepared or not): the upload goes to a NEW session
+    // with the same configuration. It used to overwrite the source and delete the previous video's
+    // output -- choosing a second file in the same session destroyed the first.
     if (frag_session_exists(folder) && frag_session_has_media(folder))
     {
-        char novo[80];
-        if (frag_session_fork(folder, novo, sizeof(novo)))
+        char fresh[80];
+        if (frag_session_fork(folder, fresh, sizeof(fresh)))
         {
-            printf("[hls] sessao '%s' ja tem um video: o upload vai para a sessao nova '%s'\n", folder, novo);
-            strcpy_s(folder, sizeof(folder), novo);
+            app_log(APPLOG_INFO, "hls", NULL, NULL, "session '%s' already has a video: the upload goes to the new session '%s'\n", folder, fresh);
+            strcpy_s(folder, sizeof(folder), fresh);
         }
         else
         {
-            message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "Nao foi possivel criar a sessao para o novo video; o anterior foi preservado.");
+            message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "Could not create the session for the new video; the previous one was kept.");
             return 0;
         }
     }
 
-    // Pasta pronta para a fonte nova: numa sessao o session.json fica e so sai o que foi
-    // gerado; fora de uma sessao (uso legado com X-Hls-Folder) a pasta inteira e limpa.
-    int pronta = frag_session_prepare_dir(folder);
-    if (pronta == FRAG_DIR_SEM_RAIZ)
+    // Folder ready for the new source: in a session the session.json stays and only what was
+    // generated leaves; outside a session (legacy use with X-Hls-Folder) the whole folder is cleared.
+    int ready = frag_session_prepare_dir(folder);
+    if (ready == FRAG_DIR_NO_ROOT)
     {
-        printf("[hls] falha ao criar a raiz das sessoes\n");
+        app_log(APPLOG_WARN, "hls", NULL, NULL, "could not create the sessions root\n");
         message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "Unable to create HLS base directory.");
         return 0;
     }
-    if (pronta == FRAG_DIR_EM_USO)
+    if (ready == FRAG_DIR_IN_USE)
     {
-        printf("[hls] falha ao limpar a pasta '%s' (arquivo em uso?)\n", folder);
+        app_log(APPLOG_WARN, "hls", NULL, NULL, "could not clear the folder '%s' (file in use?)\n", folder);
         message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR,
             "Unable to clear output folder (file in use).");
         return 0;
     }
     char source_path[900];
-    if (pronta != FRAG_DIR_OK || !frag_session_source_path(folder, source_path, sizeof(source_path)))
+    if (ready != FRAG_DIR_OK || !frag_session_source_path(folder, source_path, sizeof(source_path)))
     {
-        printf("[hls] falha ao criar a pasta '%s'\n", folder);
+        app_log(APPLOG_WARN, "hls", NULL, NULL, "could not create the folder '%s'\n", folder);
         message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "Unable to create output folder.");
         return 0;
     }
@@ -229,100 +313,34 @@ Element* hls_prepare_video(Message* message)
         return 0;
     }
 
-    // Plano: o que a fonte e (parse EMBUTIDO do MP4, sem ffprobe) e as pistas que serao geradas.
-    FragPlan plan;
-    if (!frag_plan(source_path, &plan))
+    // Plan: what the source is (BUILT-IN MP4 parse, no ffprobe) and the tracks that will be generated.
+    int in_session = frag_session_exists(folder);
+    MediaProbed* file = (MediaProbed*)calloc(1, sizeof(MediaProbed));
+    MediaProbeResult read = file ? media_link_probe(media_link_server(), source_path, in_session, file) : MEDIA_PROBE_UNAVAILABLE;
+    if (read != MEDIA_PROBE_OK)
     {
-        message->Response = message_response_create_text(HTTP_STATUS_BAD_REQUEST,
-            "Video invalido ou nao suportado (parse MP4 embutido).");
+        free(file);
+        message->Response = read == MEDIA_PROBE_UNAVAILABLE
+            ? message_response_create_text(HTTP_STATUS_SERVICE_UNAVAILABLE, "The server could not read the file now. Try again in a moment.")
+            : message_response_create_text(HTTP_STATUS_BAD_REQUEST, read == MEDIA_PROBE_CRASHED
+                ? "This file makes the reading fail; it was not accepted." : "Invalid or unsupported video (built-in MP4 parse).");
         return 0;
     }
-
-    // Biblioteca: cada video na pasta do PROPRIO hash (metadados descritivos ou, sem eles, o
-    // conteudo). A sessao criada pela tela ganha aqui o nome definitivo; se o mesmo video ja
-    // foi preparado antes, ela se junta a pasta dele. Fora de sessao (pasta digitada, uso
-    // legado), nada muda.
-    Mp4Meta meta; memset(&meta, 0, sizeof(meta));
-    int por_meta = 0;
-    char arquivo[512] = { 0 };
-    if (frag_session_exists(folder))
-    {
-        char vid[32];
-        if (frag_video_id(source_path, vid, sizeof(vid), &por_meta, &meta))
-        {
-            int r = frag_session_adopt(folder, vid);
-            if (r < 0)
-            {
-                message->Response = message_response_create_text(HTTP_STATUS_CONFLICT,
-                    "Este video ja esta sendo preparado (outra sessao). Aguarde terminar ou cancele.");
-                return 0;
-            }
-            if (r == 0)
-            {
-                message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "Nao foi possivel registrar o video; a sessao anterior foi preservada.");
-                return 0;
-            }
-            if (strcmp(folder, vid) != 0)
-            {
-                printf("[hls] sessao '%s' -> pasta do video '%s' (hash por %s)\n", folder, vid, por_meta ? "metadados" : "conteudo");
-                strcpy_s(folder, sizeof(folder), vid);
-            }
-        }
-        char nome_raw[512];
-        read_header(message, "X-File-Name", nome_raw, sizeof(nome_raw));
-        url_decode(nome_raw, arquivo, sizeof(arquivo));
-        frag_session_set_media(folder, &meta, arquivo, por_meta, plan.Duration, plan.Width, plan.Height);
-    }
-
-    // Estatisticas do fluxo de origem para o painel (sem ffprobe).
-    char v_fps[16]; sprintf_s(v_fps, sizeof(v_fps), "%.3f", plan.Fps);
-    const char* v_pixfmt = "yuv420p";   // H.264/H.265 8-bit tipico (parse nao le pix_fmt)
-    // Bitrate do video medido nas amostras (o teto da escada); sem ele, o total aproximado.
-    int  v_bitrate = plan.VideoBitrate > 0 ? plan.VideoBitrate
-                   : (plan.Duration > 0.0) ? (int)((double)message->ContentLength * 8.0 / plan.Duration) : 0;
-    int  a_bitrate = plan.AudioBitrate;   // medido nas amostras de audio (decide a copia na escada de audio)
-
-    // Retorna o plano de pistas (sem fragmentar ainda). A fragmentacao ocorre
-    // no passo 2 via EventSource em /video/prepare-stream/<folder>.
-    // "hidden": arquivo recortado sem recodificar -- a tela pergunta o que fazer com o trecho
-    // escondido antes de fragmentar.
-    char e_tit[800], e_aut[800], e_arq[1600];
-    json_esc(meta.Titulo, e_tit, sizeof(e_tit)); json_esc(meta.Autor, e_aut, sizeof(e_aut)); json_esc(arquivo, e_arq, sizeof(e_arq));
-    char json[6144];
-    int offset = sprintf_s(json, sizeof(json),
-        "{\"folder\":\"%s\",\"media\":{\"title\":\"%s\",\"author\":\"%s\",\"fileName\":\"%s\",\"hashFrom\":\"%s\"},"
-        "\"duration\":%.3f,\"width\":%d,\"height\":%d,\"segmentDuration\":%d,"
-        "\"hidden\":{\"seconds\":%.3f,\"frames\":%d,\"recorded\":%.3f},"
-        "\"stream\":\"/api/video/prepare-stream/%s\",\"dashStream\":\"/api/video/prepare-dash/%s\","
-        "\"source\":{\"vcodec\":\"%s\",\"pixfmt\":\"%s\",\"fps\":\"%s\",\"vbitrate\":%d,\"acodec\":\"%s\",\"achannels\":%d,\"asamplerate\":%d,\"abitrate\":%d},"
-        "\"tracks\":[",
-        folder, e_tit, e_aut, e_arq, por_meta ? "metadata" : "content",
-        plan.Duration, plan.Width, plan.Height, plan.SegmentSeconds,
-        plan.HiddenSeconds, plan.HiddenFrames, plan.Duration + plan.HiddenSeconds, folder, folder,
-        plan.VideoCodec, v_pixfmt, v_fps, v_bitrate, plan.AudioCodec, plan.AudioChannels, plan.AudioSampleRate, a_bitrate);
-    for (int i = 0; i < plan.TrackCount; i++)
-    {
-        offset += sprintf_s(json + offset, sizeof(json) - offset,
-            "%s{\"name\":\"%s\",\"width\":%d,\"height\":%d,\"bandwidth\":%d}",
-            i ? "," : "", plan.Tracks[i].Name, plan.Tracks[i].Width, plan.Tracks[i].Height, plan.Tracks[i].Bandwidth);
-    }
-    sprintf_s(json + offset, sizeof(json) - offset, "]}");
-
-    message->Response = message_response_create_content(
-        HTTP_STATUS_OK, APPLICATION_JSON, json, (int)strlen(json));
+    prepare_answer(message, folder, file, in_session);
+    free(file);
     return 0;
 }
 
-// ---- Passo 2: processamento com progresso (job + assinatura) ---------------
+// ---- Step 2: processing with progress (job + subscription) ------------------
 //
-// O trabalho roda num JOB (pista longa do servidor), um por tipo+pasta, que PUBLICA os
-// eventos no topico de mesmo nome. A rota so inicia o job (se ainda nao roda) e ASSINA o
-// topico: retorna na hora, e o fluxo SSE fica aberto no reator sem ocupar thread nenhuma.
-// Recarregar a pagina no meio reassina: chega o estado atual (retido) e segue dali.
-// Antes o job rodava DENTRO do handler, escrevendo no socket: a thread ficava presa os
-// minutos da conversao, e quem se desconectava perdia o acompanhamento.
+// The work runs in a JOB (the server's long lane), one per type+folder, which PUBLISHES the events
+// on the topic of the same name. The route only starts the job (if not running yet) and SUBSCRIBES
+// to the topic: it returns at once, and the SSE stream stays open in the reactor without holding
+// any thread. Reloading the page in the middle resubscribes: the current (retained) state arrives
+// and it goes on from there. The job used to run INSIDE the handler, writing to the socket: the
+// thread was stuck for the minutes of the conversion, and whoever disconnected lost the progress.
 //
-// O job so escolhe QUAL processamento pedir ao MediaGateway (frag_process) e adapta os eventos.
+// The job only chooses WHICH processing to ask the MediaGateway for (frag_process) and adapts the events.
 
 typedef struct
 {
@@ -332,7 +350,7 @@ typedef struct
 }
 VideoJob;
 
-static VideoJob* video_job_novo(const char* folder)
+static VideoJob* video_job_new(const char* folder)
 {
     VideoJob* v = (VideoJob*)calloc(1, sizeof(VideoJob));
     if (!v) return 0;
@@ -340,15 +358,22 @@ static VideoJob* video_job_novo(const char* folder)
     return v;
 }
 
-// Um job por topico: se ja roda, app_job_iniciar libera 'v' e so a assinatura vale.
-static void inicia_e_assina(Message* message, const char* topico, AppJobFn fn, VideoJob* v)
+// One job per topic: if it already runs, app_job_start frees 'v' and only the subscription counts.
+static void start_and_subscribe(Message* message, const char* topic, AppJobFn fn, VideoJob* v)
 {
-    if (!v) { message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "Sem memoria."); return; }
-    app_job_iniciar(app_request_server(message), topico, fn, v, free);
-    app_assinar(message, topico);
+    char no_space[300];
+    if (!app_job_running(app_request_server(message), topic) && disk_guard_refuses(no_space, sizeof no_space))
+    {
+        free(v);
+        message->Response = message_response_create_text(HTTP_STATUS_INSUFFICIENT_STORAGE, no_space);
+        return;
+    }
+    if (!v) { message->Response = message_response_create_text(HTTP_STATUS_INTERNAL_ERROR, "Out of memory."); return; }
+    app_job_start(app_request_server(message), topic, fn, v, free);
+    app_subscribe(message, topic);
 }
 
-// Le a pasta (penultimo segmento) e/ou o codec (ultimo segmento) da rota.
+// Reads the folder (second-to-last segment) and/or the codec (last segment) of the route.
 static void route_segment(Message* message, int from_end, char* out, size_t out_size)
 {
     if (out_size > 0) out[0] = '\0';
@@ -360,7 +385,7 @@ static void route_segment(Message* message, int from_end, char* out, size_t out_
     out[n] = '\0';
 }
 
-// ---- HLS (H.264 multi-resolucao) ------------------------------------------
+// ---- HLS (multi-resolution H.264) -------------------------------------------
 // GET /api/video/prepare-stream/<folder>  (EventSource)
 
 static void job_hls(AppJob* job, void* arg)
@@ -368,35 +393,51 @@ static void job_hls(AppJob* job, void* arg)
     VideoJob* v = (VideoJob*)arg;
     SseAdapter ad; memset(&ad, 0, sizeof(ad)); ad.job = job;
     frag_process_hls(v->folder, sse_feedback, &ad);
+    disk_guard_kick();
 }
 
-Element* hls_stream_video(Message* message)
+Element* appmedia_video_hls(Message* message)
 {
-    // A pasta chega como ultimo segmento da rota (query-string nao e suportada).
+    // The folder arrives as the last route segment (query strings are not supported).
     char raw[128] = { 0 }, folder[FOLDER_MAX];
     route_segment(message, 0, raw, sizeof(raw));
     sanitize_folder(raw, folder, sizeof(folder));
 
-    char topico[192];
-    sprintf_s(topico, sizeof(topico), "hls/%s", folder);
-    inicia_e_assina(message, topico, job_hls, video_job_novo(folder));
+    char topic[192];
+    appmedia_video_h264_topic(folder, topic, sizeof(topic));
+    start_and_subscribe(message, topic, job_hls, video_job_new(folder));
     return 0;
 }
 
-// ---- DASH + VP9/AV1 (streaming adaptativo, WebM) --------------------------
+void appmedia_video_h264_topic(const char* folder, char* out, size_t out_size)
+{
+    snprintf(out, out_size, "hls/%s", folder);
+}
+
+int appmedia_video_h264_start(AppServerInfo* server, const char* folder)
+{
+    VideoJob* v = video_job_new(folder);
+    if (!v) return -1;
+    char topic[192];
+    appmedia_video_h264_topic(folder, topic, sizeof(topic));
+    return app_job_start(server, topic, job_hls, v, free) ? 1 : 0;   // running: frees 'v'
+}
+
+// ---- DASH + VP9/AV1 (adaptive streaming, WebM) ------------------------------
 // GET /api/video/prepare-dash/<folder>[/<codec>]  (EventSource)
-// Gera o manifesto + segmentos WebM ({VP9|AV1}). Reproduzido no front com dash.js.
+// Produces the manifest + WebM segments ({VP9|AV1}). Played on the front end with dash.js.
 
 static void job_dash(AppJob* job, void* arg)
 {
     VideoJob* v = (VideoJob*)arg;
     SseAdapter ad; memset(&ad, 0, sizeof(ad)); ad.job = job;
     frag_process_dash(v->folder, v->is_av1, sse_feedback, &ad);
+    disk_guard_kick();
 }
 
-Element* dash_stream_video(Message* message)
+Element* appmedia_video_dash(Message* message)
 {
-    // rota: /api/video/prepare-dash/<folder>[/<codec>]  (codec = vp9 | av1; default vp9)
+    // route: /api/video/prepare-dash/<folder>[/<codec>]  (codec = vp9 | av1; default vp9)
     char last[64] = { 0 }, prev[128] = { 0 };
     route_segment(message, 0, last, sizeof(last));
     route_segment(message, 1, prev, sizeof(prev));
@@ -415,37 +456,60 @@ Element* dash_stream_video(Message* message)
     char folder[FOLDER_MAX];
     sanitize_folder(folder_raw, folder, sizeof(folder));
 
-    VideoJob* v = video_job_novo(folder);
+    VideoJob* v = video_job_new(folder);
     if (v) v->is_av1 = is_av1;
-    char topico[192];
-    sprintf_s(topico, sizeof(topico), "dash/%s/%s", folder, is_av1 ? "av1" : "vp9");
-    inicia_e_assina(message, topico, job_dash, v);
+    char topic[192];
+    appmedia_video_dash_topic(folder, is_av1, topic, sizeof(topic));
+    start_and_subscribe(message, topic, job_dash, v);
     return 0;
 }
 
-// ---- Conversao para ARQUIVO unico -----------------------------------------
+void appmedia_video_dash_topic(const char* folder, int av1, char* out, size_t out_size)
+{
+    snprintf(out, out_size, "dash/%s/%s", folder, av1 ? "av1" : "vp9");
+}
+
+int appmedia_video_dash_start(AppServerInfo* server, const char* folder, int av1)
+{
+    VideoJob* v = video_job_new(folder);
+    if (!v) return -1;
+    v->is_av1 = av1;
+    char topic[192];
+    appmedia_video_dash_topic(folder, av1, topic, sizeof(topic));
+    return app_job_start(server, topic, job_dash, v, free) ? 1 : 0;   // running: frees 'v'
+}
+
+int appmedia_video_save_body(Message* message, const char* path, char* err, size_t err_size)
+{
+    int ok = write_input(message, path);
+    if (!ok && err && err_size) snprintf(err, err_size, "%s", g_last_error);
+    return ok;
+}
+
+// ---- Conversion to a single FILE --------------------------------------------
 // GET /api/video/convert/<folder>/<codec>   (EventSource)
-// Transcodifica source.mp4 inteiro para um arquivo no codec escolhido.
-// codec: h264/h265 -> output.mp4 ; vp9/av1 -> output-vp9.mp4 / output-av1.mp4 (o AAC original
-// vai junto). Sem HLS/DASH (arquivo direto).
+// Transcodes the whole source.mp4 into a file in the chosen codec.
+// codec: h264/h265 -> output.mp4 ; vp9/av1 -> output-vp9.mp4 / output-av1.mp4 (the original AAC goes
+// along). No HLS/DASH (a plain file).
 
 static void job_convert(AppJob* job, void* arg)
 {
     VideoJob* v = (VideoJob*)arg;
     SseAdapter ad; memset(&ad, 0, sizeof(ad)); ad.job = job;
     frag_process_file(v->folder, v->codec, sse_feedback, &ad);
+    disk_guard_kick();
 }
 
-Element* convert_file(Message* message)
+Element* appmedia_video_convert(Message* message)
 {
     char codec_raw[32] = { 0 };
     char folder_raw[128] = { 0 };
     char folder[FOLDER_MAX];
-    route_segment(message, 0, codec_raw, sizeof(codec_raw));   // ultimo = codec
-    route_segment(message, 1, folder_raw, sizeof(folder_raw)); // penultimo = folder
+    route_segment(message, 0, codec_raw, sizeof(codec_raw));   // last = codec
+    route_segment(message, 1, folder_raw, sizeof(folder_raw)); // second to last = folder
     sanitize_folder(folder_raw, folder, sizeof(folder));
 
-    // Normaliza o codec (minusculas, apenas letras/numeros).
+    // Normalizes the codec (lower case, letters/digits only).
     char codec[32]; size_t ci = 0;
     for (size_t i = 0; codec_raw[i] && ci < sizeof(codec) - 1; i++)
     {
@@ -455,10 +519,10 @@ Element* convert_file(Message* message)
     }
     codec[ci] = '\0';
 
-    VideoJob* v = video_job_novo(folder);
+    VideoJob* v = video_job_new(folder);
     if (v) sprintf_s(v->codec, sizeof(v->codec), "%s", codec);
-    char topico[192];
-    sprintf_s(topico, sizeof(topico), "convert/%s/%s", folder, codec);
-    inicia_e_assina(message, topico, job_convert, v);
+    char topic[192];
+    sprintf_s(topic, sizeof(topic), "convert/%s/%s", folder, codec);
+    start_and_subscribe(message, topic, job_convert, v);
     return 0;
 }

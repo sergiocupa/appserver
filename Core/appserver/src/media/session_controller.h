@@ -2,11 +2,20 @@
 
 #include "appserver.h"
 
-// Rotas de sessao de fragmentacao. O appserver nao encaminha verbo nem query-string,
-// entao a acao vai no caminho:
-//   POST /api/session/create        (corpo opcional: {"name":"..."})
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Fragmentation session routes. The appserver does not forward the verb nor the query string, so
+// the action goes in the path:
+//   POST /api/session/create        (optional body: {"name":"..."})
 //   GET  /api/session/list
 //   GET  /api/session/get/<id>
+//   POST /api/session/config/<id>   (body: {"input":{...},"output":{...},"cutFiles":"..."})
 //   GET  /api/session/cancel/<id>
 //   GET  /api/session/delete/<id>
-Element* session_route(Message* message);
+Element* appmedia_session_route(Message* message);
+
+#ifdef __cplusplus
+}
+#endif

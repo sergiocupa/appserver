@@ -57,15 +57,13 @@
 /tools/*.dox
 /tools/tiny_ssim
 /vp8_api1_migration.dox
-/vp[89x]_rtcd.h
 /vpx.pc
-/vpx_config.c
-/vpx_config.h
-/vpx_dsp_rtcd.h
-/vpx_scale_rtcd.h
-/vpx_version.h
 /vpxdec
 /vpxdec.dox
 /vpxenc
 /vpxenc.dox
 TAGS
+
+# appserver (16/11): a configuracao do Windows (x86_64-win64-vs17) que o libvpx.vcxproj usa e
+# versionada; sem ela um clone novo nao compila. Refazer com codecs/regen-vpx-windows.sh.
+!/vpx_config.asm

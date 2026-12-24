@@ -52,7 +52,7 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings">
-    <Import Project="E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\EbVersionHeaderGen.dir\nasm.props" />
+    <Import Project="E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\EbVersionHeaderGen.dir\nasm.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
@@ -67,7 +67,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <Midl>
-      <AdditionalIncludeDirectories>E:\git\appserver\codecs\svtav1\.;E:\git\appserver\codecs\svtav1\Source\API;E:\git\appserver\codecs\svtav1\Source\Lib\Codec;E:\git\appserver\codecs\svtav1\Source\Lib\C_DEFAULT;E:\git\appserver\codecs\svtav1\third_party\fastfeat;E:\git\appserver\codecs\svtav1\Source\Lib\Globals;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSE2;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSSE3;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSE4_1;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_AVX2;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_AVX512;E:\git\appserver\codecs\svtav1\third_party\cpuinfo\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>E:\git\appserver\Core\codecs\svtav1\.;E:\git\appserver\Core\codecs\svtav1\Source\API;E:\git\appserver\Core\codecs\svtav1\Source\Lib\Codec;E:\git\appserver\Core\codecs\svtav1\Source\Lib\C_DEFAULT;E:\git\appserver\Core\codecs\svtav1\third_party\fastfeat;E:\git\appserver\Core\codecs\svtav1\Source\Lib\Globals;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSE2;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSSE3;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSE4_1;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_AVX2;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_AVX512;E:\git\appserver\Core\codecs\svtav1\third_party\cpuinfo\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
       <HeaderFileName>%(Filename).h</HeaderFileName>
       <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
@@ -77,7 +77,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <Midl>
-      <AdditionalIncludeDirectories>E:\git\appserver\codecs\svtav1\.;E:\git\appserver\codecs\svtav1\Source\API;E:\git\appserver\codecs\svtav1\Source\Lib\Codec;E:\git\appserver\codecs\svtav1\Source\Lib\C_DEFAULT;E:\git\appserver\codecs\svtav1\third_party\fastfeat;E:\git\appserver\codecs\svtav1\Source\Lib\Globals;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSE2;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSSE3;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSE4_1;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_AVX2;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_AVX512;E:\git\appserver\codecs\svtav1\third_party\cpuinfo\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>E:\git\appserver\Core\codecs\svtav1\.;E:\git\appserver\Core\codecs\svtav1\Source\API;E:\git\appserver\Core\codecs\svtav1\Source\Lib\Codec;E:\git\appserver\Core\codecs\svtav1\Source\Lib\C_DEFAULT;E:\git\appserver\Core\codecs\svtav1\third_party\fastfeat;E:\git\appserver\Core\codecs\svtav1\Source\Lib\Globals;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSE2;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSSE3;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSE4_1;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_AVX2;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_AVX512;E:\git\appserver\Core\codecs\svtav1\third_party\cpuinfo\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
       <HeaderFileName>%(Filename).h</HeaderFileName>
       <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
@@ -87,7 +87,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">
     <Midl>
-      <AdditionalIncludeDirectories>E:\git\appserver\codecs\svtav1\.;E:\git\appserver\codecs\svtav1\Source\API;E:\git\appserver\codecs\svtav1\Source\Lib\Codec;E:\git\appserver\codecs\svtav1\Source\Lib\C_DEFAULT;E:\git\appserver\codecs\svtav1\third_party\fastfeat;E:\git\appserver\codecs\svtav1\Source\Lib\Globals;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSE2;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSSE3;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSE4_1;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_AVX2;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_AVX512;E:\git\appserver\codecs\svtav1\third_party\cpuinfo\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>E:\git\appserver\Core\codecs\svtav1\.;E:\git\appserver\Core\codecs\svtav1\Source\API;E:\git\appserver\Core\codecs\svtav1\Source\Lib\Codec;E:\git\appserver\Core\codecs\svtav1\Source\Lib\C_DEFAULT;E:\git\appserver\Core\codecs\svtav1\third_party\fastfeat;E:\git\appserver\Core\codecs\svtav1\Source\Lib\Globals;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSE2;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSSE3;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSE4_1;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_AVX2;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_AVX512;E:\git\appserver\Core\codecs\svtav1\third_party\cpuinfo\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
       <HeaderFileName>%(Filename).h</HeaderFileName>
       <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
@@ -97,7 +97,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">
     <Midl>
-      <AdditionalIncludeDirectories>E:\git\appserver\codecs\svtav1\.;E:\git\appserver\codecs\svtav1\Source\API;E:\git\appserver\codecs\svtav1\Source\Lib\Codec;E:\git\appserver\codecs\svtav1\Source\Lib\C_DEFAULT;E:\git\appserver\codecs\svtav1\third_party\fastfeat;E:\git\appserver\codecs\svtav1\Source\Lib\Globals;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSE2;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSSE3;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_SSE4_1;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_AVX2;E:\git\appserver\codecs\svtav1\Source\Lib\ASM_AVX512;E:\git\appserver\codecs\svtav1\third_party\cpuinfo\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>E:\git\appserver\Core\codecs\svtav1\.;E:\git\appserver\Core\codecs\svtav1\Source\API;E:\git\appserver\Core\codecs\svtav1\Source\Lib\Codec;E:\git\appserver\Core\codecs\svtav1\Source\Lib\C_DEFAULT;E:\git\appserver\Core\codecs\svtav1\third_party\fastfeat;E:\git\appserver\Core\codecs\svtav1\Source\Lib\Globals;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSE2;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSSE3;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_SSE4_1;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_AVX2;E:\git\appserver\Core\codecs\svtav1\Source\Lib\ASM_AVX512;E:\git\appserver\Core\codecs\svtav1\third_party\cpuinfo\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
       <HeaderFileName>%(Filename).h</HeaderFileName>
       <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
@@ -106,10 +106,10 @@
     </Midl>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <CustomBuild Include="E:\git\appserver\codecs\svtav1\_vsbuild\CMakeFiles\613d8358ff06c81b55bac192fbd0021b\EbVersionHeaderGen.rule">
+    <CustomBuild Include="E:\git\appserver\Core\codecs\svtav1\_vsbuild\CMakeFiles\613d8358ff06c81b55bac192fbd0021b\EbVersionHeaderGen.rule">
       <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Generating version header</Message>
       <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -D INPUT_FILE=E:/git/appserver/codecs/svtav1/Source/Lib/Codec/EbVersion.h.in -D OUTPUT_FILE=EbVersion.h -D GIT_ROOT_DIR=E:/git/appserver/codecs/svtav1 -D PACKAGE_VERSION_STRING=2.3.0 -P E:/git/appserver/codecs/svtav1/Source/Lib/Codec/ConfigureGitVersion.cmake
+"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -D INPUT_FILE=E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/EbVersion.h.in -D OUTPUT_FILE=EbVersion.h -D GIT_ROOT_DIR=E:/git/appserver/Core/codecs/svtav1 -D PACKAGE_VERSION_STRING=2.3.0 -P E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/ConfigureGitVersion.cmake
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
@@ -118,12 +118,12 @@ exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">%(AdditionalInputs)</AdditionalInputs>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen</Outputs>
       <LinkObjects Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</LinkObjects>
       <VerifyInputsAndOutputsExist Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</VerifyInputsAndOutputsExist>
       <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Generating version header</Message>
       <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -D INPUT_FILE=E:/git/appserver/codecs/svtav1/Source/Lib/Codec/EbVersion.h.in -D OUTPUT_FILE=EbVersion.h -D GIT_ROOT_DIR=E:/git/appserver/codecs/svtav1 -D PACKAGE_VERSION_STRING=2.3.0 -P E:/git/appserver/codecs/svtav1/Source/Lib/Codec/ConfigureGitVersion.cmake
+"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -D INPUT_FILE=E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/EbVersion.h.in -D OUTPUT_FILE=EbVersion.h -D GIT_ROOT_DIR=E:/git/appserver/Core/codecs/svtav1 -D PACKAGE_VERSION_STRING=2.3.0 -P E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/ConfigureGitVersion.cmake
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
@@ -132,12 +132,12 @@ exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">%(AdditionalInputs)</AdditionalInputs>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen</Outputs>
       <LinkObjects Condition="'$(Configuration)|$(Platform)'=='Release|x64'">false</LinkObjects>
       <VerifyInputsAndOutputsExist Condition="'$(Configuration)|$(Platform)'=='Release|x64'">false</VerifyInputsAndOutputsExist>
       <Message Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">Generating version header</Message>
       <Command Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -D INPUT_FILE=E:/git/appserver/codecs/svtav1/Source/Lib/Codec/EbVersion.h.in -D OUTPUT_FILE=EbVersion.h -D GIT_ROOT_DIR=E:/git/appserver/codecs/svtav1 -D PACKAGE_VERSION_STRING=2.3.0 -P E:/git/appserver/codecs/svtav1/Source/Lib/Codec/ConfigureGitVersion.cmake
+"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -D INPUT_FILE=E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/EbVersion.h.in -D OUTPUT_FILE=EbVersion.h -D GIT_ROOT_DIR=E:/git/appserver/Core/codecs/svtav1 -D PACKAGE_VERSION_STRING=2.3.0 -P E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/ConfigureGitVersion.cmake
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
@@ -146,12 +146,12 @@ exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">%(AdditionalInputs)</AdditionalInputs>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen</Outputs>
       <LinkObjects Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">false</LinkObjects>
       <VerifyInputsAndOutputsExist Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">false</VerifyInputsAndOutputsExist>
       <Message Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">Generating version header</Message>
       <Command Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -D INPUT_FILE=E:/git/appserver/codecs/svtav1/Source/Lib/Codec/EbVersion.h.in -D OUTPUT_FILE=EbVersion.h -D GIT_ROOT_DIR=E:/git/appserver/codecs/svtav1 -D PACKAGE_VERSION_STRING=2.3.0 -P E:/git/appserver/codecs/svtav1/Source/Lib/Codec/ConfigureGitVersion.cmake
+"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -D INPUT_FILE=E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/EbVersion.h.in -D OUTPUT_FILE=EbVersion.h -D GIT_ROOT_DIR=E:/git/appserver/Core/codecs/svtav1 -D PACKAGE_VERSION_STRING=2.3.0 -P E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/ConfigureGitVersion.cmake
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
@@ -160,17 +160,17 @@ exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">%(AdditionalInputs)</AdditionalInputs>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen</Outputs>
       <LinkObjects Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">false</LinkObjects>
       <VerifyInputsAndOutputsExist Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">false</VerifyInputsAndOutputsExist>
     </CustomBuild>
   </ItemGroup>
   <ItemGroup>
-    <CustomBuild Include="E:\git\appserver\codecs\svtav1\Source\Lib\Codec\CMakeLists.txt">
+    <CustomBuild Include="E:\git\appserver\Core\codecs\svtav1\Source\Lib\Codec\CMakeLists.txt">
       <UseUtf8Encoding>Always</UseUtf8Encoding>
-      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Building Custom Rule E:/git/appserver/codecs/svtav1/Source/Lib/Codec/CMakeLists.txt</Message>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Building Custom Rule E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/CMakeLists.txt</Message>
       <Command Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/git/appserver/codecs/svtav1 -BE:/git/appserver/codecs/svtav1/_vsbuild --check-stamp-file E:/git/appserver/codecs/svtav1/_vsbuild/Source/Lib/Codec/CMakeFiles/generate.stamp
+"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/git/appserver/Core/codecs/svtav1 -BE:/git/appserver/Core/codecs/svtav1/_vsbuild --check-stamp-file E:/git/appserver/Core/codecs/svtav1/_vsbuild/Source/Lib/Codec/CMakeFiles/generate.stamp
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
@@ -179,11 +179,11 @@ exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-4.3\Templates\MSBuild\nasm.props.in;%(AdditionalInputs)</AdditionalInputs>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\generate.stamp</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\generate.stamp</Outputs>
       <LinkObjects Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</LinkObjects>
-      <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Building Custom Rule E:/git/appserver/codecs/svtav1/Source/Lib/Codec/CMakeLists.txt</Message>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Building Custom Rule E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/CMakeLists.txt</Message>
       <Command Condition="'$(Configuration)|$(Platform)'=='Release|x64'">setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/git/appserver/codecs/svtav1 -BE:/git/appserver/codecs/svtav1/_vsbuild --check-stamp-file E:/git/appserver/codecs/svtav1/_vsbuild/Source/Lib/Codec/CMakeFiles/generate.stamp
+"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/git/appserver/Core/codecs/svtav1 -BE:/git/appserver/Core/codecs/svtav1/_vsbuild --check-stamp-file E:/git/appserver/Core/codecs/svtav1/_vsbuild/Source/Lib/Codec/CMakeFiles/generate.stamp
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
@@ -192,11 +192,11 @@ exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-4.3\Templates\MSBuild\nasm.props.in;%(AdditionalInputs)</AdditionalInputs>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\generate.stamp</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|x64'">E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\generate.stamp</Outputs>
       <LinkObjects Condition="'$(Configuration)|$(Platform)'=='Release|x64'">false</LinkObjects>
-      <Message Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">Building Custom Rule E:/git/appserver/codecs/svtav1/Source/Lib/Codec/CMakeLists.txt</Message>
+      <Message Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">Building Custom Rule E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/CMakeLists.txt</Message>
       <Command Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/git/appserver/codecs/svtav1 -BE:/git/appserver/codecs/svtav1/_vsbuild --check-stamp-file E:/git/appserver/codecs/svtav1/_vsbuild/Source/Lib/Codec/CMakeFiles/generate.stamp
+"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/git/appserver/Core/codecs/svtav1 -BE:/git/appserver/Core/codecs/svtav1/_vsbuild --check-stamp-file E:/git/appserver/Core/codecs/svtav1/_vsbuild/Source/Lib/Codec/CMakeFiles/generate.stamp
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
@@ -205,11 +205,11 @@ exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-4.3\Templates\MSBuild\nasm.props.in;%(AdditionalInputs)</AdditionalInputs>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\generate.stamp</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\generate.stamp</Outputs>
       <LinkObjects Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|x64'">false</LinkObjects>
-      <Message Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">Building Custom Rule E:/git/appserver/codecs/svtav1/Source/Lib/Codec/CMakeLists.txt</Message>
+      <Message Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">Building Custom Rule E:/git/appserver/Core/codecs/svtav1/Source/Lib/Codec/CMakeLists.txt</Message>
       <Command Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">setlocal
-"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/git/appserver/codecs/svtav1 -BE:/git/appserver/codecs/svtav1/_vsbuild --check-stamp-file E:/git/appserver/codecs/svtav1/_vsbuild/Source/Lib/Codec/CMakeFiles/generate.stamp
+"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SE:/git/appserver/Core/codecs/svtav1 -BE:/git/appserver/Core/codecs/svtav1/_vsbuild --check-stamp-file E:/git/appserver/Core/codecs/svtav1/_vsbuild/Source/Lib/Codec/CMakeFiles/generate.stamp
 if %errorlevel% neq 0 goto :cmEnd
 :cmEnd
 endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
@@ -218,17 +218,17 @@ exit /b %1
 :cmDone
 if %errorlevel% neq 0 goto :VCEnd</Command>
       <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-4.3\Templates\MSBuild\nasm.props.in;%(AdditionalInputs)</AdditionalInputs>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\generate.stamp</Outputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\generate.stamp</Outputs>
       <LinkObjects Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|x64'">false</LinkObjects>
     </CustomBuild>
   </ItemGroup>
   <ItemGroup>
-    <None Include="E:\git\appserver\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen">
+    <None Include="E:\git\appserver\Core\codecs\svtav1\_vsbuild\Source\Lib\Codec\CMakeFiles\EbVersionHeaderGen">
     </None>
   </ItemGroup>
   <ItemGroup />
   <ItemGroup>
-    <ProjectReference Include="E:\git\appserver\codecs\svtav1\_vsbuild\ZERO_CHECK.vcxproj">
+    <ProjectReference Include="E:\git\appserver\Core\codecs\svtav1\_vsbuild\ZERO_CHECK.vcxproj">
       <Project>{361BA879-E149-39E3-A35E-60F638ADF168}</Project>
       <Name>ZERO_CHECK</Name>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

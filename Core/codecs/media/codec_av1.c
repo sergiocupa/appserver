@@ -4,7 +4,7 @@
 //  Modulo AV1 (encoder) via SVT-AV1. Ative com -DHAVE_SVTAV1 (vcpkg install svt-av1).
 //  ATENCAO: a API do SVT-AV1 muda entre versoes - conferir os nomes/campos contra a
 //  versao instalada (svt_av1_enc_* / EbSvtAv1EncConfiguration / EbSvtIOFormat).
-//  NAO TESTADO EM RUNTIME.
+//  Executado pelos testes Codecs.* (inclusive QuadroChavePedidoAv1), Video.DashAv1* e GatewayMatriz.*.
 
 #include "media_codec.h"
 #include "codec_parallel.h"
@@ -87,10 +87,14 @@ static int av1_send(MediaEncoder* e, const MediaFrame* f)
     // Formula do proprio SVT para 4:2:0 8-bit: w*h + 2*((w*h) >> 1) = w*h*3/2.
     c->in->n_filled_len = (uint32_t)(c->width * c->height * 3 / 2);
     c->in->flags        = 0;
-    c->in->pts          = c->pts++;
-    c->in->pic_type     = EB_AV1_INVALID_PICTURE;   // deixa o encoder decidir
+    c->in->pts          = c->pts;
+    // Quadro-chave pedido (ex.: PLI/FIR do WebRTC). Com intra_refresh_type = KF_REFRESH o SVT
+    // faz deste quadro um KEY_FRAME (pd_process.c) sem precisar de force_key_frames, que
+    // nao e aceito em VBR. Sem pedido, o encoder decide.
+    c->in->pic_type     = f->KeyFrame ? EB_AV1_KEY_PICTURE : EB_AV1_INVALID_PICTURE;
 
-    svt_av1_enc_send_picture(c->handle, c->in);
+    if (svt_av1_enc_send_picture(c->handle, c->in) != EB_ErrorNone) return -1;    // recusado: nao conta
+    c->pts++;
     return 0;
 }
 
@@ -183,7 +187,8 @@ MediaEncoder* av1_encoder_open(const MediaEncoderParams* p)
     // DASH pedido com segmentos de 2 s saia com segmentos de 6,7 s (medido: 161 quadros a 24
     // fps) -- troca de qualidade e salto mais lentos. E grupo FECHADO (IDR): cada segmento tem
     // de poder ser decodificado sozinho.
-    cfg.intra_period_length    = (int32_t)((p->Fps > 0 ? p->Fps : 30) * 2);
+    // GopFrames > 0: o gateway pediu um GOP que divide o segmento (pendencia 3.4); senao, 2 s
+    cfg.intra_period_length    = p->GopFrames > 0 ? (int32_t)p->GopFrames : (int32_t)((p->Fps > 0 ? p->Fps : 30) * 2);
     cfg.intra_refresh_type     = SVT_AV1_KF_REFRESH;
 
     // Paralelismo POR INSTANCIA. Sem isto, cada encoder se dimensiona para a maquina
@@ -196,7 +201,7 @@ MediaEncoder* av1_encoder_open(const MediaEncoderParams* p)
     // Nao ha teto de geometria aqui: o campo e um NIVEL de configuracao interna do SVT
     // (1..6), nao uma contagem de threads nem uma divisao do quadro.
     {
-        int t = codec_threads(p->Threads, codec_nucleos_fisicos() / 2, 0);
+        int t = codec_threads(p->Threads, codec_physical_cores() / 2, 0);
         uint32_t level = (uint32_t)(t < 6 ? t : 6);
         cfg.level_of_parallelism = level;
         cfg.logical_processors   = level;   // nome antigo do mesmo controle (SVT < 3.0)
@@ -339,14 +344,14 @@ MediaDecoder* av1_decoder_open(void) { return 0; }   // dav1d nao compilado
 #include "codec_plugin.h"
 
 #ifdef HAVE_SVTAV1
-  #define SVT_COMPILADO 1
+  #define SVT_COMPILED 1
 #else
-  #define SVT_COMPILADO 0
+  #define SVT_COMPILED 0
 #endif
 #ifdef HAVE_DAV1D
-  #define DAV1D_COMPILADO 1
+  #define DAV1D_COMPILED 1
 #else
-  #define DAV1D_COMPILADO 0
+  #define DAV1D_COMPILED 0
 #endif
 
 static MediaEncoder* av1_plugin_enc(const MediaEncoderParams* p, char* detail, int size)
@@ -362,7 +367,7 @@ static const CodecPlugin AV1[] =
     {
         CODEC_PLUGIN_ABI, MEDIA_CODEC_AV1, CODEC_ROLE_ENCODE,
         "svt-av1", "SVT-AV1, kernels AVX2/AVX-512",
-        CODEC_OS_ALL, CODEC_ARCH_ALL, SVT_COMPILADO, 0,
+        CODEC_OS_ALL, CODEC_ARCH_ALL, SVT_COMPILED, 0,
         ISA_AVX2, ISA_AVX512, 1,
         av1_plugin_enc,
         0, 0, 0,
@@ -375,7 +380,7 @@ static const CodecPlugin AV1[] =
         // declarado e AVX2, para nao anunciar o que talvez nao rode.
         CODEC_PLUGIN_ABI, MEDIA_CODEC_AV1, CODEC_ROLE_DECODE,
         "dav1d", "dav1d",
-        CODEC_OS_ALL, CODEC_ARCH_ALL, DAV1D_COMPILADO, 0,
+        CODEC_OS_ALL, CODEC_ARCH_ALL, DAV1D_COMPILED, 0,
         ISA_SSSE3, ISA_AVX2, 0,
         0,
         av1_decoder_open, 0, 0,

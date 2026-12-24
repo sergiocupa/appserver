@@ -24,7 +24,10 @@ typedef enum
     MEDIA_CODEC_VP9,    //       (video)
     MEDIA_CODEC_AV1,    //       (video)
     MEDIA_CODEC_OPUS,   //       (audio)
-    MEDIA_CODEC_AAC     //       (audio)  -- normalmente so decode na entrada
+    MEDIA_CODEC_AAC,    //       (audio)  -- normalmente so decode na entrada
+    // Novos entram NO FIM: o numero de cada codec vai nos plugins (CodecPlugin.Codec) e o
+    // carregador o usa como bit (codec_plugin_load_for); mudar a ordem quebraria plugin ja compilado.
+    MEDIA_CODEC_VP8     //       (video)  -- so decode (libvpx, no modulo do VP9; 16/11)
 } MediaCodec;
 
 typedef enum { MEDIA_KIND_VIDEO = 0, MEDIA_KIND_AUDIO = 1 } MediaKind;
@@ -83,6 +86,10 @@ typedef struct
     int SampleRate, Channels;
     // AAC: tipo de objeto de audio (2 = AAC-LC, 5 = HE-AAC, que e AAC-LC com SBR); 0 = AAC-LC.
     int AudioProfile;
+
+    // Video: quadros entre IDRs periodicos. 0 = padrao do codec (2 s, que casa com segmentos
+    // HLS/DASH). Ao vivo (WebRTC) o IDR vem por pedido (PLI), e um GOP longo poupa banda.
+    int GopFrames;
 } MediaEncoderParams;
 
 // ---- Encoder: interface (vtable) que CADA codec implementa -----------------
@@ -114,6 +121,11 @@ struct MediaEncoder
     // Audio: amostras por canal de cada pacote (AAC-LC 1024, HE-AAC 2048) e atraso do encoder,
     // na taxa de entrada. Os pacotes ja saem com o atraso descontado no Pts. 0 = nao se aplica.
     int FrameSamples, DelaySamples;
+
+    // Troca o bitrate alvo com o encoder aberto (ao vivo: segue a taxa estimada pelo controle
+    // de congestionamento). Vale a partir do proximo quadro. NULL = o codec nao suporta.
+    // Retorna 0 em sucesso, <0 em erro. Use media_encoder_set_bitrate.
+    int  (*SetBitrate)(MediaEncoder* e, int bps);
 };
 
 // ---- Decoder: interface (vtable) - pacote comprimido -> MediaFrame ----------
@@ -135,7 +147,14 @@ struct MediaDecoder
 MediaEncoder* media_encoder_open(const MediaEncoderParams* params);
 MediaDecoder* media_decoder_open(MediaCodec codec);
 
+// Troca o bitrate do encoder aberto. Retorna 0 em sucesso, -1 se o codec nao suporta a troca
+// em execucao (SetBitrate NULL) ou bps <= 0.
+int media_encoder_set_bitrate(MediaEncoder* e, int bps);
+
 // Utilitarios.
 const char* media_codec_name(MediaCodec codec);
+// Por que nao ha software para este codec: nao instalado, instalado mas nao carregou, removido.
+// "" = ha. O texto vale ate a proxima chamada desta thread.
+const char* media_codec_missing(MediaCodec codec);
 int         media_codec_available(MediaCodec codec);   // 1 se o ENCODER do codec foi compilado
 int         media_decoder_available(MediaCodec codec); // 1 se o DECODER do codec foi compilado

@@ -1,5 +1,5 @@
 // codec_video.h — tipos e decode de video H26x (openh264/de265), na camada de CODECS.
-// Movido do MediaFragmenter para quebrar a dependencia (MediaGateway/MediaFragmenter -> codecs).
+// Movido do MediaFragmenter para quebrar a dependencia (Core/MediaGateway/MediaFragmenter -> codecs).
 #ifndef CODEC_VIDEO_H
 #define CODEC_VIDEO_H
 

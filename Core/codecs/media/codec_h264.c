@@ -4,7 +4,8 @@
 //  Modulo H.264 via OpenH264 (BSD, Cisco). Encoder + Decoder. Ative com -DHAVE_OPENH264
 //  (vcpkg install openh264). Binding C do OpenH264: metodos chamados como
 //  (*handle)->Metodo(handle, ...). Saida do encoder e Annex-B (start codes 00 00 00 01).
-//  NAO TESTADO EM RUNTIME. Conferir nomes/enums contra a versao instalada.
+//  Executado pelos testes Codecs.* (TrocaDeTaxaH264, QuadroChavePedidoH264), Gravacao.QuadrosRecebidos*
+//  e pelo ao vivo com o Chrome (Interop.RealtimeEncoded84). Conferir nomes/enums ao trocar de versao.
 
 #include "media_codec.h"
 #include "memory_pool.h"   // memop_* (evita declaracao implicita -> ponteiro truncado em x64)
@@ -32,6 +33,18 @@ typedef struct
     SFrameBSInfo info;
 } H264Enc;
 
+// Bitrate em execucao. O teto (MAX_BITRATE) vai junto: se ficasse no valor antigo e o alvo
+// subisse acima dele, o OpenH264 recusaria; e o RC usa o teto para limitar picos.
+static int h264_set_bitrate(MediaEncoder* e, int bps)
+{
+    H264Enc* c = (H264Enc*)e->Ctx;
+    SBitrateInfo b; memset(&b, 0, sizeof(b));
+    b.iLayer = SPATIAL_LAYER_ALL; b.iBitrate = bps;
+    SBitrateInfo m = b;
+    (*c->enc)->SetOption(c->enc, ENCODER_OPTION_MAX_BITRATE, &m);
+    return (*c->enc)->SetOption(c->enc, ENCODER_OPTION_BITRATE, &b) == 0 ? 0 : -1;
+}
+
 static int h264_send(MediaEncoder* e, const MediaFrame* f)
 {
     H264Enc* c = (H264Enc*)e->Ctx;
@@ -45,10 +58,20 @@ static int h264_send(MediaEncoder* e, const MediaFrame* f)
     pic.pData[0]   = f->Y;       pic.pData[1]   = f->U;       pic.pData[2]   = f->V;
     pic.uiTimeStamp = (long long)(c->pts * 1000 / (c->fps > 0 ? c->fps : 30));
 
+    // Quadro-chave pedido (ex.: PLI/FIR do WebRTC): IDR neste quadro, com SPS/PPS.
+    // O binding C declara ForceIntraFrame(ISVCEncoder*, bool), mas o metodo da DLL e
+    // ForceIntraFrame(bool bIDR, int iLayerId): chamado com 2 argumentos, o iLayerId iria com
+    // lixo do registrador. Chama pela assinatura real, com -1 (todas as camadas).
+    if (f->KeyFrame)
+    {
+        typedef int (*ForceIntra)(ISVCEncoder*, bool, int);
+        ((ForceIntra)(*c->enc)->ForceIntraFrame)(c->enc, true, -1);
+    }
+
     memset(&c->info, 0, sizeof(c->info));
     int rv = (*c->enc)->EncodeFrame(c->enc, &pic, &c->info);
+    if (rv != 0) return -1;              // recusado: nao conta (o Pts dos pacotes e o numero de quadros aceitos)
     c->pts++;
-    if (rv != 0) return -1;
     if (c->info.eFrameType == videoFrameTypeSkip) { c->have = 0; return 0; }
 
     c->have = 1;
@@ -119,7 +142,10 @@ MediaEncoder* h264_encoder_open(const MediaEncoderParams* p)
     // IDR periodico (GOP ~2s): sem isso o OpenH264 emite so 1 IDR no inicio -> o corte de
     // segmento HLS/DASH (que so corta em keyframe apos seg_ms) nunca dispara -> 1 segmento
     // gigante com o video inteiro (player nao inicia). ~2s casa bem com segmentos de 2-6s.
-    param.uiIntraPeriod  = (unsigned int)((p->Fps > 0 ? p->Fps : 30) * 2);
+    param.uiIntraPeriod  = (unsigned int)(p->GopFrames > 0 ? p->GopFrames : (p->Fps > 0 ? p->Fps : 30) * 2);
+    // GOP pedido (o gateway alinha o GOP ao segmento, pendencia 3.4): sem IDR extra por troca de
+    // cena -- medido no Linux, um IDR a mais depois de 3 s cortava o segmento de 4 s em 3,54 s.
+    if (p->GopFrames > 0) param.bEnableSceneChangeDetect = false;
     // SPS/PPS com id CONSTANTE (0) em todo IDR. O default do OpenH264 incrementa o id a cada
     // IDR (INCREASING_ID); como o muxer poe SPS/PPS so no avcC (id 0) e o h26x_tl remove os
     // SPS/PPS in-band das amostras, os IDRs 2+ (id 1,2,...) ficariam sem SPS -> PIPELINE_ERROR_DECODE
@@ -147,13 +173,13 @@ MediaEncoder* h264_encoder_open(const MediaEncoderParams* p)
         // Regra do H.264: 0.5 x nucleos fisicos. Medido -- o rendimento por slice cai
         // rapido (1.70x com 2, 2.26x com 4, 2.69x com 8): de 4 para 8 o consumo dobra
         // para render 19%.
-        int budget = codec_nucleos_fisicos() / 2;
+        int budget = codec_physical_cores() / 2;
 
         // Geometria: SLICES HORIZONTAIS, faixas de linhas de macrobloco (16 px). Faixa
         // fina perde o contexto de predicao das vizinhas; exigimos 8 linhas por slice.
-        int faixas  = (p->Height / 16) / 8;
+        int n_bands  = (p->Height / 16) / 8;
 
-        int threads = codec_threads(p->Threads, budget, faixas);
+        int threads = codec_threads(p->Threads, budget, n_bands);
         if (threads > 1)
         {
             param.iMultipleThreadIdc = (unsigned short)threads;
@@ -174,6 +200,7 @@ MediaEncoder* h264_encoder_open(const MediaEncoderParams* p)
     if (!e) { (*enc)->Uninitialize(enc); WelsDestroySVCEncoder(enc); memop_free_raw(c); return 0; }
     e->Codec = MEDIA_CODEC_H264; e->Ctx = c;
     e->SendFrame = h264_send; e->ReceivePacket = h264_recv; e->Close = h264_enc_close;
+    e->SetBitrate = h264_set_bitrate;
     return e;
 }
 
@@ -232,9 +259,9 @@ MediaDecoder* h264_decoder_open(void)                        { return 0; }
 extern const H26xDecBackend h264_dec_backend;   // codec_h264_dec.c
 
 #ifdef HAVE_OPENH264
-  #define H264_COMPILADO 1
+  #define H264_COMPILED 1
 #else
-  #define H264_COMPILADO 0
+  #define H264_COMPILED 0
 #endif
 
 static MediaEncoder* h264_plugin_enc(const MediaEncoderParams* p, char* detail, int size)
@@ -248,8 +275,8 @@ static const CodecPlugin H264[] =
 {
     {
         CODEC_PLUGIN_ABI, MEDIA_CODEC_H264, CODEC_ROLE_ENCODE | CODEC_ROLE_DECODE,
-        "openh264", "OpenH264 (Cisco), assembly compilado",
-        CODEC_OS_ALL, CODEC_ARCH_ALL, H264_COMPILADO, 0,
+        "openh264", "OpenH264 (Cisco), assembly built in",
+        CODEC_OS_ALL, CODEC_ARCH_ALL, H264_COMPILED, 0,
         ISA_SSE2, ISA_AVX2, 1,
         h264_plugin_enc,
         h264_decoder_open, &h264_dec_backend, 0,

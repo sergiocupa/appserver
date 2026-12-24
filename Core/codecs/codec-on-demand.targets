@@ -8,45 +8,45 @@
      alterados tambem invalidam a conferencia. -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
-    <RaizDoCodec>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</RaizDoCodec>
-    <CarimboDoCodec>$(RaizDoCodec)codecs\$(Platform)\$(Configuration)\codecs-conferidos.stamp</CarimboDoCodec>
+    <CodecRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\'))</CodecRoot>
+    <CodecStamp>$(CodecRoot)Core\codecs\$(Platform)\$(Configuration)\codecs-checked.stamp</CodecStamp>
   </PropertyGroup>
   <ItemGroup>
-    <FonteDeCodec Include="$(RaizDoCodec)codecs\media\**\*.c;$(RaizDoCodec)codecs\media\**\*.h" />
-    <FonteDeCodec Include="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)terceiros.targets" />
-    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_core.vcxproj" />
-    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_hw.vcxproj" />
-    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_h264_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_h265_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_vp9_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_av1_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_opus_plugin.vcxproj" />
-    <ProjetoDeCodec Include="$(RaizDoCodec)codecs\codec_aac_plugin.vcxproj" />
-    <SaidaDeCodec Include="$(RaizDoCodec)codecs\$(Platform)\$(Configuration)\codec_core.lib" />
-    <SaidaDeCodec Include="$(RaizDoCodec)codecs\$(Platform)\$(Configuration)\codec_hw.lib" />
-    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_h264_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_h264_plugin.dll" />
-    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_h265_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_h265_plugin.dll" />
-    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_vp9_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_vp9_plugin.dll" />
-    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_av1_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_av1_plugin.dll" />
-    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_opus_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_opus_plugin.dll" />
-    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\codec_aac_plugin.dll;$(RaizDoCodec)$(Platform)\$(Configuration)\tests\codec_aac_plugin.dll" />
-    <SaidaDeCodec Include="$(RaizDoCodec)$(Platform)\$(Configuration)\licencas\fdk-aac-NOTICE.txt" />
+    <CodecSource Include="$(CodecRoot)Core\codecs\media\**\*.c;$(CodecRoot)Core\codecs\media\**\*.h" />
+    <CodecSource Include="$(MSBuildThisFileFullPath);$(MSBuildThisFileDirectory)third-party.targets" />
+    <CodecProject Include="$(CodecRoot)Core\codecs\codec_core.vcxproj" />
+    <CodecProject Include="$(CodecRoot)Core\codecs\codec_hw.vcxproj" />
+    <CodecProject Include="$(CodecRoot)Core\codecs\codec_h264_plugin.vcxproj" />
+    <CodecProject Include="$(CodecRoot)Core\codecs\codec_h265_plugin.vcxproj" />
+    <CodecProject Include="$(CodecRoot)Core\codecs\codec_vp9_plugin.vcxproj" />
+    <CodecProject Include="$(CodecRoot)Core\codecs\codec_av1_plugin.vcxproj" />
+    <CodecProject Include="$(CodecRoot)Core\codecs\codec_opus_plugin.vcxproj" />
+    <CodecProject Include="$(CodecRoot)Core\codecs\codec_aac_plugin.vcxproj" />
+    <CodecOutput Include="$(CodecRoot)Core\codecs\$(Platform)\$(Configuration)\codec_core.lib" />
+    <CodecOutput Include="$(CodecRoot)Core\codecs\$(Platform)\$(Configuration)\codec_hw.lib" />
+    <CodecOutput Include="$(CodecRoot)$(Platform)\$(Configuration)\codec_h264_plugin.dll;$(CodecRoot)$(Platform)\$(Configuration)\tests\codec_h264_plugin.dll" />
+    <CodecOutput Include="$(CodecRoot)$(Platform)\$(Configuration)\codec_h265_plugin.dll;$(CodecRoot)$(Platform)\$(Configuration)\tests\codec_h265_plugin.dll" />
+    <CodecOutput Include="$(CodecRoot)$(Platform)\$(Configuration)\codec_vp9_plugin.dll;$(CodecRoot)$(Platform)\$(Configuration)\tests\codec_vp9_plugin.dll" />
+    <CodecOutput Include="$(CodecRoot)$(Platform)\$(Configuration)\codec_av1_plugin.dll;$(CodecRoot)$(Platform)\$(Configuration)\tests\codec_av1_plugin.dll" />
+    <CodecOutput Include="$(CodecRoot)$(Platform)\$(Configuration)\codec_opus_plugin.dll;$(CodecRoot)$(Platform)\$(Configuration)\tests\codec_opus_plugin.dll" />
+    <CodecOutput Include="$(CodecRoot)$(Platform)\$(Configuration)\codec_aac_plugin.dll;$(CodecRoot)$(Platform)\$(Configuration)\tests\codec_aac_plugin.dll" />
+    <CodecOutput Include="$(CodecRoot)$(Platform)\$(Configuration)\licenses\fdk-aac-NOTICE.txt" />
   </ItemGroup>
-  <Target Name="ConfereSaidasDeCodec">
+  <Target Name="CheckCodecOutputs">
     <ItemGroup>
-      <SaidaDeCodecAusente Include="@(SaidaDeCodec)" Condition="!Exists('%(Identity)')" />
+      <MissingCodecOutput Include="@(CodecOutput)" Condition="!Exists('%(Identity)')" />
     </ItemGroup>
-    <Delete Files="$(CarimboDoCodec)" Condition="'@(SaidaDeCodecAusente)' != ''" />
+    <Delete Files="$(CodecStamp)" Condition="'@(MissingCodecOutput)' != ''" />
   </Target>
-  <Target Name="ConstroiCodecSeMudou" BeforeTargets="Build"
-          DependsOnTargets="VerificaBibliotecasDeTerceiros;ConfereSaidasDeCodec"
-          Inputs="@(FonteDeCodec);@(ProjetoDeCodec);@(BibliotecaDeTerceiro)"
-          Outputs="$(CarimboDoCodec)">
-    <Message Importance="high" Text="Conferindo os projetos de codec proprios ($(Configuration)); terceiros ja preparados..." />
-    <MSBuild Projects="@(ProjetoDeCodec)" Targets="Build"
-             Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(RaizDoCodec)"
+  <Target Name="BuildCodecIfChanged" BeforeTargets="Build"
+          DependsOnTargets="CheckThirdPartyLibraries;CheckCodecOutputs"
+          Inputs="@(CodecSource);@(CodecProject);@(ThirdPartyLibrary)"
+          Outputs="$(CodecStamp)">
+    <Message Importance="high" Text="Checking our own codec projects ($(Configuration)); third parties already prepared..." />
+    <MSBuild Projects="@(CodecProject)" Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform);SolutionDir=$(CodecRoot)"
              BuildInParallel="true" />
-    <Error Condition="!Exists('%(SaidaDeCodec.Identity)')" Text="O build de codec nao gerou %(SaidaDeCodec.Identity)." />
-    <Touch Files="$(CarimboDoCodec)" AlwaysCreate="true" />
+    <Error Condition="!Exists('%(CodecOutput.Identity)')" Text="The codec build did not produce %(CodecOutput.Identity)." />
+    <Touch Files="$(CodecStamp)" AlwaysCreate="true" />
   </Target>
 </Project>

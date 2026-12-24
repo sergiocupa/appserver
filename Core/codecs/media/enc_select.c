@@ -49,7 +49,7 @@ static EncTier sw_tier(int x64_min, int x64_max, int arm64_neon, char* detail, i
     if (enc_current_arch() == ENC_ARCH_ARM64)
     {
         if (arm64_neon && cpu_features()->neon) { snprintf(detail, size, "NEON"); return ENC_TIER_SIMD; }
-        snprintf(detail, size, "C puro");
+        snprintf(detail, size, "plain C");
         return ENC_TIER_THREADS;
     }
 
@@ -60,8 +60,8 @@ static EncTier sw_tier(int x64_min, int x64_max, int arm64_neon, char* detail, i
         snprintf(detail, size, "%s", isa_name(use));
         return ENC_TIER_SIMD;
     }
-    if (x64_min != ISA_NONE) snprintf(detail, size, "C puro (CPU sem %s)", isa_name(x64_min));
-    else                     snprintf(detail, size, "C puro");
+    if (x64_min != ISA_NONE) snprintf(detail, size, "plain C (CPU without %s)", isa_name(x64_min));
+    else                     snprintf(detail, size, "plain C");
     return ENC_TIER_THREADS;
 }
 
@@ -77,10 +77,32 @@ static void set_backend(MediaEncoder* e, const char* name, EncTier tier, const c
     snprintf(e->BackendDetail, sizeof(e->BackendDetail), "%s", detail ? detail : "");
 }
 
-MediaEncoder* media_encoder_open(const MediaEncoderParams* p)
-{
-    if (!p) return 0;
+#ifdef _MSC_VER
+static __declspec(thread) char g_refused[480];
+#else
+static __thread char g_refused[480];
+#endif
 
+const char* media_encoder_refused(void) { return g_refused; }
+
+static void note_refused(const CodecPlugin* b, const MediaEncoderParams* p)
+{
+    size_t n = strlen(g_refused);
+    snprintf(g_refused + n, sizeof(g_refused) - n, "%s%s: %s", n ? "; " : "", b->Name,
+             b->Hardware ? "no hardware encoder here accepted this format, or its session limit was reached"
+                         : "the library did not accept these parameters");
+    (void)p;
+}
+
+void enc_hw_order(const int* integrated, int n, int* order)
+{
+    int k = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++) if ((integrated[i] != 0) == pass) order[k++] = i;
+}
+
+static MediaEncoder* open_first(const MediaEncoderParams* p)      // inside codec_enter
+{
     // Abrir E carregar sao a mesma chamada: se o codec mora num modulo, ele entra aqui.
     codec_plugin_ensure(p->Codec);
 
@@ -96,6 +118,7 @@ MediaEncoder* media_encoder_open(const MediaEncoderParams* p)
         if (!for_this_platform(b->Os, b->Arch))                     continue;
         if (b->Hardware  && p->Accel == MEDIA_ACCEL_SOFTWARE)       continue;
         if (!b->Hardware && p->Accel == MEDIA_ACCEL_HARDWARE)       continue;
+        if (codec_set_blocked(codec_plugin_set_of(b)))              continue;
 
         if (b->Hardware) tier = ENC_TIER_HARDWARE;
         else             tier = sw_tier(b->IsaMin, b->IsaMax, b->Neon, detail, sizeof(detail));
@@ -104,7 +127,7 @@ MediaEncoder* media_encoder_open(const MediaEncoderParams* p)
 
         // Degrau que nao abriu -- nao existe aqui, nao aceita esta resolucao, ou esgotou
         // sessoes (a GeForce limita quantos NVENC rodam juntos) -- cai para o proximo.
-        if (!e) continue;
+        if (!e) { note_refused(b, p); continue; }
 
         set_backend(e, b->Name, tier, detail);
         // Se este backend veio de um modulo carregado, o modulo fica preso ate o Close.
@@ -112,6 +135,19 @@ MediaEncoder* media_encoder_open(const MediaEncoderParams* p)
         return e;
     }
     return 0;
+}
+
+MediaEncoder* media_encoder_open(const MediaEncoderParams* p)
+{
+    g_refused[0] = 0;
+    if (!p) return 0;
+    codec_enter();
+    MediaEncoder* e = open_first(p);
+    codec_leave();
+    const char* why = e || p->Accel == MEDIA_ACCEL_HARDWARE ? "" : media_codec_missing(p->Codec);
+    size_t n = strlen(g_refused);
+    if (why[0]) snprintf(g_refused + n, sizeof(g_refused) - n, "%s%s", n ? "; " : "", why);
+    return e;
 }
 
 static void info_fill(EncBackendInfo* o, const char* name, MediaCodec codec, EncTier tier,
@@ -127,9 +163,10 @@ static void info_fill(EncBackendInfo* o, const char* name, MediaCodec codec, Enc
 // maquina, se da para usar aqui e agora, e por que nao quando for o caso.
 // As duas listas publicas sao a MESMA funcao -- antes eram duas tabelas separadas (g_enc e
 // g_dec), que podiam divergir uma da outra.
-static int lista_por_papel(MediaCodec codec, int role, EncBackendInfo* out, int max)
+static int list_by_role(MediaCodec codec, int role, EncBackendInfo* out, int max)
 {
     int n = 0;
+    codec_enter();
     codec_plugin_ensure(codec);      // a lista tem de mostrar tambem o que vem de modulo
     for (int i = 0, total = codec_plugin_count(); i < total; i++)
     {
@@ -150,29 +187,31 @@ static int lista_por_papel(MediaCodec codec, int role, EncBackendInfo* out, int 
                 snprintf(detail, sizeof(detail), "%s", b->DecDetail);
         }
 
-        if (!b->Compiled)                            why = "nao compilado neste build";
-        else if (!for_this_platform(b->Os, b->Arch)) why = "nao roda nesta plataforma";
+        if (!b->Compiled)                            why = "not built in this build";
+        else if (!for_this_platform(b->Os, b->Arch)) why = "does not run on this platform";
+        else if (codec_set_blocked(codec_plugin_set_of(b))) why = "removed from the server";
         else if (b->Probe)
         {
             if (b->Probe(b->Codec, detail, sizeof(detail)) > 0) avail = 1;
             else
             {
                 why = (role == CODEC_ROLE_ENCODE)
-                    ? "nenhum encoder de hardware para este codec nesta maquina"
-                    : "sem decode por GPU para este codec nesta maquina";
+                    ? "no hardware encoder for this codec on this machine"
+                    : "no GPU decoding for this codec on this machine";
                 if (b->Note) snprintf(detail, sizeof(detail), "%s", b->Note);
             }
         }
         else avail = 1;
 
-        if (n < max) info_fill(&out[n], b->Name, b->Codec, tier, b->Os, b->Arch, avail, why, detail);
+        if (n < max) info_fill(&out[n], codec_name_keep(b->Name), b->Codec, tier, b->Os, b->Arch, avail, why, detail);
         n++;
     }
+    codec_leave();
     return n;
 }
 
 int media_encoder_list(MediaCodec codec, EncBackendInfo* out, int max)
-{ return lista_por_papel(codec, CODEC_ROLE_ENCODE, out, max); }
+{ return list_by_role(codec, CODEC_ROLE_ENCODE, out, max); }
 
 int media_decoder_list(MediaCodec codec, EncBackendInfo* out, int max)
-{ return lista_por_papel(codec, CODEC_ROLE_DECODE, out, max); }
+{ return list_by_role(codec, CODEC_ROLE_DECODE, out, max); }

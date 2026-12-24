@@ -56,6 +56,15 @@ int media_decoder_list(MediaCodec codec, EncBackendInfo* out, int max);
 
 const char* enc_tier_name(EncTier t);
 
+// Order of the hardware encoders of a machine with more than one: dedicated GPU first, then the
+// video block integrated in the CPU, keeping the system's order inside each group.
+// integrated[i]: 1 = integrated, 0 = dedicated or unknown. order[] receives the n indexes.
+void enc_hw_order(const int* integrated, int n, int* order);
+
+// What the LAST media_encoder_open of this thread tried and could not open before the one it
+// returned ("mf-hw: did not open"), or "" when the first attempt served. Valid until the next open.
+const char* media_encoder_refused(void);
+
 // Plataforma deste binario, nas mesmas mascaras.
 unsigned enc_current_os(void);
 unsigned enc_current_arch(void);

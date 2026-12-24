@@ -20,6 +20,7 @@
 
 #include "media_codec.h"
 #include "dec_select.h"
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,7 +28,8 @@ extern "C" {
 
 // 2: MediaEncoder ganhou Extra/FrameSamples/DelaySamples e MediaEncoderParams, AudioProfile
 // (encoder de AAC, RELEASE.html item 2.2.3). Plugin compilado com o layout antigo e recusado.
-#define CODEC_PLUGIN_ABI 2
+// 3: MediaEncoder ganhou SetBitrate e MediaEncoderParams, GopFrames (video ao vivo, fase 8.4).
+#define CODEC_PLUGIN_ABI 3
 
 // Onde o backend roda. As mesmas mascaras do enc_select.h, repetidas aqui para o descritor
 // nao depender dele (quem implementa codec nao precisa saber da cascata de selecao).
@@ -112,9 +114,9 @@ typedef const CodecPluginSet* (*CodecPluginEntry)(void);
 #endif
 
 // Usado no fim do arquivo de descritor de cada codec, quando ele e compilado como plugin.
-#define CODEC_PLUGIN_DECLARE(conjunto)                                  \
+#define CODEC_PLUGIN_DECLARE(plugin_set)                                  \
     CODEC_PLUGIN_EXPORT const CodecPluginSet* codec_plugin_entry(void)  \
-    { return &(conjunto); }
+    { return &(plugin_set); }
 
 // ---- o que o nucleo usa ----------------------------------------------------
 // Percorre todos os backends registrados, na ordem de tentativa (hardware antes de
@@ -136,8 +138,20 @@ const CodecPluginSet* codec_plugin_set_of(const CodecPlugin* p);
 // DecoderInstance do h26x). Com conjunto embutido, nao fazem nada.
 void codec_use_track_encoder(const CodecPluginSet* cs, MediaEncoder* e);
 void codec_use_track_decoder(const CodecPluginSet* cs, MediaDecoder* d);
-void codec_use_begin(const CodecPluginSet* cs);
-void codec_use_end(const CodecPluginSet* cs);
+void codec_use_begin(const CodecPluginSet* cs, void* obj);
+void codec_use_end(void* obj);
+
+// De quem sao os codecs que ESTA thread abrir (a sessao; 0 = ninguem em especial). Quem passa o
+// trabalho para outra thread passa o dono junto.
+void     codec_use_owner(uint32_t owner);
+uint32_t codec_use_owner_now(void);
+
+// Em volta de percorrer a lista e abrir, ate o uso estar contado: nenhum modulo sai nesse meio
+// tempo. Pode aninhar. Nao esperar por outra thread aqui dentro.
+void codec_enter(void);
+void codec_leave(void);
+int  codec_set_blocked(const CodecPluginSet* cs);     // 1 = removido: nao abre mais nada
+const char* codec_name_keep(const char* name);        // a copy that outlives the module
 
 // Primeiro backend que atende esse codec nesse papel, ou 0.
 const CodecPlugin* codec_plugin_find(MediaCodec codec, int role);

@@ -18,32 +18,34 @@
 // Acha o backend em lote E de qual conjunto ele veio. O conjunto e o que segura o modulo
 // enquanto o DecoderInstance viver: aqui o ciclo de vida e na mao (create/release), nao ha
 // vtable com Close para desviar.
-static const H26xDecBackend* procura(int codec, const CodecPluginSet** dono)
+static const H26xDecBackend* find_backend(int codec, const CodecPluginSet** owner)
 {
     MediaCodec mc = codec == 264 ? MEDIA_CODEC_H264 :
                     codec == 265 ? MEDIA_CODEC_H265 : MEDIA_CODEC_NONE;
-    if (dono) *dono = 0;
+    if (owner) *owner = 0;
     if (mc == MEDIA_CODEC_NONE) return 0;
 
+    codec_enter();
     codec_plugin_ensure(mc);
-
-    for (int i = 0, n = codec_plugin_count(); i < n; i++)
+    const H26xDecBackend* found = 0;
+    for (int i = 0, n = codec_plugin_count(); i < n && !found; i++)
     {
         const CodecPlugin* p = codec_plugin_at(i);
         // O primeiro que atende o codec pode ser o de hardware, que nao traz decode em
         // lote: interessa quem tem H26x.
         if (p->Codec == mc && (p->Role & CODEC_ROLE_DECODE) && p->Compiled && p->H26x)
         {
-            if (dono) *dono = codec_plugin_set_of(p);
-            return p->H26x;
+            if (owner) *owner = codec_plugin_set_of(p);
+            found = p->H26x;
         }
     }
-    return 0;
+    codec_leave();
+    return found;
 }
 
 const H26xDecBackend* h26x_backend_for(int codec)
 {
-    return procura(codec, 0);
+    return find_backend(codec, 0);
 }
 
 
@@ -55,11 +57,11 @@ const char* h26x_decoder_backend(const DecoderInstance* decode)
 
 // ---- ciclo de vida ---------------------------------------------------------
 
-DecoderInstance* h26x_decoder_create(int codec)
+static DecoderInstance* create(int codec)      // inside codec_enter
 {
-    const CodecPluginSet* dono = 0;
-    const H26xDecBackend* b = procura(codec, &dono);
-    if (!b) return 0;
+    const CodecPluginSet* owner = 0;
+    const H26xDecBackend* b = find_backend(codec, &owner);
+    if (!b || codec_set_blocked(owner)) return 0;
 
     void* inst = b->Create();
     // Antes, uma falha aqui devolvia um DecoderInstance com Instance == NULL, e o decode
@@ -74,8 +76,16 @@ DecoderInstance* h26x_decoder_create(int codec)
     result->Media       = MEDIA_TYPE_VIDEO;
     result->Type        = codec;
     result->Instance    = inst;
-    codec_use_begin(dono);     // o modulo fica preso ate o release
+    codec_use_begin(owner, result);     // o modulo fica preso ate o release
     return result;
+}
+
+DecoderInstance* h26x_decoder_create(int codec)
+{
+    codec_enter();
+    DecoderInstance* r = create(codec);
+    codec_leave();
+    return r;
 }
 
 int h26x_decode_frames(DecoderInstance* codec, MediaBuffer* input, ImagePlaneList* images)
@@ -105,16 +115,15 @@ int h26x_decoder_flush(DecoderInstance* codec, ImagePlaneList* images)
 
 int h26x_decoder_release(DecoderInstance** decode)
 {
-    const CodecPluginSet* dono = 0;
     const H26xDecBackend* b;
 
     if (!decode || !*decode) return -1;
 
-    b = procura((*decode)->Type, &dono);
+    b = find_backend((*decode)->Type, 0);
     if (!b) return -1;
 
     b->Release((*decode)->Instance);
-    codec_use_end(dono);
+    codec_use_end(*decode);
     memop_free_raw(*decode);
     *decode = 0;
     return 0;

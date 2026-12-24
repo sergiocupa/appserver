@@ -16,9 +16,9 @@
     <OutDir>$(ProjectDir)x64\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)x64\$(Configuration)\obj\libfdkaac\</IntDir>
   </PropertyGroup>
-  <!-- fdk-aac 2.0.3 (Fraunhofer FDK AAC, codecs/fdk-aac), sem alteracao: os mesmos 170 fontes e as
+  <!-- fdk-aac 2.0.3 (Fraunhofer FDK AAC, Core/codecs/fdk-aac), sem alteracao: os mesmos 170 fontes e as
        mesmas opcoes do CMakeLists.txt dele (/EHsc). Licenca propria, que NAO e a do resto do
-       repositorio: codecs/fdk-aac/NOTICE (ver THIRD-PARTY-NOTICES.md na raiz). So o plugin de AAC
+       repositorio: Core/codecs/fdk-aac/NOTICE (ver THIRD-PARTY-NOTICES.md na raiz). So o plugin de AAC
        (codec_aac_plugin) linka esta biblioteca. Otimizacao ligada tambem no Debug, como os outros
        codecs. -->
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">

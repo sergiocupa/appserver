@@ -4,7 +4,8 @@
 //  Modulo H.265/HEVC. Encoder: x265. Decoder: libde265 (pendente).
 //  ATENCAO DE LICENCA: x265 e GPL e HEVC tem PATENTES. Embutir x265 torna o binario
 //  GPL (ou exige licenca comercial). Ative com -DHAVE_X265 (vcpkg install x265),
-//  ciente das implicacoes. Saida do encoder e Annex-B (start codes). NAO TESTADO EM RUNTIME.
+//  ciente das implicacoes. Saida do encoder e Annex-B (start codes). Executado pelos testes Codecs.*
+//  (QuadroChavePedidoH265), Video.* (H.265 em HLS e MP4) e GatewayMatriz.*.
 
 #include "media_codec.h"
 #include "codec_parallel.h"
@@ -65,6 +66,9 @@ static int h265_send(MediaEncoder* e, const MediaFrame* f)
     pic_in.planes[1] = f->U; pic_in.stride[1] = f->StrideU;
     pic_in.planes[2] = f->V; pic_in.stride[2] = f->StrideV;
     pic_in.pts = f->Pts;
+    // Quadro-chave pedido (ex.: PLI/FIR do WebRTC): IDR neste quadro (com VPS/SPS/PPS, por
+    // bRepeatHeaders). O x265 respeita o tipo forcado e recomeca a contagem do GOP dali.
+    if (f->KeyFrame) pic_in.sliceType = X265_TYPE_IDR;
 
     int n = c->api->encoder_encode(c->enc, &nals, &nnal, &pic_in, &pic_out);
     if (n < 0) return -1;
@@ -136,7 +140,8 @@ MediaEncoder* h265_encoder_open(const MediaEncoderParams* p)
     // sozinho. O minimo igual ao maximo deixa a cadencia fixa; troca de cena ainda ganha um
     // quadro I dentro do grupo, que melhora a imagem mas NAO e reportado como quadro-chave
     // (ver h265_send): os quadros depois dele podem depender dos anteriores.
-    param->keyframeMax = (int)((p->Fps > 0 ? p->Fps : 30) * 2);
+    // GopFrames > 0: o gateway pediu um GOP que divide o segmento (pendencia 3.4); senao, 2 s
+    param->keyframeMax = p->GopFrames > 0 ? p->GopFrames : (int)((p->Fps > 0 ? p->Fps : 30) * 2);
     param->keyframeMin = param->keyframeMax;
     param->bOpenGOP  = 0;
     param->rc.rateControlMode = X265_RC_ABR;
@@ -150,9 +155,9 @@ MediaEncoder* h265_encoder_open(const MediaEncoderParams* p)
     // reordenacao e latencia, e nao foi medido -- ligar sem medir seria trocar um
     // comportamento conhecido por um palpite.
     {
-        int budget = codec_nucleos_fisicos();
-        int faixas = p->Height / 64;
-        int t      = codec_threads(p->Threads, budget, faixas);
+        int budget = codec_physical_cores();
+        int n_bands = p->Height / 64;
+        int t      = codec_threads(p->Threads, budget, n_bands);
         char pools[16]; snprintf(pools, sizeof(pools), "%d", t);
         api->param_parse(param, "pools", pools);
         param->frameNumThreads  = 1;
@@ -189,25 +194,25 @@ MediaDecoder* h265_decoder_open(void) { return 0; } // TODO: decode HEVC via lib
 extern const H26xDecBackend h265_dec_backend;   // codec_h265_dec.c
 
 #ifdef HAVE_X265
-  #define X265_COMPILADO 1
+  #define X265_COMPILED 1
 #else
-  #define X265_COMPILADO 0
+  #define X265_COMPILED 0
 #endif
 
 // O assembly do x265 depende de QUAL build entrou no binario.
 //  - Windows (x265/_vsbuild): ENABLE_ASSEMBLY=ON com NASM 2.16.03.
-//  - Linux (codecs/CMakeLists.txt): ENABLE_ASSEMBLY=ON no x64 quando ha NASM; arm64 segue
+//  - Linux (Core/codecs/CMakeLists.txt): ENABLE_ASSEMBLY=ON no x64 quando ha NASM; arm64 segue
 //    sem assembly (o do x265 para aarch64 usa gas e nao foi verificado aqui).
 #if defined(_WIN32) || (defined(X265_HAS_ASM) && (defined(__x86_64__) || defined(_M_X64)))
   // Windows: _vsbuild gerado com ENABLE_ASSEMBLY=ON. Linux x64: CMake liga quando ha NASM
   // e define X265_HAS_ASM so nesse caso -- o descritor acompanha o que entrou no binario.
   #define X265_ISA_MIN ISA_SSE2
   #define X265_ISA_MAX ISA_AVX2
-  #define X265_NOTE    "x265, assembly compilado (SSE2..AVX2)"
+  #define X265_NOTE    "x265, assembly built in (SSE2..AVX2)"
 #else
   #define X265_ISA_MIN ISA_NONE
   #define X265_ISA_MAX ISA_NONE
-  #define X265_NOTE    "x265 SEM assembly (sem NASM no build, ou arquitetura sem suporte aqui)"
+  #define X265_NOTE    "x265 WITHOUT assembly (no NASM in the build, or unsupported architecture)"
 #endif
 
 static MediaEncoder* h265_plugin_enc(const MediaEncoderParams* p, char* detail, int size)
@@ -223,14 +228,14 @@ static const CodecPlugin H265[] =
     {
         CODEC_PLUGIN_ABI, MEDIA_CODEC_H265, CODEC_ROLE_ENCODE,
         "x265", X265_NOTE,
-        CODEC_OS_ALL, CODEC_ARCH_ALL, X265_COMPILADO, 0,
+        CODEC_OS_ALL, CODEC_ARCH_ALL, X265_COMPILED, 0,
         X265_ISA_MIN, X265_ISA_MAX, 0,
         h265_plugin_enc,
         0, 0, 0,
         0
     },
     {
-        // libde265: no Windows entra como binario pre-compilado (codecs/libde265) e no Linux
+        // libde265: no Windows entra como binario pre-compilado (Core/codecs/libde265) e no Linux
         // como pacote da distribuicao; nos dois casos o SIMD dele nao e verificavel daqui.
         // h265_decoder_open ainda e um stub: o HEVC de entrada passa pela via h26x.
         CODEC_PLUGIN_ABI, MEDIA_CODEC_H265, CODEC_ROLE_DECODE,
@@ -241,7 +246,7 @@ static const CodecPlugin H265[] =
         // Sem DecoderOpen de proposito: h265_decoder_open ainda e um stub que devolve 0,
         // e anunciar a via da vtable faria media_decoder_available mentir. O HEVC de
         // entrada decodifica pela via h26x, abaixo.
-        0, &h265_dec_backend, "binario pre-compilado: SIMD nao verificavel",
+        0, &h265_dec_backend, "prebuilt binary: SIMD cannot be verified",
         0
     },
 };

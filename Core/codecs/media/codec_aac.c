@@ -1,7 +1,7 @@
 //  MIT License - Modified for Mandatory Attribution
 //  Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
-//  Modulo AAC (audio): decoder e encoder via fdk-aac 2.0.3 (codecs/fdk-aac). Ative com
+//  Modulo AAC (audio): decoder e encoder via fdk-aac 2.0.3 (Core/codecs/fdk-aac). Ative com
 //  -DHAVE_FDK_AAC.
 //
 //  E um codec como os outros: vive no proprio modulo (codec_aac_plugin.dll /
@@ -9,7 +9,7 @@
 //  (media_decoder_open / media_encoder_open com MEDIA_CODEC_AAC). Ninguem de fora chama funcao
 //  daqui pelo nome, e so este modulo inclui o fdk-aac (regra M9 do Arquitetura.CamadasDeMidia).
 //
-//  LICENCA: o fdk-aac NAO tem a licenca do resto do repositorio. O texto (codecs/fdk-aac/NOTICE)
+//  LICENCA: o fdk-aac NAO tem a licenca do resto do repositorio. O texto (Core/codecs/fdk-aac/NOTICE)
 //  vai junto do binario deste modulo, em licencas/fdk-aac-NOTICE.txt (o build copia), e o
 //  THIRD-PARTY-NOTICES.md da raiz diz o que a licenca pede a quem distribui.
 //
@@ -46,10 +46,10 @@
 typedef struct
 {
     HANDLE_AACDECODER dec;
-    int      configurado;        // o primeiro pacote (AudioSpecificConfig) ja chegou
+    int      configured;        // o primeiro pacote (AudioSpecificConfig) ja chegou
     int16_t* pcm; int pcm_cap;   // em amostras (todos os canais)
-    int      tem;                // ha um quadro decodificado esperando o ReceiveFrame
-    int      amostras, taxa, canais;
+    int      has_frame;                // ha um quadro decodificado esperando o ReceiveFrame
+    int      n_samples, sample_rate, n_channels;
     int64_t  pts;
 }
 AacDec;
@@ -60,15 +60,15 @@ static int aac_send(MediaDecoder* d, const MediaPacket* pkt)
     if (!pkt) return 0;   // flush: o decoder nao segura quadros
     if (!pkt->Data || pkt->Size <= 0) return -1;
 
-    if (!c->configurado)
+    if (!c->configured)
     {
         UCHAR* a = (UCHAR*)pkt->Data; UINT al = (UINT)pkt->Size;
         if (aacDecoder_ConfigRaw(c->dec, &a, &al) != AAC_DEC_OK) return -1;
-        c->configurado = 1;
+        c->configured = 1;
         return 0;
     }
 
-    c->tem = 0;
+    c->has_frame = 0;
     UCHAR* in = (UCHAR*)pkt->Data; UINT insz = (UINT)pkt->Size, valid = (UINT)pkt->Size;
     if (aacDecoder_Fill(c->dec, &in, &insz, &valid) != AAC_DEC_OK) return -1;
     AAC_DECODER_ERROR e = aacDecoder_DecodeFrame(c->dec, c->pcm, c->pcm_cap, 0);
@@ -76,24 +76,24 @@ static int aac_send(MediaDecoder* d, const MediaPacket* pkt)
     if (e != AAC_DEC_OK) return -1;
 
     CStreamInfo* si = aacDecoder_GetStreamInfo(c->dec);
-    c->amostras = si ? si->frameSize   : 1024;
-    c->taxa     = si ? si->sampleRate  : 0;
-    c->canais   = si ? si->numChannels : 0;
+    c->n_samples = si ? si->frameSize   : 1024;
+    c->sample_rate     = si ? si->sampleRate  : 0;
+    c->n_channels   = si ? si->numChannels : 0;
     c->pts      = pkt->Pts;
-    c->tem      = 1;
+    c->has_frame      = 1;
     return 0;
 }
 
 static int aac_recv(MediaDecoder* d, MediaFrame* out)
 {
     AacDec* c = (AacDec*)d->Ctx;
-    if (!c->tem || !out) return 0;
+    if (!c->has_frame || !out) return 0;
     memset(out, 0, sizeof(*out));
     out->Kind = MEDIA_KIND_AUDIO;
-    out->SampleRate = c->taxa; out->Channels = c->canais;
-    out->Pcm = c->pcm; out->PcmSamples = c->amostras;
+    out->SampleRate = c->sample_rate; out->Channels = c->n_channels;
+    out->Pcm = c->pcm; out->PcmSamples = c->n_samples;
     out->Pts = c->pts;
-    c->tem = 0;
+    c->has_frame = 0;
     return 1;
 }
 
@@ -140,19 +140,19 @@ MediaDecoder* aac_decoder_open(void)
 typedef struct
 {
     HANDLE_AACENCODER enc;
-    int      ch, quadro, atraso;      // canais, amostras por canal de um quadro, atraso
+    int      ch, frame_samples, delay_samples;      // canais, amostras por canal de um quadro, atraso
     int16_t* acc; int fill, cap;      // PCM a codificar (intercalado), em amostras de todos os canais
     uint8_t* out; int out_cap;
     uint8_t  asc[64]; int asc_len;
-    int64_t  saidos;                  // quadros ja entregues (o tempo sai daqui)
-    int      fim;                     // SendFrame(NULL): esvaziando o encoder
+    int64_t  n_out;                  // quadros ja entregues (o tempo sai daqui)
+    int      draining;                     // SendFrame(NULL): esvaziando o encoder
 }
 AacEnc;
 
 static int aacenc_send(MediaEncoder* e, const MediaFrame* f)
 {
     AacEnc* c = (AacEnc*)e->Ctx;
-    if (!f) { c->fim = 1; return 0; }
+    if (!f) { c->draining = 1; return 0; }
     if (!f->Pcm || f->PcmSamples <= 0) return 0;
     if (f->Channels > 0 && f->Channels != c->ch) return -1;   // o encoder foi aberto com outro numero de canais
     int n = f->PcmSamples * c->ch;
@@ -174,34 +174,34 @@ static int aacenc_recv(MediaEncoder* e, MediaPacket* pkt)
     AacEnc* c = (AacEnc*)e->Ctx;
     // O fdk-aac consome a entrada aos pedacos e so entrega um quadro quando juntou o bastante
     // (os primeiros quadros saem depois do atraso): chama ate sair um, ou acabar a entrada.
-    for (int voltas = 0; voltas < 64; voltas++)
+    for (int rounds = 0; rounds < 64; rounds++)
     {
-        if (!c->fim && c->fill < c->quadro * c->ch) return 0;   // falta entrada para um quadro
+        if (!c->draining && c->fill < c->frame_samples * c->ch) return 0;   // falta entrada para um quadro
         AACENC_BufDesc ib, ob; AACENC_InArgs ia; AACENC_OutArgs oa;
         void* ip = c->acc; INT iid = IN_AUDIO_DATA, isz = c->fill * (INT)sizeof(int16_t), iel = (INT)sizeof(int16_t);
         void* op = c->out; INT oid = OUT_BITSTREAM_DATA, osz = c->out_cap, oel = 1;
         memset(&ib, 0, sizeof(ib)); memset(&ob, 0, sizeof(ob)); memset(&ia, 0, sizeof(ia)); memset(&oa, 0, sizeof(oa));
         ib.numBufs = 1; ib.bufs = &ip; ib.bufferIdentifiers = &iid; ib.bufSizes = &isz; ib.bufElSizes = &iel;
         ob.numBufs = 1; ob.bufs = &op; ob.bufferIdentifiers = &oid; ob.bufSizes = &osz; ob.bufElSizes = &oel;
-        ia.numInSamples = (c->fim && c->fill == 0) ? -1 : c->fill;   // -1: fim da entrada, esvazia
+        ia.numInSamples = (c->draining && c->fill == 0) ? -1 : c->fill;   // -1: fim da entrada, esvazia
         AACENC_ERROR r = aacEncEncode(c->enc, &ib, &ob, &ia, &oa);
         if (r == AACENC_ENCODE_EOF) return 0;
         if (r != AACENC_OK) return -1;
         if (oa.numInSamples > 0)
         {
-            int resto = c->fill - oa.numInSamples; if (resto < 0) resto = 0;
-            if (resto) memmove(c->acc, c->acc + oa.numInSamples, sizeof(int16_t) * (size_t)resto);
-            c->fill = resto;
+            int remainder = c->fill - oa.numInSamples; if (remainder < 0) remainder = 0;
+            if (remainder) memmove(c->acc, c->acc + oa.numInSamples, sizeof(int16_t) * (size_t)remainder);
+            c->fill = remainder;
         }
         if (oa.numOutBytes > 0)
         {
             pkt->Data = c->out; pkt->Size = oa.numOutBytes;
-            pkt->Pts = pkt->Dts = c->saidos * c->quadro - c->atraso;   // em amostras (ver o cabecalho)
+            pkt->Pts = pkt->Dts = c->n_out * c->frame_samples - c->delay_samples;   // em amostras (ver o cabecalho)
             pkt->KeyFrame = 1;
-            c->saidos++;
+            c->n_out++;
             return 1;
         }
-        if (!c->fim && oa.numInSamples <= 0) return 0;   // nao consumiu nem produziu: espera mais entrada
+        if (!c->draining && oa.numInSamples <= 0) return 0;   // nao consumiu nem produziu: espera mais entrada
     }
     return 0;
 }
@@ -238,11 +238,11 @@ MediaEncoder* aac_encoder_open(const MediaEncoderParams* p)
     if (ok) ok = aacEncInfo(c->enc, &info) == AACENC_OK && info.frameLength > 0 && info.confSize > 0 && info.confSize <= sizeof(c->asc);
     if (ok)
     {
-        c->quadro = (int)info.frameLength; c->atraso = (int)info.nDelay;
+        c->frame_samples = (int)info.frameLength; c->delay_samples = (int)info.nDelay;
         memcpy(c->asc, info.confBuf, info.confSize); c->asc_len = (int)info.confSize;
         c->out_cap = info.maxOutBufBytes > 0 ? (int)info.maxOutBufBytes : 6144 * c->ch;
         c->out = (uint8_t*)memop_alloc_raw((size_t)c->out_cap);
-        c->cap = c->quadro * c->ch * 4;
+        c->cap = c->frame_samples * c->ch * 4;
         c->acc = (int16_t*)memop_alloc_raw(sizeof(int16_t) * (size_t)c->cap);
         ok = c->out && c->acc;
     }
@@ -255,7 +255,7 @@ MediaEncoder* aac_encoder_open(const MediaEncoderParams* p)
     e->Codec = MEDIA_CODEC_AAC; e->Ctx = c;
     e->SendFrame = aacenc_send; e->ReceivePacket = aacenc_recv; e->Close = aacenc_close;
     e->Extra = c->asc; e->ExtraLen = c->asc_len;
-    e->FrameSamples = c->quadro; e->DelaySamples = c->atraso;
+    e->FrameSamples = c->frame_samples; e->DelaySamples = c->delay_samples;
     return e;
 }
 
@@ -274,9 +274,9 @@ MediaEncoder* aac_encoder_open(const MediaEncoderParams* p) { (void)p; return 0;
 #include "codec_plugin.h"
 
 #ifdef HAVE_FDK_AAC
-  #define AAC_COMPILADO 1
+  #define AAC_COMPILED 1
 #else
-  #define AAC_COMPILADO 0
+  #define AAC_COMPILED 0
 #endif
 
 static MediaEncoder* aac_plugin_enc(const MediaEncoderParams* p, char* detail, int size)
@@ -290,8 +290,8 @@ static const CodecPlugin AAC[] =
 {
     {
         CODEC_PLUGIN_ABI, MEDIA_CODEC_AAC, CODEC_ROLE_DECODE,
-        "fdk-aac", "fdk-aac (AudioSpecificConfig como primeiro pacote)",
-        CODEC_OS_ALL, CODEC_ARCH_ALL, AAC_COMPILADO, 0,
+        "fdk-aac", "fdk-aac (AudioSpecificConfig as the first packet)",
+        CODEC_OS_ALL, CODEC_ARCH_ALL, AAC_COMPILED, 0,
         ISA_NONE, ISA_NONE, 0,
         0,
         aac_decoder_open, 0, "fdk-aac",
@@ -299,8 +299,8 @@ static const CodecPlugin AAC[] =
     },
     {
         CODEC_PLUGIN_ABI, MEDIA_CODEC_AAC, CODEC_ROLE_ENCODE,
-        "fdk-aac", "fdk-aac (AAC-LC e HE-AAC, quadros crus para MP4)",
-        CODEC_OS_ALL, CODEC_ARCH_ALL, AAC_COMPILADO, 0,
+        "fdk-aac", "fdk-aac (AAC-LC and HE-AAC, raw frames for MP4)",
+        CODEC_OS_ALL, CODEC_ARCH_ALL, AAC_COMPILED, 0,
         ISA_NONE, ISA_NONE, 0,
         aac_plugin_enc,
         0, 0, 0,

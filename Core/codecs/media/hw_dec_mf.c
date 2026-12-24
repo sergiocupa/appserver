@@ -249,11 +249,11 @@ int hw_dec_probe(MediaCodec codec, char* detail, int size)
         char gpu[96] = { 0 };
         if (!dev)
         {
-            if (detail) snprintf(detail, size, "sem dispositivo D3D11 com suporte a video");
+            if (detail) snprintf(detail, size, "no D3D11 device with video support");
         }
         else if (!gpu_has_profile(dev, codec, gpu, sizeof(gpu)))
         {
-            if (detail) snprintf(detail, size, "GPU sem perfil DXVA para este codec (%s)", gpu);
+            if (detail) snprintf(detail, size, "GPU has no DXVA profile for this codec (%s)", gpu);
         }
         else
         {
@@ -277,7 +277,7 @@ int hw_dec_probe(MediaCodec codec, char* detail, int size)
                 }
                 for (UINT32 i = 0; i < n; i++) IMFActivate_Release(acts[i]);
                 if (acts) CoTaskMemFree(acts);
-                if (!ok && detail) snprintf(detail, size, "nenhum decoder do Media Foundation usa a GPU para este codec (%s)", gpu);
+                if (!ok && detail) snprintf(detail, size, "no Media Foundation decoder uses the GPU for this codec (%s)", gpu);
             }
             if (mgr) IMFDXGIDeviceManager_Release(mgr);
         }

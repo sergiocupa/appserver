@@ -58,8 +58,9 @@ static int vp9_send(MediaEncoder* e, const MediaFrame* f)
 
     int flags = f->KeyFrame ? VPX_EFLAG_FORCE_KF : 0;
     vpx_codec_err_t r = vpx_codec_encode(&c->codec, &c->img, c->pts, 1, flags, VPX_DL_REALTIME);
+    if (r != VPX_CODEC_OK) return -1;    // recusado: nao conta
     c->pts++;
-    return r == VPX_CODEC_OK ? 0 : -1;
+    return 0;
 }
 
 static int vp9_recv(MediaEncoder* e, MediaPacket* out)
@@ -128,7 +129,7 @@ MediaEncoder* vp9_encoder_open(const MediaEncoderParams* p)
     // chave onde quisesse (RELEASE.html, item 2.2.2). No segment-parallel cada segmento abre um
     // encoder novo, entao ele ja comecava em quadro-chave; ali nada muda.
     cfg.kf_mode            = VPX_KF_AUTO;
-    cfg.kf_max_dist        = (unsigned)(c->fps * 2);
+    cfg.kf_max_dist        = (unsigned)(p->GopFrames > 0 ? p->GopFrames : c->fps * 2);   // GopFrames: o GOP que divide o segmento (pendencia 3.4)
     cfg.kf_min_dist        = cfg.kf_max_dist;
     // Regra do VP9: 2 x nucleos fisicos (= 1 x logicos). Medido -- com ROW_MT a curva
     // so satura em 16 numa maquina de 8 fisicos / 16 logicos, e acima disso oscila
@@ -138,9 +139,9 @@ MediaEncoder* vp9_encoder_open(const MediaEncoderParams* p)
     // Geometria: o ROW_MT distribui LINHAS DE SUPERBLOCO (64 px) dentro de cada tile.
     // As colunas de tile saem da largura, logo abaixo, e sao outro eixo.
     {
-        int budget = codec_nucleos_fisicos() * 2;
-        int faixas = p->Height / 64;
-        cfg.g_threads = (unsigned)codec_threads(p->Threads, budget, faixas);
+        int budget = codec_physical_cores() * 2;
+        int n_bands = p->Height / 64;
+        cfg.g_threads = (unsigned)codec_threads(p->Threads, budget, n_bands);
     }
 
     if (vpx_codec_enc_init(&c->codec, vpx_codec_vp9_cx(), &cfg, 0) != VPX_CODEC_OK) { memop_free_raw(c); return 0; }
@@ -254,7 +255,9 @@ static void vp9d_close(MediaDecoder* d)
     memop_free_raw(d);
 }
 
-MediaDecoder* vp9_decoder_open(void)
+// VP8 e VP9 pelo mesmo decoder da libvpx: muda so a interface (vp8_dx / vp9_dx). O VP8 e so
+// decode (16/11): o servidor grava ou converte o VP8 que chega (do Chrome, de um WebM).
+static MediaDecoder* vpx_decoder_open(MediaCodec codec, vpx_codec_iface_t* iface)
 {
     Vp9Dec* c = (Vp9Dec*)memop_calloc_raw(1, sizeof(Vp9Dec));
     if (!c) return 0;
@@ -264,15 +267,15 @@ MediaDecoder* vp9_decoder_open(void)
     // O decode de VP9 escala por tiles. Antes era 4 fixo -- numero sem origem, que
     // nao acompanhava nem a maquina nem a resolucao. A altura ainda nao e conhecida
     // aqui (o primeiro quadro nao chegou), entao vale so a regra da maquina.
-    cfg.threads = (unsigned)codec_threads(0, codec_nucleos_fisicos() * 2, 0);
+    cfg.threads = (unsigned)codec_threads(0, codec_physical_cores() * 2, 0);
 
-    if (vpx_codec_dec_init(&c->codec, vpx_codec_vp9_dx(), &cfg, 0) != VPX_CODEC_OK)
+    if (vpx_codec_dec_init(&c->codec, iface, &cfg, 0) != VPX_CODEC_OK)
     { memop_free_raw(c); return 0; }
 
     MediaDecoder* d = (MediaDecoder*)memop_calloc_raw(1, sizeof(MediaDecoder));
     if (!d) { vpx_codec_destroy(&c->codec); memop_free_raw(c); return 0; }
 
-    d->Codec = MEDIA_CODEC_VP9;
+    d->Codec = codec;
     d->Ctx = c;
     d->SendPacket = vp9d_send;
     d->ReceiveFrame = vp9d_recv;
@@ -280,10 +283,14 @@ MediaDecoder* vp9_decoder_open(void)
     return d;
 }
 
+MediaDecoder* vp9_decoder_open(void) { return vpx_decoder_open(MEDIA_CODEC_VP9, vpx_codec_vp9_dx()); }
+MediaDecoder* vp8_decoder_open(void) { return vpx_decoder_open(MEDIA_CODEC_VP8, vpx_codec_vp8_dx()); }
+
 #else   // ------- libvpx nao compilada: modulo inativo (mas o projeto compila) -------
 
 MediaEncoder* vp9_encoder_open(const MediaEncoderParams* p) { (void)p; return 0; }
 MediaDecoder* vp9_decoder_open(void) { return 0; }
+MediaDecoder* vp8_decoder_open(void) { return 0; }
 
 #endif
 
@@ -295,9 +302,9 @@ MediaDecoder* vp9_decoder_open(void) { return 0; }
 #include "codec_plugin.h"
 
 #ifdef HAVE_LIBVPX
-  #define VPX_COMPILADO 1
+  #define VPX_COMPILED 1
 #else
-  #define VPX_COMPILADO 0
+  #define VPX_COMPILED 0
 #endif
 
 static MediaEncoder* vp9_plugin_enc(const MediaEncoderParams* p, char* detail, int size)
@@ -311,11 +318,20 @@ static const CodecPlugin VP9[] =
 {
     {
         CODEC_PLUGIN_ABI, MEDIA_CODEC_VP9, CODEC_ROLE_ENCODE | CODEC_ROLE_DECODE,
-        "libvpx", "libvpx, SIMD com deteccao em runtime",
-        CODEC_OS_ALL, CODEC_ARCH_ALL, VPX_COMPILADO, 0,
+        "libvpx", "libvpx, SIMD detected at run time",
+        CODEC_OS_ALL, CODEC_ARCH_ALL, VPX_COMPILED, 0,
         ISA_SSE2, ISA_AVX2, 1,
         vp9_plugin_enc,
         vp9_decoder_open, 0, 0,
+        0
+    },
+    {
+        CODEC_PLUGIN_ABI, MEDIA_CODEC_VP8, CODEC_ROLE_DECODE,
+        "libvpx", "libvpx, so decode (VP8)",
+        CODEC_OS_ALL, CODEC_ARCH_ALL, VPX_COMPILED, 0,
+        ISA_SSE2, ISA_AVX2, 1,
+        0,
+        vp8_decoder_open, 0, 0,
         0
     },
 };

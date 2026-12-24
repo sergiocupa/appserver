@@ -13,7 +13,7 @@
     <ConfigurationType>StaticLibrary</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>MultiByte</CharacterSet></PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
-    <!-- Saida deterministica: sempre codecs\x64\<Config>, tanto via solution quanto via build-codecs.bat.
+    <!-- Saida deterministica: sempre Core\codecs\x64\<Config>, tanto via solution quanto via build-codecs.bat.
          O appservertester procura codecs.lib exatamente aqui. -->
     <OutDir>$(ProjectDir)x64\$(Configuration)\</OutDir>
     <IntDir>$(ProjectDir)x64\$(Configuration)\obj\libvpx\</IntDir>
@@ -24,7 +24,7 @@
       <WarningLevel>TurnOffAllWarnings</WarningLevel><Optimization>MaxSpeed</Optimization><BasicRuntimeChecks>Default</BasicRuntimeChecks>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <PreprocessorDefinitions>XPLATBASE_USE_SHARED;_DEBUG;OPUS_BUILD;USE_ALLOCA;WIN32;_CRT_SECURE_NO_WARNINGS;HAVE_LIBOPUS;HAVE_LIBVPX;HAVE_SVTAV1;HAVE_DAV1D;HAVE_X265;HAVE_OPENH264;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)opus/include;$(ProjectDir)opus/celt;$(ProjectDir)opus/silk;$(ProjectDir)opus/silk/float;$(ProjectDir)opus;$(ProjectDir)vpx;$(ProjectDir)dav1d/include/compat/msvc;$(ProjectDir)dav1d;$(ProjectDir)dav1d/include;$(ProjectDir)dav1d/include/dav1d;$(ProjectDir)dav1d/src;$(ProjectDir)dav1d/build;$(ProjectDir)svtav1/Source/API;$(ProjectDir)x265/source;$(ProjectDir)x265/_vsbuild;$(ProjectDir)openh264/include;$(ProjectDir)media;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src;$(ProjectDir)libde265/include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)opus/include;$(ProjectDir)opus/celt;$(ProjectDir)opus/silk;$(ProjectDir)opus/silk/float;$(ProjectDir)opus;$(ProjectDir)vpx;$(ProjectDir)dav1d/include/compat/msvc;$(ProjectDir)dav1d;$(ProjectDir)dav1d/include;$(ProjectDir)dav1d/include/dav1d;$(ProjectDir)dav1d/src;$(ProjectDir)dav1d/build;$(ProjectDir)svtav1/Source/API;$(ProjectDir)x265/source;$(ProjectDir)x265/_vsbuild;$(ProjectDir)openh264/include;$(ProjectDir)media;$(ProjectDir)../../Libs/xplatbase/Xplatbase/Xplatbase/src;$(ProjectDir)libde265/include</AdditionalIncludeDirectories>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
     </ClCompile>
   </ItemDefinitionGroup>
@@ -33,7 +33,7 @@
       <WarningLevel>TurnOffAllWarnings</WarningLevel><Optimization>MaxSpeed</Optimization>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <PreprocessorDefinitions>XPLATBASE_USE_SHARED;NDEBUG;OPUS_BUILD;USE_ALLOCA;WIN32;_CRT_SECURE_NO_WARNINGS;HAVE_LIBOPUS;HAVE_LIBVPX;HAVE_SVTAV1;HAVE_DAV1D;HAVE_X265;HAVE_OPENH264;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(ProjectDir)opus/include;$(ProjectDir)opus/celt;$(ProjectDir)opus/silk;$(ProjectDir)opus/silk/float;$(ProjectDir)opus;$(ProjectDir)vpx;$(ProjectDir)dav1d/include/compat/msvc;$(ProjectDir)dav1d;$(ProjectDir)dav1d/include;$(ProjectDir)dav1d/include/dav1d;$(ProjectDir)dav1d/src;$(ProjectDir)dav1d/build;$(ProjectDir)svtav1/Source/API;$(ProjectDir)x265/source;$(ProjectDir)x265/_vsbuild;$(ProjectDir)openh264/include;$(ProjectDir)media;$(ProjectDir)../appserver/submodules/xplatbase/Xplatbase/Xplatbase/src;$(ProjectDir)libde265/include</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir)opus/include;$(ProjectDir)opus/celt;$(ProjectDir)opus/silk;$(ProjectDir)opus/silk/float;$(ProjectDir)opus;$(ProjectDir)vpx;$(ProjectDir)dav1d/include/compat/msvc;$(ProjectDir)dav1d;$(ProjectDir)dav1d/include;$(ProjectDir)dav1d/include/dav1d;$(ProjectDir)dav1d/src;$(ProjectDir)dav1d/build;$(ProjectDir)svtav1/Source/API;$(ProjectDir)x265/source;$(ProjectDir)x265/_vsbuild;$(ProjectDir)openh264/include;$(ProjectDir)media;$(ProjectDir)../../Libs/xplatbase/Xplatbase/Xplatbase/src;$(ProjectDir)libde265/include</AdditionalIncludeDirectories>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
     </ClCompile>
     <!-- StaticLibrary: sem Link/.def. SvtAv1Enc.lib e x265-static.lib sao linkados
@@ -117,6 +117,117 @@
     <ClCompile Include="vpx/vp9/encoder/x86/vp9_quantize_ssse3.c" />
     <ClCompile Include="vpx/vp9/vp9_cx_iface.c" />
     <ClCompile Include="vpx/vp9/vp9_dx_iface.c" />
+    <!-- VP8: so o decoder (16/11). Configuracao gerada por regen-vpx-windows.sh, encoder do VP8 desligado -->
+    <ClCompile Include="vpx/vp8/common/alloccommon.c">
+      <ObjectFileName>$(IntDir)vp8_alloccommon.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/blockd.c">
+      <ObjectFileName>$(IntDir)vp8_blockd.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/dequantize.c">
+      <ObjectFileName>$(IntDir)vp8_dequantize.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/entropy.c">
+      <ObjectFileName>$(IntDir)vp8_entropy.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/entropymode.c">
+      <ObjectFileName>$(IntDir)vp8_entropymode.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/entropymv.c">
+      <ObjectFileName>$(IntDir)vp8_entropymv.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/extend.c">
+      <ObjectFileName>$(IntDir)vp8_extend.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/filter.c">
+      <ObjectFileName>$(IntDir)vp8_filter.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/findnearmv.c">
+      <ObjectFileName>$(IntDir)vp8_findnearmv.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/generic/systemdependent.c">
+      <ObjectFileName>$(IntDir)vp8_systemdependent.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/idct_blk.c">
+      <ObjectFileName>$(IntDir)vp8_idct_blk.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/idctllm.c">
+      <ObjectFileName>$(IntDir)vp8_idctllm.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/loopfilter_filters.c">
+      <ObjectFileName>$(IntDir)vp8_loopfilter_filters.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/mbpitch.c">
+      <ObjectFileName>$(IntDir)vp8_mbpitch.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/mfqe.c">
+      <ObjectFileName>$(IntDir)vp8_mfqe.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/modecont.c">
+      <ObjectFileName>$(IntDir)vp8_modecont.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/postproc.c">
+      <ObjectFileName>$(IntDir)vp8_postproc.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/quant_common.c">
+      <ObjectFileName>$(IntDir)vp8_quant_common.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/reconinter.c">
+      <ObjectFileName>$(IntDir)vp8_reconinter.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/reconintra.c">
+      <ObjectFileName>$(IntDir)vp8_reconintra.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/reconintra4x4.c">
+      <ObjectFileName>$(IntDir)vp8_reconintra4x4.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/rtcd.c">
+      <ObjectFileName>$(IntDir)vp8_rtcd.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/setupintrarecon.c">
+      <ObjectFileName>$(IntDir)vp8_setupintrarecon.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/swapyv12buffer.c">
+      <ObjectFileName>$(IntDir)vp8_swapyv12buffer.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/treecoder.c">
+      <ObjectFileName>$(IntDir)vp8_treecoder.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/vp8_loopfilter.c" />
+    <ClCompile Include="vpx/vp8/common/x86/bilinear_filter_sse2.c">
+      <ObjectFileName>$(IntDir)vp8_bilinear_filter_sse2.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/x86/idct_blk_mmx.c">
+      <ObjectFileName>$(IntDir)vp8_idct_blk_mmx.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/x86/idct_blk_sse2.c">
+      <ObjectFileName>$(IntDir)vp8_idct_blk_sse2.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/x86/loopfilter_x86.c">
+      <ObjectFileName>$(IntDir)vp8_loopfilter_x86.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/common/x86/vp8_asm_stubs.c" />
+    <ClCompile Include="vpx/vp8/decoder/dboolhuff.c">
+      <ObjectFileName>$(IntDir)vp8_dboolhuff.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/decoder/decodeframe.c">
+      <ObjectFileName>$(IntDir)vp8_decodeframe.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/decoder/decodemv.c">
+      <ObjectFileName>$(IntDir)vp8_decodemv.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/decoder/detokenize.c">
+      <ObjectFileName>$(IntDir)vp8_detokenize.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/decoder/onyxd_if.c">
+      <ObjectFileName>$(IntDir)vp8_onyxd_if.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/decoder/threading.c">
+      <ObjectFileName>$(IntDir)vp8_threading.obj</ObjectFileName>
+    </ClCompile>
+    <ClCompile Include="vpx/vp8/vp8_dx_iface.c" />
+    <ClCompile Include="vpx/vpx_scale/generic/gen_scalers.c" />
+    <ClCompile Include="vpx/vpx_scale/generic/vpx_scale.c" />
     <ClCompile Include="vpx/vp9/vp9_iface_common.c" />
     <ClCompile Include="vpx/vpx/src/vpx_codec.c" />
     <ClCompile Include="vpx/vpx/src/vpx_decoder.c" />
@@ -182,6 +293,66 @@
     <ClCompile Include="vpx/vpx_util/vpx_write_yuv_frame.c" />
   </ItemGroup>
   <ItemGroup>
+    <CustomBuild Include="vpx/vp8/common/x86/dequantize_mmx.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_dequantize_mmx.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/dequantize_mmx.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_dequantize_mmx.obj</Outputs>
+      <Message>nasm dequantize_mmx.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/idctllm_mmx.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_idctllm_mmx.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/idctllm_mmx.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_idctllm_mmx.obj</Outputs>
+      <Message>nasm idctllm_mmx.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/idctllm_sse2.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_idctllm_sse2.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/idctllm_sse2.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_idctllm_sse2.obj</Outputs>
+      <Message>nasm idctllm_sse2.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/iwalsh_sse2.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_iwalsh_sse2.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/iwalsh_sse2.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_iwalsh_sse2.obj</Outputs>
+      <Message>nasm iwalsh_sse2.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/loopfilter_block_sse2_x86_64.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_loopfilter_block_sse2_x86_64.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/loopfilter_block_sse2_x86_64.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_loopfilter_block_sse2_x86_64.obj</Outputs>
+      <Message>nasm loopfilter_block_sse2_x86_64.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/loopfilter_sse2.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_loopfilter_sse2.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/loopfilter_sse2.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_loopfilter_sse2.obj</Outputs>
+      <Message>nasm loopfilter_sse2.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/mfqe_sse2.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_mfqe_sse2.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/mfqe_sse2.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_mfqe_sse2.obj</Outputs>
+      <Message>nasm mfqe_sse2.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/recon_mmx.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_recon_mmx.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/recon_mmx.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_recon_mmx.obj</Outputs>
+      <Message>nasm recon_mmx.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/recon_sse2.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_recon_sse2.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/recon_sse2.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_recon_sse2.obj</Outputs>
+      <Message>nasm recon_sse2.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/subpixel_mmx.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_subpixel_mmx.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/subpixel_mmx.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_subpixel_mmx.obj</Outputs>
+      <Message>nasm subpixel_mmx.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/subpixel_sse2.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_subpixel_sse2.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/subpixel_sse2.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_subpixel_sse2.obj</Outputs>
+      <Message>nasm subpixel_sse2.asm</Message>
+    </CustomBuild>
+    <CustomBuild Include="vpx/vp8/common/x86/subpixel_ssse3.asm">
+      <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp8_subpixel_ssse3.obj&quot; &quot;$(ProjectDir)vpx/vp8/common/x86/subpixel_ssse3.asm&quot;</Command>
+      <Outputs>$(IntDir)vp8_subpixel_ssse3.obj</Outputs>
+      <Message>nasm subpixel_ssse3.asm</Message>
+    </CustomBuild>
     <CustomBuild Include="vpx/vp9/common/x86/vp9_mfqe_sse2.asm">
       <Command>&quot;$(ProjectDir)tools/nasm.exe&quot; -f win64 -I &quot;$(ProjectDir)vpx/&quot; -o &quot;$(IntDir)vp9_mfqe_sse2.obj&quot; &quot;$(ProjectDir)vpx/vp9/common/x86/vp9_mfqe_sse2.asm&quot;</Command>
       <Outputs>$(IntDir)vp9_mfqe_sse2.obj</Outputs>

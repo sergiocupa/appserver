@@ -5,34 +5,34 @@
      Importado depois de Microsoft.Cpp.props, antes de usar SolutionDir. -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
-    <SolutionDir Condition="'$(SolutionDir)' == '' or '$(SolutionDir)' == '*Undefined*' or '$(SolutionDir)' == '$(ProjectDir)'">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</SolutionDir>
+    <SolutionDir Condition="'$(SolutionDir)' == '' or '$(SolutionDir)' == '*Undefined*' or '$(SolutionDir)' == '$(ProjectDir)'">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\'))</SolutionDir>
   </PropertyGroup>
   <ItemGroup>
-    <BibliotecaDeTerceiro Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libyuv.lib">
-      <Consumidor>MediaGateway</Consumidor>
-    </BibliotecaDeTerceiro>
-    <BibliotecaDeTerceiro Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libopus.lib">
-      <Consumidor>codec_opus_plugin</Consumidor>
-    </BibliotecaDeTerceiro>
-    <BibliotecaDeTerceiro Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libvpx.lib">
-      <Consumidor>codec_vp9_plugin</Consumidor>
-    </BibliotecaDeTerceiro>
-    <BibliotecaDeTerceiro Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libdav1d.lib">
-      <Consumidor>codec_av1_plugin</Consumidor>
-    </BibliotecaDeTerceiro>
-    <BibliotecaDeTerceiro Include="$(MSBuildThisFileDirectory)svtav1\Bin\$(Configuration)\SvtAv1Enc.lib">
-      <Consumidor>codec_av1_plugin</Consumidor>
-    </BibliotecaDeTerceiro>
-    <BibliotecaDeTerceiro Include="$(MSBuildThisFileDirectory)x265\_vsbuild\$(Configuration)\x265-static.lib">
-      <Consumidor>codec_h265_plugin</Consumidor>
-    </BibliotecaDeTerceiro>
-    <BibliotecaDeTerceiro Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libfdkaac.lib">
-      <Consumidor>codec_aac_plugin</Consumidor>
-    </BibliotecaDeTerceiro>
+    <ThirdPartyLibrary Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libyuv.lib">
+      <Consumer>MediaGateway</Consumer>
+    </ThirdPartyLibrary>
+    <ThirdPartyLibrary Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libopus.lib">
+      <Consumer>codec_opus_plugin</Consumer>
+    </ThirdPartyLibrary>
+    <ThirdPartyLibrary Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libvpx.lib">
+      <Consumer>codec_vp9_plugin</Consumer>
+    </ThirdPartyLibrary>
+    <ThirdPartyLibrary Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libdav1d.lib">
+      <Consumer>codec_av1_plugin</Consumer>
+    </ThirdPartyLibrary>
+    <ThirdPartyLibrary Include="$(MSBuildThisFileDirectory)svtav1\Bin\$(Configuration)\SvtAv1Enc.lib">
+      <Consumer>codec_av1_plugin</Consumer>
+    </ThirdPartyLibrary>
+    <ThirdPartyLibrary Include="$(MSBuildThisFileDirectory)x265\_vsbuild\$(Configuration)\x265-static.lib">
+      <Consumer>codec_h265_plugin</Consumer>
+    </ThirdPartyLibrary>
+    <ThirdPartyLibrary Include="$(MSBuildThisFileDirectory)x64\$(Configuration)\libfdkaac.lib">
+      <Consumer>codec_aac_plugin</Consumer>
+    </ThirdPartyLibrary>
   </ItemGroup>
-  <Target Name="VerificaBibliotecasDeTerceiros" BeforeTargets="PrepareForBuild"
+  <Target Name="CheckThirdPartyLibraries" BeforeTargets="PrepareForBuild"
           Condition="'$(DesignTimeBuild)' != 'true'">
-    <Error Condition="('$(MSBuildProjectName)' == 'MediaGateway' or '$(MSBuildProjectName)' == '%(BibliotecaDeTerceiro.Consumidor)') and !Exists('%(BibliotecaDeTerceiro.Identity)')"
-           Text="Biblioteca de terceiro ausente: %(BibliotecaDeTerceiro.Identity). Compile os terceiros manualmente com codecs\build-codecs.bat $(Configuration) e tente novamente. A solution nao compila nem recompila terceiros." />
+    <Error Condition="('$(MSBuildProjectName)' == 'MediaGateway' or '$(MSBuildProjectName)' == '%(ThirdPartyLibrary.Consumer)') and !Exists('%(ThirdPartyLibrary.Identity)')"
+           Text="Missing third-party library: %(ThirdPartyLibrary.Identity). Build the third parties by hand with Core\codecs\build-codecs.bat $(Configuration) and try again. The solution does not build or rebuild third parties." />
   </Target>
 </Project>

@@ -3,14 +3,14 @@ REM ============================================================================
 REM  Preparo MANUAL dos codecs (RELEASE.html, item 2.3.6).
 REM  Terceiros versionados: so constroi uma biblioteca se a .lib NAO existir.
 REM  Build/Rebuild da solution nunca chama os projetos de terceiros.
-REM  Wrappers/plugins nossos ficam com o build incremental do MediaGateway/solution.
+REM  Wrappers/plugins nossos ficam com o build incremental do Core/MediaGateway/solution.
 REM
 REM  Uso: build-codecs.bat [Debug^|Release]  (sem argumento: ambas)
 REM  Para atualizar deliberadamente um terceiro, use Rebuild no projeto dele.
 REM  Debug dos codecs e otimizado (/O2), mantendo o CRT de Debug. Ver BUILD.md.
 REM ============================================================================
 setlocal
-for %%R in ("%~dp0..") do set "CODECS_ROOT=%%~fR"
+for %%R in ("%~dp0..\..") do set "CODECS_ROOT=%%~fR"
 set "CODECS_CFGS=Debug Release"
 if not "%~2"=="" goto :uso
 if /i "%~1"=="Debug" set "CODECS_CFGS=Debug"
@@ -32,13 +32,13 @@ if not defined CODECS_MSBUILD (
 
 for %%C in (%CODECS_CFGS%) do (
     echo ==== Preparo manual: %%C x64 ====
-    call :terceiro "%CODECS_ROOT%\codecs\svtav1\_vsbuild\Source\Lib\SvtAv1Enc.vcxproj" "%CODECS_ROOT%\codecs\svtav1\Bin\%%C\SvtAv1Enc.lib" %%C || goto :err
-    call :terceiro "%CODECS_ROOT%\codecs\x265\_vsbuild\x265-static.vcxproj" "%CODECS_ROOT%\codecs\x265\_vsbuild\%%C\x265-static.lib" %%C || goto :err
-    call :terceiro "%CODECS_ROOT%\codecs\libyuv.vcxproj" "%CODECS_ROOT%\codecs\x64\%%C\libyuv.lib" %%C || goto :err
-    call :terceiro "%CODECS_ROOT%\codecs\libopus.vcxproj" "%CODECS_ROOT%\codecs\x64\%%C\libopus.lib" %%C || goto :err
-    call :terceiro "%CODECS_ROOT%\codecs\libvpx.vcxproj" "%CODECS_ROOT%\codecs\x64\%%C\libvpx.lib" %%C || goto :err
-    call :terceiro "%CODECS_ROOT%\codecs\libdav1d.vcxproj" "%CODECS_ROOT%\codecs\x64\%%C\libdav1d.lib" %%C || goto :err
-    call :terceiro "%CODECS_ROOT%\codecs\libfdkaac.vcxproj" "%CODECS_ROOT%\codecs\x64\%%C\libfdkaac.lib" %%C || goto :err
+    call :terceiro "%CODECS_ROOT%\Core\codecs\svtav1\_vsbuild\Source\Lib\SvtAv1Enc.vcxproj" "%CODECS_ROOT%\Core\codecs\svtav1\Bin\%%C\SvtAv1Enc.lib" %%C || goto :err
+    call :terceiro "%CODECS_ROOT%\Core\codecs\x265\_vsbuild\x265-static.vcxproj" "%CODECS_ROOT%\Core\codecs\x265\_vsbuild\%%C\x265-static.lib" %%C || goto :err
+    call :terceiro "%CODECS_ROOT%\Core\codecs\libyuv.vcxproj" "%CODECS_ROOT%\Core\codecs\x64\%%C\libyuv.lib" %%C || goto :err
+    call :terceiro "%CODECS_ROOT%\Core\codecs\libopus.vcxproj" "%CODECS_ROOT%\Core\codecs\x64\%%C\libopus.lib" %%C || goto :err
+    call :terceiro "%CODECS_ROOT%\Core\codecs\libvpx.vcxproj" "%CODECS_ROOT%\Core\codecs\x64\%%C\libvpx.lib" %%C || goto :err
+    call :terceiro "%CODECS_ROOT%\Core\codecs\libdav1d.vcxproj" "%CODECS_ROOT%\Core\codecs\x64\%%C\libdav1d.lib" %%C || goto :err
+    call :terceiro "%CODECS_ROOT%\Core\codecs\libfdkaac.vcxproj" "%CODECS_ROOT%\Core\codecs\x64\%%C\libfdkaac.lib" %%C || goto :err
 )
 echo ==== OK: terceiros disponiveis; compile agora o projeto ou a solution ====
 exit /b 0
@@ -49,8 +49,8 @@ if exist "%~2" (
     exit /b 0
 )
 REM  Num clone limpo os projetos CMake precisam ser regenerados para esta maquina.
-if /i "%~nx1"=="SvtAv1Enc.vcxproj" if not exist "%CODECS_ROOT%\codecs\svtav1\_vsbuild\CMakeCache.txt" call "%~dp0regen-codecs-cmake.bat" || exit /b 1
-if /i "%~nx1"=="x265-static.vcxproj" if not exist "%CODECS_ROOT%\codecs\x265\_vsbuild\CMakeCache.txt" call "%~dp0regen-codecs-cmake.bat" || exit /b 1
+if /i "%~nx1"=="SvtAv1Enc.vcxproj" if not exist "%CODECS_ROOT%\Core\codecs\svtav1\_vsbuild\CMakeCache.txt" call "%~dp0regen-codecs-cmake.bat" || exit /b 1
+if /i "%~nx1"=="x265-static.vcxproj" if not exist "%CODECS_ROOT%\Core\codecs\x265\_vsbuild\CMakeCache.txt" call "%~dp0regen-codecs-cmake.bat" || exit /b 1
 if not exist "%~1" (
     echo ERRO: projeto ausente: %~1
     exit /b 1

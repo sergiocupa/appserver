@@ -57,7 +57,7 @@ extern "C" {
 
 // Nucleos FISICOS da maquina (nunca os logicos). Cai para os logicos so se a topologia
 // nao estiver disponivel.
-static int codec_nucleos_fisicos(void)
+static int codec_physical_cores(void)
 {
 #ifdef _WIN32
     DWORD len = 0;
@@ -90,17 +90,17 @@ static int codec_nucleos_fisicos(void)
         FILE* f = fopen("/proc/cpuinfo", "r");
         if (f)
         {
-            char linha[256];
+            char line[256];
             int fis[512], nucl[512], n = 0, pid = -1, cid = -1;
-            while (fgets(linha, sizeof(linha), f))
+            while (fgets(line, sizeof(line), f))
             {
-                if (!strncmp(linha, "physical id", 11)) sscanf(linha, "physical id : %d", &pid);
-                else if (!strncmp(linha, "core id", 7))  sscanf(linha, "core id : %d", &cid);
-                else if (linha[0] == '\n' && pid >= 0 && cid >= 0)
+                if (!strncmp(line, "physical id", 11)) sscanf(line, "physical id : %d", &pid);
+                else if (!strncmp(line, "core id", 7))  sscanf(line, "core id : %d", &cid);
+                else if (line[0] == '\n' && pid >= 0 && cid >= 0)
                 {
-                    int j, achou = 0;
-                    for (j = 0; j < n; j++) if (fis[j] == pid && nucl[j] == cid) { achou = 1; break; }
-                    if (!achou && n < 512) { fis[n] = pid; nucl[n] = cid; n++; }
+                    int j, found = 0;
+                    for (j = 0; j < n; j++) if (fis[j] == pid && nucl[j] == cid) { found = 1; break; }
+                    if (!found && n < 512) { fis[n] = pid; nucl[n] = cid; n++; }
                     pid = cid = -1;
                 }
             }
@@ -121,13 +121,13 @@ static int codec_nucleos_fisicos(void)
 //   budget      -> quanto da maquina este codec pode tomar (regra dele, medida).
 //   faixas > 0  -> quantos fragmentos de quadro o codec consegue tratar em paralelo
 //                  NESTA resolucao (geometria dele). <= 0 significa "nao se aplica".
-static int codec_threads(int pedido, int budget, int faixas)
+static int codec_threads(int requested, int budget, int n_bands)
 {
     int t;
-    if (pedido > 0) return pedido;
+    if (requested > 0) return requested;
 
     t = budget;
-    if (faixas > 0 && t > faixas) t = faixas;
+    if (n_bands > 0 && t > n_bands) t = n_bands;
     return t > 0 ? t : 1;
 }
 

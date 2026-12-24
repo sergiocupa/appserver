@@ -1,5 +1,5 @@
 # ============================================================================
-#  codecs/CMakeLists.txt
+#  Core/codecs/CMakeLists.txt
 #
 #  Build multiplataforma dos codecs (Opus + VP9/libvpx + AV1/SVT + H265/x265).
 #  Alvos: Windows|Linux  x  x64|ARM64.
@@ -20,7 +20,7 @@
 #
 #  Uso ARM64 (cross + teste no QEMU):
 #     cmake -S codecs -B build/linux-arm64 -DCMAKE_BUILD_TYPE=Release \
-#           -DCMAKE_TOOLCHAIN_FILE=codecs/cmake/toolchain-aarch64-linux.cmake
+#           -DCMAKE_TOOLCHAIN_FILE=Core/codecs/cmake/toolchain-aarch64-linux.cmake
 #     cmake --build build/linux-arm64 -j
 #     qemu-aarch64-static build/linux-arm64/codecs_smoke
 # ============================================================================
@@ -48,12 +48,12 @@ if(_arch MATCHES "aarch64|arm64")
 elseif(_arch MATCHES "x86_64|amd64")
   set(CODECS_ARCH "x64")
 else()
-  message(FATAL_ERROR "Arquitetura nao suportada: ${CMAKE_SYSTEM_PROCESSOR}")
+  message(FATAL_ERROR "Unsupported architecture: ${CMAKE_SYSTEM_PROCESSOR}")
 endif()
 message(STATUS "codecs: OS=${CMAKE_SYSTEM_NAME} ARCH=${CODECS_ARCH}")
 
 # As deps (opus, svtav1, x265, vpx) moraram em MediaFragmenter/deps/src; hoje ficam aqui
-# mesmo, em codecs/. O caminho antigo nao existe mais e o configure falhava.
+# mesmo, em Core/codecs/. O caminho antigo nao existe mais e o configure falhava.
 set(DEPS "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ============================================================================
@@ -118,7 +118,7 @@ if(CODECS_ARCH STREQUAL "x64")
   if(CODECS_NASM)
     set(CODECS_X265_ASM ON)
   else()
-    message(WARNING "x265 sem assembly: 'nasm' nao encontrado (instale nasm >= 2.13).")
+    message(WARNING "x265 without assembly: 'nasm' not found (install nasm >= 2.13).")
   endif()
 endif()
 set(ENABLE_ASSEMBLY ${CODECS_X265_ASM} CACHE BOOL "" FORCE)
@@ -179,7 +179,7 @@ if(UNIX)
     PREFIX            "${_vpx_prefix}"
     INSTALL_DIR       "${_vpx_prefix}"
     DOWNLOAD_COMMAND  bash -c "mkdir -p '${_vpx_work}' && cp -a '${_vpx_src}/.' '${_vpx_work}/' && rm -f '${_vpx_work}/vpx_config.h' '${_vpx_work}/vpx_config.asm' '${_vpx_work}/config.mk' '${_vpx_work}/vpx_version.h' '${_vpx_work}'/*_rtcd.h"
-    CONFIGURE_COMMAND bash -c "cd '${_vpx_work}' && CROSS='${_vpx_cross}' ./configure --target=${_vpx_target} --disable-vp8 --enable-vp9 --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-static --disable-shared --enable-pic ${_vpx_extra} --prefix='${_vpx_prefix}'"
+    CONFIGURE_COMMAND bash -c "cd '${_vpx_work}' && CROSS='${_vpx_cross}' ./configure --target=${_vpx_target} --disable-vp8-encoder --enable-vp8-decoder --enable-vp9 --disable-examples --disable-tools --disable-docs --disable-unit-tests --enable-static --disable-shared --enable-pic ${_vpx_extra} --prefix='${_vpx_prefix}'"
     BUILD_COMMAND     bash -c "cd '${_vpx_work}' && make -j"
     INSTALL_COMMAND   bash -c "cd '${_vpx_work}' && make install"
     BUILD_BYPRODUCTS  "${_vpx_lib}"

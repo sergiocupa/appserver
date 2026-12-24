@@ -34,11 +34,17 @@
 #include <strmif.h>        // ICodecAPI
 #include <initguid.h>      // a partir daqui DEFINE_GUID define (selectany) -- so os CODECAPI_*
 #include <codecapi.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <stdlib.h>
 
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfuuid.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "strmiids.lib")
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "dxguid.lib")
 
 #define MF_TIMEOUT_MS 5000   // prazo de qualquer espera por evento do MFT
 
@@ -93,6 +99,7 @@ typedef struct
     uint8_t*   seqhdr; int seqhdr_len, seqhdr_tried;
 
     int        com_uninit;
+    DWORD      com_thread;    // a thread que fez o CoInitializeEx (so ela desfaz)
 } MfEnc;
 
 static const GUID* mf_subtype(MediaCodec c)
@@ -127,6 +134,56 @@ static int mf_enum(MediaCodec codec, IMFActivate*** acts, UINT32* n)
     return SUCCEEDED(hr) ? (int)*n : 0;
 }
 
+// ---- dedicated GPU x video block integrated in the CPU ----------------------------------------
+// The MFT says its vendor ("VEN_10DE"); Direct3D says whether the adapters of that vendor share the
+// system memory (UMA = integrated). A vendor with at least one dedicated adapter counts as dedicated.
+// Asked once per process, and only on machines with more than one hardware encoder.
+#define HW_MAX_ADAPTERS 8
+static struct { UINT vendor; int integrated; } g_gpu[HW_MAX_ADAPTERS];
+static int g_gpu_n;
+static INIT_ONCE g_gpu_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK gpu_scan(PINIT_ONCE o, PVOID a, PVOID* b)
+{
+    (void)o; (void)a; (void)b;
+    IDXGIFactory1* f = 0;
+    if (FAILED(CreateDXGIFactory1(&IID_IDXGIFactory1, (void**)&f)) || !f) return TRUE;
+    IDXGIAdapter1* ad = 0;
+    for (UINT i = 0; g_gpu_n < HW_MAX_ADAPTERS && IDXGIFactory1_EnumAdapters1(f, i, &ad) == S_OK; i++)
+    {
+        DXGI_ADAPTER_DESC1 d; ID3D11Device* dev = 0;
+        if (SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+            SUCCEEDED(D3D11CreateDevice((IDXGIAdapter*)ad, D3D_DRIVER_TYPE_UNKNOWN, 0, 0, 0, 0, D3D11_SDK_VERSION, &dev, 0, 0)) && dev)
+        {
+            D3D11_FEATURE_DATA_D3D11_OPTIONS2 o2; memset(&o2, 0, sizeof(o2));
+            ID3D11Device_CheckFeatureSupport(dev, D3D11_FEATURE_D3D11_OPTIONS2, &o2, sizeof(o2));
+            g_gpu[g_gpu_n].vendor = d.VendorId;
+            g_gpu[g_gpu_n].integrated = o2.UnifiedMemoryArchitecture != 0;
+            g_gpu_n++;
+            ID3D11Device_Release(dev);
+        }
+        IDXGIAdapter1_Release(ad);
+    }
+    IDXGIFactory1_Release(f);
+    return TRUE;
+}
+
+static int mft_integrated(IMFActivate* a)
+{
+    WCHAR* v = 0; UINT32 len = 0; UINT vendor = 0; int found = 0;
+    if (FAILED(IMFActivate_GetAllocatedString(a, &MFT_ENUM_HARDWARE_VENDOR_ID_Attribute, &v, &len)) || !v) return 0;
+    if (!wcsncmp(v, L"VEN_", 4)) vendor = (UINT)wcstoul(v + 4, 0, 16);
+    CoTaskMemFree(v);
+    InitOnceExecuteOnce(&g_gpu_once, gpu_scan, 0, 0);
+    for (int i = 0; i < g_gpu_n; i++)
+    {
+        if (g_gpu[i].vendor != vendor) continue;
+        if (!g_gpu[i].integrated) return 0;
+        found = 1;
+    }
+    return found;
+}
+
 static void friendly(IMFActivate* a, char* out, int size)
 {
     if (!out || size <= 0) return;
@@ -149,7 +206,9 @@ int mf_hw_probe(MediaCodec codec, char* detail, int size)
 
     IMFActivate** acts = 0; UINT32 n = 0;
     int cnt = mf_enum(codec, &acts, &n);
-    if (cnt > 0) friendly(acts[0], detail, size);
+    int first = 0;
+    if (n > 1) for (UINT32 i = 0; i < n; i++) if (!mft_integrated(acts[i])) { first = (int)i; break; }   // the one the open tries first
+    if (cnt > 0) friendly(acts[first], detail, size);
     for (UINT32 i = 0; i < n; i++) IMFActivate_Release(acts[i]);
     if (acts) CoTaskMemFree(acts);
 
@@ -238,7 +297,7 @@ static int mf_setup(MfEnc* c, IMFActivate* act, const MediaEncoderParams* p)
         api_u4(c->api, &CODECAPI_AVEncCommonMeanBitRate, br);
         // GOP de ~2s, igual ao openh264: os sinks so cortam segmento em keyframe, e sem
         // IDR periodico sairia um segmento unico com o video inteiro.
-        api_u4(c->api, &CODECAPI_AVEncMPVGOPSize, (ULONG)(c->fps * 2));
+        api_u4(c->api, &CODECAPI_AVEncMPVGOPSize, (ULONG)(p->GopFrames > 0 ? p->GopFrames : c->fps * 2));
         // Sem B-frames: os sinks assumem DTS == PTS (sem reordenacao).
         api_u4(c->api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
         api_bool(c->api, &CODECAPI_AVLowLatencyMode, 1);
@@ -490,6 +549,17 @@ static int pump_until(MfEnc* c, int (*cond)(MfEnc*), int timeout_ms)
 
 // ---- MediaEncoder ----------------------------------------------------------
 
+// Bitrate em execucao: o CBR dos encoders de hardware aceita trocar o MeanBitRate com o MFT
+// rodando (e o que o WebRTC do proprio Windows faz).
+static int mf_set_bitrate(MediaEncoder* e, int bps)
+{
+    MfEnc* c = (MfEnc*)e->Ctx;
+    if (!c->api) return -1;
+    VARIANT var; memset(&var, 0, sizeof(var));
+    var.vt = VT_UI4; var.ulVal = (ULONG)bps;
+    return SUCCEEDED(ICodecAPI_SetValue(c->api, &CODECAPI_AVEncCommonMeanBitRate, &var)) ? 0 : -1;
+}
+
 static int mf_send(MediaEncoder* e, const MediaFrame* f)
 {
     MfEnc* c = (MfEnc*)e->Ctx;
@@ -531,6 +601,10 @@ static int mf_send(MediaEncoder* e, const MediaFrame* f)
     IMFSample_AddBuffer(s, mb);
     IMFMediaBuffer_Release(mb);
 
+    // Quadro-chave pedido (ex.: PLI/FIR do WebRTC): vale para o proximo quadro de entrada.
+    // Sem ICodecAPI (ou se o fabricante ignorar) o quadro sai como o encoder decidir.
+    if (f->KeyFrame && c->api) api_u4(c->api, &CODECAPI_AVEncVideoForceKeyFrame, 1);
+
     const LONGLONG dur = 10000000LL / c->fps;
     IMFSample_SetSampleTime(s, c->in_count * dur);
     IMFSample_SetSampleDuration(s, dur);
@@ -570,13 +644,27 @@ static int mf_recv(MediaEncoder* e, MediaPacket* out)
 static void mf_free_ctx(MfEnc* c)
 {
     if (!c) return;
+    // Fechar com quadro ainda dentro do MFT (entrou e nao foi drenado) derrubava o processo: o
+    // MFT da NVIDIA ainda tinha trabalho na fila do MF (RTWorkQ) e o executava depois de solto,
+    // escrevendo em memoria ja liberada (WebRTC 8.4: o codificador de prova fecha logo depois do
+    // primeiro pacote). Drena antes, com prazo; o que sair e descartado abaixo.
+    if (c->mft && c->gen && c->in_count > 0 && !c->drained)
+    {
+        IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+        if (SUCCEEDED(IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_COMMAND_DRAIN, 0)))
+            pump_until(c, cond_drained, MF_TIMEOUT_MS);
+    }
     if (c->mft) IMFTransform_ProcessMessage(c->mft, MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
     mf_release(c);
     for (int i = c->qhead; i < c->qn; i++) memop_free_raw(c->q[i].data);
     memop_free_raw(c->q);
     memop_free_raw(c->cur);
     memop_free_raw(c->seqhdr);
-    if (c->com_uninit) CoUninitialize();
+    // O CoUninitialize e da thread que inicializou. Quem usa o encoder ao vivo abre numa thread e
+    // fecha em outra (WebRTC: a rota HTTP abre, o laco da sessao fecha); desfazer o COM numa thread
+    // que nao o fez desequilibra o MTA do processo, e a proxima sessao caia ao abrir o encoder. A
+    // inicializacao da outra thread fica (o COM dela segue valido; e o que ela teria de qualquer jeito).
+    if (c->com_uninit && c->com_thread == GetCurrentThreadId()) CoUninitialize();
     memop_free_raw(c);
 }
 
@@ -596,16 +684,21 @@ MediaEncoder* mf_hw_encoder_open(const MediaEncoderParams* p, char* detail, int 
     if (!c) return 0;
     c->w = p->Width; c->h = p->Height; c->fps = p->Fps > 0 ? p->Fps : 30; c->codec = p->Codec;
     c->com_uninit = com_enter();
+    c->com_thread = GetCurrentThreadId();
     if (!mf_platform_ready()) { mf_free_ctx(c); return 0; }
 
-    // Mais de um adaptador (notebook com iGPU + dGPU): tenta cada um na ordem que o
-    // proprio MF recomenda (SORTANDFILTER), ate um aceitar a configuracao.
+    // Mais de um adaptador (notebook com iGPU + dGPU): a GPU dedicada primeiro, depois o bloco
+    // integrado na CPU; dentro de cada grupo, a ordem que o proprio MF recomenda (SORTANDFILTER).
     IMFActivate** acts = 0; UINT32 n = 0;
     mf_enum(p->Codec, &acts, &n);
-    int ok = 0;
-    for (UINT32 i = 0; i < n && !ok; i++)
+    int ok = 0, integrated[16] = { 0 }, order[16];
+    UINT32 tries = n < 16 ? n : 16;
+    if (tries > 1) for (UINT32 i = 0; i < tries; i++) integrated[i] = mft_integrated(acts[i]);
+    enc_hw_order(integrated, (int)tries, order);
+    for (UINT32 k = 0; k < tries && !ok; k++)
     {
-        if (mf_setup(c, acts[i], p)) { ok = 1; friendly(acts[i], detail, size); }
+        IMFActivate* act = acts[order[k]];
+        if (mf_setup(c, act, p)) { ok = 1; friendly(act, detail, size); }
         else
         {
             mf_release(c);
@@ -621,6 +714,7 @@ MediaEncoder* mf_hw_encoder_open(const MediaEncoderParams* p, char* detail, int 
     if (!e) { mf_free_ctx(c); return 0; }
     e->Codec = p->Codec; e->Ctx = c;
     e->SendFrame = mf_send; e->ReceivePacket = mf_recv; e->Close = mf_close;
+    e->SetBitrate = mf_set_bitrate;
     return e;
 }
 
@@ -644,35 +738,35 @@ MediaEncoder* mf_hw_encoder_open(const MediaEncoderParams* p, char* detail, int 
 int hw_dec_probe(MediaCodec codec, char* detail, int size);   // hw_dec_mf.c
 
 #ifdef _WIN32
-  #define MF_COMPILADO   1
-  #define DXVA_COMPILADO 1
+  #define MF_COMPILED   1
+  #define DXVA_COMPILED 1
 #else
-  #define MF_COMPILADO   0
-  #define DXVA_COMPILADO 0
+  #define MF_COMPILED   0
+  #define DXVA_COMPILED 0
 #endif
 #ifdef HAVE_VAAPI
-  #define VAAPI_COMPILADO 1
+  #define VAAPI_COMPILED 1
 #else
-  #define VAAPI_COMPILADO 0
+  #define VAAPI_COMPILED 0
 #endif
 
-#define MF_NOTA "Media Foundation (bloco de encode da GPU)"
+#define MF_NOTA "Media Foundation (GPU encode block)"
 
 // NVENC / QSV / AMF / Qualcomm entram todos por aqui. Nao ha degrau de "GPU por shader":
 // nenhuma lib da pilha codifica por compute, e o NVENC e bloco fixo dentro da GPU, entao
 // conta como HARDWARE.
 #define ENC_HW(codec) \
     { CODEC_PLUGIN_ABI, (codec), CODEC_ROLE_ENCODE, "mf-hw", MF_NOTA, \
-      CODEC_OS_WINDOWS, CODEC_ARCH_ALL, MF_COMPILADO, 1, \
+      CODEC_OS_WINDOWS, CODEC_ARCH_ALL, MF_COMPILED, 1, \
       ISA_NONE, ISA_NONE, 0, \
       mf_hw_encoder_open, 0, 0, 0, mf_hw_probe }
 
 // Decode por GPU: Windows = MFT da Microsoft + D3D11 (DXVA); Linux = VAAPI. Estas entradas
 // nao abrem nada -- quem tenta a GPU e o gw_decode, pela hw_dec.h. Elas existem para a
 // lista de diagnostico dizer o que ha nesta maquina.
-#define DEC_HW(nome, codec, os, compilado) \
-    { CODEC_PLUGIN_ABI, (codec), CODEC_ROLE_DECODE, (nome), (nome), \
-      (os), CODEC_ARCH_ALL, (compilado), 1, \
+#define DEC_HW(name, codec, os, compiled) \
+    { CODEC_PLUGIN_ABI, (codec), CODEC_ROLE_DECODE, (name), (name), \
+      (os), CODEC_ARCH_ALL, (compiled), 1, \
       ISA_NONE, ISA_NONE, 0, \
       0, 0, 0, 0, hw_dec_probe }
 
@@ -683,14 +777,14 @@ static const CodecPlugin HW[] =
     ENC_HW(MEDIA_CODEC_VP9),
     ENC_HW(MEDIA_CODEC_AV1),
 
-    DEC_HW("dxva",  MEDIA_CODEC_H264, CODEC_OS_WINDOWS, DXVA_COMPILADO),
-    DEC_HW("dxva",  MEDIA_CODEC_H265, CODEC_OS_WINDOWS, DXVA_COMPILADO),
-    DEC_HW("dxva",  MEDIA_CODEC_VP9,  CODEC_OS_WINDOWS, DXVA_COMPILADO),
-    DEC_HW("dxva",  MEDIA_CODEC_AV1,  CODEC_OS_WINDOWS, DXVA_COMPILADO),
-    DEC_HW("vaapi", MEDIA_CODEC_H264, CODEC_OS_LINUX,   VAAPI_COMPILADO),
-    DEC_HW("vaapi", MEDIA_CODEC_H265, CODEC_OS_LINUX,   VAAPI_COMPILADO),
-    DEC_HW("vaapi", MEDIA_CODEC_VP9,  CODEC_OS_LINUX,   VAAPI_COMPILADO),
-    DEC_HW("vaapi", MEDIA_CODEC_AV1,  CODEC_OS_LINUX,   VAAPI_COMPILADO),
+    DEC_HW("dxva",  MEDIA_CODEC_H264, CODEC_OS_WINDOWS, DXVA_COMPILED),
+    DEC_HW("dxva",  MEDIA_CODEC_H265, CODEC_OS_WINDOWS, DXVA_COMPILED),
+    DEC_HW("dxva",  MEDIA_CODEC_VP9,  CODEC_OS_WINDOWS, DXVA_COMPILED),
+    DEC_HW("dxva",  MEDIA_CODEC_AV1,  CODEC_OS_WINDOWS, DXVA_COMPILED),
+    DEC_HW("vaapi", MEDIA_CODEC_H264, CODEC_OS_LINUX,   VAAPI_COMPILED),
+    DEC_HW("vaapi", MEDIA_CODEC_H265, CODEC_OS_LINUX,   VAAPI_COMPILED),
+    DEC_HW("vaapi", MEDIA_CODEC_VP9,  CODEC_OS_LINUX,   VAAPI_COMPILED),
+    DEC_HW("vaapi", MEDIA_CODEC_AV1,  CODEC_OS_LINUX,   VAAPI_COMPILED),
 };
 
 const CodecPluginSet codec_set_hw =

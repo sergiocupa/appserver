@@ -17,19 +17,22 @@
 
 MediaDecoder* media_decoder_open(MediaCodec codec)
 {
+    MediaDecoder* d = 0;
+    codec_enter();
     codec_plugin_ensure(codec);
     for (int i = 0, n = codec_plugin_count(); i < n; i++)
     {
         const CodecPlugin* p = codec_plugin_at(i);
         // O primeiro que atende pode ser o de hardware, que nao abre por esta via.
-        if (p->Codec == codec && (p->Role & CODEC_ROLE_DECODE) && p->Compiled && p->DecoderOpen)
+        if (p->Codec == codec && (p->Role & CODEC_ROLE_DECODE) && p->Compiled && p->DecoderOpen && !codec_set_blocked(codec_plugin_set_of(p)))
         {
-            MediaDecoder* d = p->DecoderOpen();
+            d = p->DecoderOpen();
             if (d) codec_use_track_decoder(codec_plugin_set_of(p), d);
-            return d;
+            break;
         }
     }
-    return 0;
+    codec_leave();
+    return d;
 }
 
 const char* media_codec_name(MediaCodec codec)
@@ -38,6 +41,7 @@ const char* media_codec_name(MediaCodec codec)
     {
         case MEDIA_CODEC_H264: return "H.264";
         case MEDIA_CODEC_H265: return "H.265";
+        case MEDIA_CODEC_VP8:  return "VP8";
         case MEDIA_CODEC_VP9:  return "VP9";
         case MEDIA_CODEC_AV1:  return "AV1";
         case MEDIA_CODEC_OPUS: return "Opus";
@@ -46,19 +50,27 @@ const char* media_codec_name(MediaCodec codec)
     }
 }
 
+int media_encoder_set_bitrate(MediaEncoder* e, int bps)
+{
+    if (!e || !e->SetBitrate || bps <= 0) return -1;
+    return e->SetBitrate(e, bps);
+}
+
 // Disponibilidade de ENCODE: existe backend compilado para esse codec?
 // Os #ifdef HAVE_* que ficavam aqui agora sao o campo Compiled de cada descritor, no
 // projeto do proprio codec -- que e quem sabe se a lib dele entrou no build.
 int media_codec_available(MediaCodec codec)
 {
+    int yes = 0;
+    codec_enter();
     codec_plugin_ensure(codec);
-    for (int i = 0, n = codec_plugin_count(); i < n; i++)
+    for (int i = 0, n = codec_plugin_count(); i < n && !yes; i++)
     {
         const CodecPlugin* p = codec_plugin_at(i);
-        if (p->Codec == codec && (p->Role & CODEC_ROLE_ENCODE) && p->Compiled && p->EncoderOpen)
-            return 1;
+        yes = p->Codec == codec && (p->Role & CODEC_ROLE_ENCODE) && p->Compiled && p->EncoderOpen && !codec_set_blocked(codec_plugin_set_of(p));
     }
-    return 0;
+    codec_leave();
+    return yes;
 }
 
 // Disponibilidade de DECODE, pela via da vtable (media_decoder_open). Precisa ser separada
@@ -68,12 +80,14 @@ int media_codec_available(MediaCodec codec)
 // (ver dec_select.c), que e outra coisa.
 int media_decoder_available(MediaCodec codec)
 {
+    int yes = 0;
+    codec_enter();
     codec_plugin_ensure(codec);
-    for (int i = 0, n = codec_plugin_count(); i < n; i++)
+    for (int i = 0, n = codec_plugin_count(); i < n && !yes; i++)
     {
         const CodecPlugin* p = codec_plugin_at(i);
-        if (p->Codec == codec && (p->Role & CODEC_ROLE_DECODE) && p->Compiled && p->DecoderOpen)
-            return 1;
+        yes = p->Codec == codec && (p->Role & CODEC_ROLE_DECODE) && p->Compiled && p->DecoderOpen && !codec_set_blocked(codec_plugin_set_of(p));
     }
-    return 0;
+    codec_leave();
+    return yes;
 }

@@ -4,7 +4,7 @@
 #  O fonte delas fica versionado (e o que garante que o build e reprodutivel);
 #  o que sai da compilacao, nao. Estas duas sao construidas UMA VEZ, a mao --
 #  nao tem Build.0 na solution -- entao num clone limpo e preciso reconstruir
-#  antes do primeiro build completo. Ver codecs/build-codecs.bat.
+#  antes do primeiro build completo. Ver Core/codecs/build-codecs.bat.
 # ============================================================================
 
 # arvore inteira de build do CMake do x265

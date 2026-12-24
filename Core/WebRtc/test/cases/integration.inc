@@ -1,0 +1,17 @@
+// Grupo Integracao: duas conexoes nossas com tudo junto, por UDP em loopback (etapas 3.2 e 3.3).
+CASE(Integration, AllTogetherIdentical,             test_integration_all_together)
+CASE(Integration, TimeToFirstFrame,        test_integration_first_frame)
+CASE(Integration, PauseAndResume,                  test_integration_pause)
+CASE(Integration, CloseFreesEverything,            test_integration_shutdown)
+CASE(Integration, UdpProxyLoss10Percent,       test_integration_proxy_udp)
+CASE(Integration, BadNetworkLoss1Percent,        test_integration_loss_1)
+CASE(Integration, BadNetworkLoss5Percent,        test_integration_loss_5)
+CASE(Integration, BadNetworkLoss10Percent,       test_integration_loss_10)
+CASE(Integration, ConnectsAndStreamsByTurnRelay, test_integration_relay_turn)
+CASE(Integration, CoturnRelayFull,           test_integration_coturn)
+CASE(Integration, NetworkChangeAndIceRestart,       test_integration_switch_network)
+
+CASE(Integration, NetworkChangeWithContinuousProduction, test_integration_switch_network_continuous)
+CASE(Integration, LongRunAndWraps,             test_integration_long_duration)
+CASE(Integration, FramePtsThroughApi,             test_integration_pts)
+CASE(Integration, RadioConfigurableTimeouts,       test_integration_radio_deadlines)

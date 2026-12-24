@@ -1,0 +1,12 @@
+// Grupo Rtp: RTP com extensoes e RTCP composto (etapa 2.7). Fixtura real do Chrome 155.
+CASE(Rtp, ChromeRtpRewritten,              test_rtp_chrome_rtp_rerecorded)
+CASE(Rtp, ChromeRtcpRewritten,             test_rtp_chrome_rtcp_rerecorded)
+CASE(Rtp, ChromeExtensions,                 test_rtp_chrome_extensions)
+CASE(Rtp, ChromeFeedback,                  test_rtp_chrome_feedback)
+CASE(Rtp, HeaderRoundTrip,              test_rtp_header_there_e_return)
+CASE(Rtp, RefusesMalformed,                test_rtp_refuses_malformed)
+CASE(Rtp, RtcpEveryTypeRoundTrip,           test_rtcp_each_type_there_e_return)
+CASE(Rtp, RtcpTwccEncoding,             test_rtcp_twcc_encoding)
+CASE(Rtp, RtcpLargeNack,                  test_rtcp_nack_big)
+CASE(Rtp, RtcpRefusesMalformed,            test_rtcp_refuses_malformed)
+CASE(Rtp, CorruptedDoesNotBreak,             test_rtp_corrupted_not_split)

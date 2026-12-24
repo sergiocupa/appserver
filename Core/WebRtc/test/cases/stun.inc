@@ -1,0 +1,13 @@
+// Grupo Stun: camada stun/ (etapa 2.2). Vetores do RFC 5769.
+CASE(Stun, TypeMethodAndClass,               test_stun_type_method_e_classe)
+CASE(Stun, Rfc5769Request,                   test_stun_rfc5769_request)
+CASE(Stun, Rfc5769ResponseIpv4,             test_stun_rfc5769_response_ipv4)
+CASE(Stun, Rfc5769ResponseIpv6,             test_stun_rfc5769_response_ipv6)
+CASE(Stun, Rfc5769LongTerm,               test_stun_rfc5769_long_deadline)
+CASE(Stun, WritesAndReads,                      test_stun_write_e_read)
+CASE(Stun, RefusesMalformed,                test_stun_refuses_malformed)
+CASE(Stun, IgnoresAfterIntegrity,       test_stun_ignore_after_da_integrity)
+CASE(Stun, UnknownRequired,       test_stun_unknown_required)
+CASE(Stun, Rfc8489Retransmission,            test_stun_retransmission_rfc8489)
+CASE(Stun, LooksLikeStunOnly,                 test_stun_looks_only_with_stun)
+CASE(Stun, TruncatedAndCorruptedOfNotBreak,     test_stun_cut_e_corrupted_not_split)

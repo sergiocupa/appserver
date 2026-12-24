@@ -1,0 +1,13 @@
+// Grupo Sdp: camada sdp/ (etapa 2.1). Fixturas reais do Chrome 155 em test/data/sdp.
+CASE(Sdp, ReadsRealChromeOffer,             test_sdp_read_offer_real_of_chrome)
+CASE(Sdp, StableRoundTrip,                 test_sdp_there_e_return_stable)
+CASE(Sdp, ChromeAnswer,                 test_sdp_response_of_chrome)
+CASE(Sdp, BuildsServerAnswer,          test_sdp_build_response_of_server)
+CASE(Sdp, CandidateRoundTrip,               test_sdp_candidate_there_e_return)
+CASE(Sdp, H264Profiles,                       test_sdp_profiles_h264)
+CASE(Sdp, FmtpValue,                        test_sdp_fmtp_value)
+CASE(Sdp, RefusesMalformed,                 test_sdp_refuses_malformed)
+CASE(Sdp, ExplicitLimits,                test_sdp_limits_explicit)
+CASE(Sdp, CandidatesBeyondLimit,           test_sdp_candidates_beyond_of_limit)
+CASE(Sdp, LongFmtpRemovesOnlyTheCodec,            test_sdp_fmtp_long_remove_only_o_codec)
+CASE(Sdp, TruncatedAndCorruptedOfNotBreak,      test_sdp_cut_e_corrupted_not_split)

@@ -1,0 +1,12 @@
+// Grupo Conexao: a conexao inteira com o motor (etapa 3.1): thread de rede, pool, UDP em loopback.
+CASE(Connection, DemuxByFirstByte,         test_connection_separates)
+CASE(Connection, OutOfOrderUse,                 test_connection_outside_of_order)
+CASE(Connection, TwoConnectionsConnect,           test_connection_two)
+CASE(Connection, CallbacksOnTheDocumentedThread,   test_connection_callbacks)
+CASE(Connection, EventWakesTheWaiter,         test_connection_event_wake)
+CASE(Connection, LearnsSsrcByMid,             test_connection_ssrc_by_mid)
+CASE(Connection, ByeOnClose,                test_connection_bye_in_closing)
+CASE(Connection, CloseLeavesInThread,           test_connection_close_limpo)
+CASE(Connection, ManyConnectionsInOneEngine,         test_connection_several)
+CASE(Connection, EachInItsOwnEngine,               test_connection_two_engines)
+CASE(Connection, IceRestartAndNetworkChange,        test_connection_restart_ice)

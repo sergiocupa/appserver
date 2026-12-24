@@ -1,0 +1,1148 @@
+<!doctype html>
+<html lang="pt-br">
+<meta charset="utf-8">
+<title>WebRTC 4.1 — test signaling</title>
+<h1>WebRTC 4.1 Signaling</h1>
+<pre id="state">Waiting for CDP</pre>
+<script>
+// 4.6: parametros por caso, lidos pelo runSignaling quando definidos (ausentes = como antes).
+//   window.codecFiltro46 = {mime: "video/vp9", fmtp: "profile-id=0"}  codec que a camera manda
+//   window.camera46 = {width, height, frameRate}                       restricoes da camera
+//   window.audio46 = {...}                                             restricoes do microfone
+//   window.estereo46 = true                                            Opus estereo no SDP do Chrome
+window.munge46 = function (desc) {
+  // 4.11 (A10): contraprova do TWCC -- sem transport-cc nem a extensao transport-wide-cc
+  if (window.noTwcc44)
+    desc = {type: desc.type, sdp: desc.sdp.split("\r\n").filter(l => !/transport-cc|transport-wide-cc/.test(l)).join("\r\n")};
+  if (!window.stereo46) return desc;
+  const lines = desc.sdp.split("\r\n");
+  const pts = lines.filter(l => /^a=rtpmap:\d+ opus\/48000/i.test(l)).map(l => l.split(/[: ]/)[1]);
+  const sdp = lines.map(l => {
+    const m = /^a=fmtp:(\d+) (.*)$/.exec(l);
+    return m && pts.includes(m[1]) && !m[2].includes("stereo=") ? l + ";stereo=1;sprop-stereo=1" : l;
+  }).join("\r\n");
+  return {type: desc.type, sdp};
+};
+window.runSignaling = async function (role, keepOpen = false, withVideo = false,
+                                      sendVideo = false, withAudio = false, sendAudio = false) {
+  // 4.9: window.config49 = configuracao do RTCPeerConnection (TURN, politica de relay)
+  const pc = new RTCPeerConnection(window.config49 || undefined);
+  window.pc41 = pc;
+  window.avCapture45 = null;
+  if (withAudio) {
+    pc.ontrack = e => {
+      if (e.track.kind === "audio") window.audio45 = e.streams[0] || new MediaStream([e.track]);
+    };
+    if (role === "chrome") pc.addTransceiver("audio", {direction: "recvonly"});
+  }
+  const addMicrophone = async () => {
+    const stream = window.avCapture45 || await navigator.mediaDevices.getUserMedia({audio: window.audio46 || true, video: false});
+    window.microphone45 = stream;
+    const existing = pc.getTransceivers().find(t =>
+      t.receiver.track.kind === "audio");
+    const transceiver = existing || pc.addTransceiver(stream.getAudioTracks()[0],
+      {direction: "sendrecv", streams: [stream]});
+    if (existing) await existing.sender.replaceTrack(stream.getAudioTracks()[0]);
+    transceiver.direction = withAudio ? "sendrecv" : "sendonly";
+  };
+  const addCamera = async () => {
+    const stream = window.avCapture45 || await navigator.mediaDevices.getUserMedia(
+      {video: window.camera46 || {width: 320, height: 180, frameRate: 15}, audio: false});
+    window.camera44 = stream;
+    // 4.6 (as duas direcoes): window.midCamera46 diz qual secao da oferta do servidor recebe a camera
+    const existing = role === "server" ? pc.getTransceivers().find(t =>
+      t.receiver.track.kind === "video" && (!window.midCamera46 || t.mid === window.midCamera46)) : null;
+    const transceiver = existing || pc.addTransceiver(stream.getVideoTracks()[0],
+      {direction: "sendonly", streams: [stream]});
+    if (existing) {
+      await existing.sender.replaceTrack(stream.getVideoTracks()[0]);
+      existing.direction = "sendonly";
+    }
+    const codecFilter = window.codecFilter46 || {mime: "video/h264", fmtp: "packetization-mode=1"};
+    const choose = caps => caps.filter(c => c.mimeType.toLowerCase() === codecFilter.mime &&
+      (!codecFilter.fmtp || (c.sdpFmtpLine || "").includes(codecFilter.fmtp)));
+    let codecs = choose(RTCRtpSender.getCapabilities("video").codecs);
+    if (window.codecFilter46 && !codecs.length) throw new Error("Chrome does not send " + JSON.stringify(codecFilter));
+    if (codecs.length) {
+      try { transceiver.setCodecPreferences(codecs); }
+      catch (e) {
+        // preferencias so com codecs que o Chrome tambem recebe: usa os da recepcao com o mesmo filtro
+        const r = choose(RTCRtpReceiver.getCapabilities("video").codecs);
+        if (!r.length) throw e;
+        transceiver.setCodecPreferences(r);
+      }
+    }
+  };
+  if (withVideo) {
+    const video = document.createElement("video");
+    video.autoplay = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.width = 320;
+    video.height = 180;
+    document.body.appendChild(video);
+    window.video43 = video;
+    const oldTrack = pc.ontrack;
+    pc.ontrack = e => {
+      // 4.6 (as duas direcoes): so a secao em que o servidor manda (window.midVideo46) vai para o <video>
+      if (e.track.kind === "video" && (!window.midVideo46 || e.transceiver.mid === window.midVideo46))
+        video.srcObject = e.streams[0] || new MediaStream([e.track]);
+      else if (oldTrack) oldTrack(e);
+    };
+    if (role === "chrome") pc.addTransceiver("video", {direction: "recvonly"});
+  }
+  window.dc41 = pc.createDataChannel("signaling");
+  window.dc41.binaryType = "arraybuffer";
+  const localCandidates = [];
+  pc.onicecandidate = e => {
+    if (e.candidate && e.candidate.candidate.toLowerCase().includes(" udp "))
+      localCandidates.push(e.candidate.candidate);
+  };
+  const state = document.getElementById("state");
+  let cursor = 0, remoteSet = false, remoteCandidates = 0, serverConnected = false;
+  const pending = [];
+  const errors = [];
+  const send = async (path, body = "") => {
+    const r = await fetch(path, {method: "POST", body});
+    if (!r.ok) throw new Error(path + ": HTTP " + r.status);
+  };
+  const gather = async () => {
+    if (pc.iceGatheringState === "complete") return;
+    // 4.9: com o TURN dos testes (uma alocacao so), as outras interfaces do Chrome nunca terminam
+    // de coletar; basta o primeiro candidato (o de relay), o resto vai por trickle
+    if (window.partialCollect49) {
+      const until = performance.now() + 10000;
+      while (!localCandidates.length && pc.iceGatheringState !== "complete" && performance.now() < until)
+        await new Promise(r => setTimeout(r, 20));
+      if (localCandidates.length || pc.iceGatheringState === "complete") return;
+    }
+    await Promise.race([
+      new Promise(resolve => pc.addEventListener("icegatheringstatechange",
+        () => { if (pc.iceGatheringState === "complete") resolve(); })),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("ICE gathering exceeded 10 s")), 10000))
+    ]);
+  };
+  const consume = async () => {
+    const r = await fetch("/events?after=" + cursor);
+    const data = await r.json();
+    for (const ev of data.events) {
+      cursor = ev.id;
+      if (ev.type === "X") errors.push(ev.text);
+      if (ev.type === "S" && ev.text === "2") serverConnected = true;
+      if (ev.type === "C") {
+        pending.push(ev.text);
+        if (remoteSet) {
+          await pc.addIceCandidate({candidate: ev.text, sdpMid: "0"});
+          remoteCandidates++;
+        }
+      }
+      if (ev.type === "F" && remoteSet) await pc.addIceCandidate(null);
+    }
+    return data.events;
+  };
+  const waitEvent = async (type) => {
+    const until = performance.now() + 15000;
+    while (performance.now() < until) {
+      const events = await consume();
+      const found = events.find(e => e.type === type);
+      if (found) return found.text;
+      if (errors.length) throw new Error(errors.join("; "));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error("event " + type + " did not arrive");
+  };
+  try {
+    let offer = "", answer = "";
+    if (role === "chrome") {
+      if (sendVideo && sendAudio) window.avCapture45 = await navigator.mediaDevices.getUserMedia(
+        {video: window.camera46 || {width: 320, height: 180, frameRate: 15}, audio: window.audio46 || true});
+      if (window.measure46 && window.avCapture45) window.probe46(window.avCapture45);
+      if (sendVideo) await addCamera();
+      if (sendAudio) await addMicrophone();
+      await pc.setLocalDescription(window.munge46(await pc.createOffer()));
+      await gather();
+      offer = pc.localDescription.sdp;
+      await send("/offer", offer);
+      answer = await waitEvent("A");
+      await pc.setRemoteDescription({type: "answer", sdp: answer});
+    } else if (role === "server") {
+      await send("/start");
+      offer = await waitEvent("O");
+      await pc.setRemoteDescription({type: "offer", sdp: offer});
+      if (sendVideo && sendAudio) window.avCapture45 = await navigator.mediaDevices.getUserMedia(
+        {video: window.camera46 || {width: 320, height: 180, frameRate: 15}, audio: window.audio46 || true});
+      if (window.measure46 && window.avCapture45) window.probe46(window.avCapture45);
+      if (sendVideo) await addCamera();
+      if (sendAudio) await addMicrophone();
+      await pc.setLocalDescription(window.munge46(await pc.createAnswer()));
+      await gather();
+      answer = pc.localDescription.sdp;
+      await send("/answer", answer);
+    } else throw new Error("invalid role: " + role);
+    remoteSet = true;
+    for (const candidate of pending) {
+      await pc.addIceCandidate({candidate, sdpMid: "0"});
+      remoteCandidates++;
+    }
+    for (const candidate of localCandidates) await send("/candidate", candidate);
+    await send("/end");
+    const until = performance.now() + 15000;
+    while (performance.now() < until && !(pc.connectionState === "connected" && serverConnected)) {
+      await consume();
+      if (errors.length) throw new Error(errors.join("; "));
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    window.cursor41 = cursor;
+    const result = {role, offerBytes: offer.length, answerBytes: answer.length,
+      twccNegotiated: offer.includes("transport-cc") && answer.includes("transport-cc"),
+      localCandidates: localCandidates.length, remoteCandidates,
+      browserState: pc.connectionState, iceState: pc.iceConnectionState,
+      serverConnected, errors};
+    state.textContent = JSON.stringify(result, null, 2);
+    if (!keepOpen) pc.close();
+    return result;
+  } catch (e) {
+    const result = {role, error: String(e), localCandidates: localCandidates.length,
+      remoteCandidates, browserState: pc.connectionState, serverConnected, errors};
+    state.textContent = JSON.stringify(result, null, 2);
+    pc.close();
+    return result;
+  }
+};
+
+window.runTransport42 = async function (role, idleMs) {
+  const signaled = await window.runSignaling(role, true);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, dc = window.dc41;
+  const inbox = [];
+  dc.onmessage = e => inbox.push(e.data);
+  const waitOpen = async () => {
+    const end = performance.now() + 10000;
+    while (dc.readyState !== "open" && performance.now() < end)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    return dc.readyState === "open";
+  };
+  const receive = async () => {
+    const end = performance.now() + 15000;
+    while (!inbox.length && performance.now() < end)
+      await new Promise(resolve => setTimeout(resolve, 5));
+    return inbox.shift();
+  };
+  const equal = (a, b) => {
+    if (!(a instanceof ArrayBuffer) || a.byteLength !== b.length) return false;
+    const bytes = new Uint8Array(a);
+    for (let i = 0; i < b.length; i++) if (bytes[i] !== b[i]) return false;
+    return true;
+  };
+  const result = {role, signaled, opened: await waitOpen(), echoes: 0, total: 0, failures: []};
+  if (!result.opened) { pc.close(); return result; }
+  for (const n of [0, 1, 1172, 1173, 16384, 65536, 262144]) {
+    const text = "t".repeat(n);
+    dc.send(text);
+    result.total++;
+    const gotText = await receive();
+    if (gotText === text) result.echoes++;
+    else result.failures.push({n, binary: false, got: typeof gotText});
+    const bytes = new Uint8Array(n);
+    for (let i = 0; i < n; i++) bytes[i] = (n * 7 + i * 13) & 255;
+    dc.send(bytes);
+    result.total++;
+    const gotBytes = await receive();
+    if (equal(gotBytes, bytes)) result.echoes++;
+    else result.failures.push({n, binary: true, got: gotBytes?.byteLength ?? -1});
+  }
+  result.beforeIdle = {pc: pc.connectionState, dc: dc.readyState};
+  await new Promise(resolve => setTimeout(resolve, idleMs));
+  result.afterIdle = {pc: pc.connectionState, dc: dc.readyState};
+  dc.send("apos-pause");
+  result.afterIdleEcho = (await receive()) === "apos-pause";
+  pc.close();
+  return result;
+};
+
+window.startTransport42 = function (role, idleMs) {
+  window.result42 = null;
+  window.task42 = window.runTransport42(role, idleMs)
+    .then(r => { window.result42 = r; })
+    .catch(e => { window.result42 = {role, error: String(e)}; });
+  return true;
+};
+
+window.runVideo43 = async function (role) {
+  const signaled = await window.runSignaling(role, true, true);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, video = window.video43;
+  const canvas = document.createElement("canvas");
+  canvas.width = 320;
+  canvas.height = 180;
+  const ctx = canvas.getContext("2d", {willReadFrequently: true});
+  const frames = [], seen = new Set();
+  const read = () => {
+    ctx.drawImage(video, 0, 0, 320, 180);
+    const pixels = ctx.getImageData(0, 0, 320, 180).data;
+    let number = 0;
+    for (let bit = 0; bit < 12; bit++) {
+      const at = (90 * 320 + 25 + bit * 24) * 4;
+      const level = (pixels[at] + pixels[at + 1] + pixels[at + 2]) / 3;
+      if (level > 128) number |= 1 << bit;
+    }
+    return number;
+  };
+  let active = true;
+  const callback = (now, meta) => {
+    if (!active) return;
+    const number = read();
+    if (!frames.length || frames[frames.length - 1].number !== number)
+      frames.push({number, now, presented: meta.presentedFrames, mediaTime: meta.mediaTime});
+    seen.add(number);
+    video.requestVideoFrameCallback(callback);
+  };
+  video.requestVideoFrameCallback(callback);
+  await fetch("/go", {method: "POST"});
+  const deadline = performance.now() + 12000;
+  while (performance.now() < deadline && !seen.has(59))
+    await new Promise(resolve => setTimeout(resolve, 50));
+  await new Promise(resolve => setTimeout(resolve, 400));
+  active = false;
+  const stats = [];
+  for (const x of (await pc.getStats()).values()) {
+    if (x.type === "inbound-rtp" && x.kind === "video")
+      stats.push({framesDecoded: x.framesDecoded, framesDropped: x.framesDropped,
+        framesReceived: x.framesReceived, packetsReceived: x.packetsReceived,
+        bytesReceived: x.bytesReceived, frameWidth: x.frameWidth, frameHeight: x.frameHeight});
+  }
+  pc.close();
+  return {signaled, frames, stats, videoWidth: video.videoWidth,
+    videoHeight: video.videoHeight, reachedLast: seen.has(59)};
+};
+
+window.startVideo43 = function (role) {
+  window.result43 = null;
+  window.runVideo43(role).then(r => { window.result43 = r; })
+    .catch(e => { window.result43 = {role, error: String(e)}; });
+  return true;
+};
+
+window.runCamera44 = async function (role) {
+  const signaled = await window.runSignaling(role, true, false, true);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41;
+  const rate = [];
+  const end = performance.now() + 10000;
+  while (performance.now() < end) {
+    const stats = await pc.getStats();
+    for (const x of stats.values()) if (x.type === "outbound-rtp" && x.kind === "video")
+      rate.push({time: performance.now(), bytesSent: x.bytesSent,
+        framesEncoded: x.framesEncoded, targetBitrate: x.targetBitrate});
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  pc.close();
+  window.camera44.getTracks().forEach(t => t.stop());
+  return {signaled, rate};
+};
+
+window.startCamera44 = function (role) {
+  window.result44 = null;
+  window.runCamera44(role).then(r => { window.result44 = r; })
+    .catch(e => { window.result44 = {role, error: String(e)}; });
+  return true;
+};
+
+// 4.5: a mesma medida da 4.6 (tres voltas, quadros pela trilha, a terceira conta)
+window.runAV45 = async function (role) {
+  return window.runAV46(role, false, 10);
+};
+
+window.startAV45 = function (role) {
+  window.result45 = null;
+  window.runAV45(role).then(r => { window.result45 = r; })
+    .catch(e => { window.result45 = {role, error: String(e)}; });
+  return true;
+};
+
+window.runAVInput45 = async function (role) {
+  const signaled = await window.runSignaling(role, true, false, true, true, true);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  await new Promise(resolve => setTimeout(resolve, 16000));
+  const stats = [];
+  for (const x of (await window.pc41.getStats()).values())
+    if (x.type === "outbound-rtp" && (x.kind === "audio" || x.kind === "video"))
+      stats.push({kind: x.kind, packetsSent: x.packetsSent, bytesSent: x.bytesSent,
+        framesEncoded: x.framesEncoded});
+  window.pc41.close();
+  window.camera44.getTracks().forEach(t => t.stop());
+  window.microphone45.getTracks().forEach(t => t.stop());
+  return {signaled, stats, source: window.source46 || null};
+};
+
+window.startAVInput45 = function (role) {
+  window.result45Input = null;
+  window.runAVInput45(role).then(r => { window.result45Input = r; })
+    .catch(e => { window.result45Input = {role, error: String(e)}; });
+  return true;
+};
+
+// 4.6: o numero de cada quadro que chega na trilha (MediaStreamTrackProcessor), sem depender do
+// compositor: no headless o requestVideoFrameCallback so ve o quadro que foi apresentado, e pula
+// quadros que chegam juntos. As barras sao lidas na escala da resolucao.
+window.runVideoOut46 = async function (role, total, maxMs, withCamera = false) {
+  const signaled = await window.runSignaling(role, true, true, withCamera);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, video = window.video43;
+  const until = performance.now() + 5000;
+  while (!video.srcObject && performance.now() < until) await new Promise(r => setTimeout(r, 20));
+  if (!video.srcObject) return {signaled, error: "no video track"};
+  const track = video.srcObject.getVideoTracks()[0];
+  /* fila de 120 quadros (8.7): com a padrao, curta, a maquina ocupada fazia o leitor perder quadros
+     que o Chrome decodificou -- a sequencia lida pulava numeros sem o video ter perdido nada */
+  const reader = new MediaStreamTrackProcessor({track, maxBufferSize: 120}).readable.getReader();
+  const frames = [];
+  let canvas = null, ctx = null, isActive = true;
+  const le = (async () => {
+    while (isActive) {
+      const {value: f, done} = await reader.read();
+      if (done) break;
+      const w = f.displayWidth, h = f.displayHeight;
+      if (!canvas || canvas.width !== w || canvas.height !== h) {
+        canvas = new OffscreenCanvas(w, h);
+        ctx = canvas.getContext("2d", {willReadFrequently: true});
+      }
+      ctx.drawImage(f, 0, 0, w, h);
+      const y = Math.round(90 * h / 180), line = ctx.getImageData(0, y, w, 1).data;
+      let number = 0;
+      for (let bit = 0; bit < 12; bit++) {
+        const at = Math.round((25 + bit * 24) * w / 320) * 4;
+        if ((line[at] + line[at + 1] + line[at + 2]) / 3 > 128) number |= 1 << bit;
+      }
+      frames.push({number, ts: f.timestamp, w, h, now: performance.now()});
+      f.close();
+    }
+  })();
+  await fetch("/go", {method: "POST"});
+  const end = performance.now() + maxMs;
+  while (performance.now() < end && !frames.some(x => x.number === total - 1))
+    await new Promise(r => setTimeout(r, 50));
+  await new Promise(r => setTimeout(r, 300));
+  isActive = false;
+  reader.cancel();
+  await le.catch(() => {});
+  const stats = [], codecs = {};
+  const all = await pc.getStats();
+  for (const x of all.values()) if (x.type === "codec") codecs[x.id] = {mimeType: x.mimeType, sdpFmtpLine: x.sdpFmtpLine};
+  for (const x of all.values())
+    if (x.type === "inbound-rtp" && x.kind === "video")
+      stats.push({framesDecoded: x.framesDecoded, framesDropped: x.framesDropped, framesReceived: x.framesReceived,
+        frameWidth: x.frameWidth, frameHeight: x.frameHeight, decoderImplementation: x.decoderImplementation,
+        codec: codecs[x.codecId] || null, nackCount: x.nackCount, pliCount: x.pliCount});
+  pc.close();
+  return {signaled, frames, stats};
+};
+
+window.startVideoOut46 = function (role, total, maxMs, withCamera = false) {
+  window.result46 = null;
+  window.runVideoOut46(role, total, maxMs, withCamera).then(r => { window.result46 = r; })
+    .catch(e => { window.result46 = {role, error: String(e)}; });
+  return true;
+};
+
+// 4.6: A/V do servidor para o Chrome com o codec de audio da vez; com estereo, os bipes sao
+// procurados em cada canal (1 so no esquerdo, 2 so no direito, 3 nos dois).
+window.runAV46 = async function (role, stereo, seconds = 0) {
+  const signaled = await window.runSignaling(role, true, true, false, true, false);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, video = window.video43;
+  if (!window.audio45) return {signaled, error: "remote audio track missing"};
+  const ctxAudio = new AudioContext();
+  const source = ctxAudio.createMediaStreamSource(window.audio45);
+  const channels = stereo ? 2 : 1;
+  const analyzers = [];
+  if (stereo) {
+    const div = ctxAudio.createChannelSplitter(2);
+    source.connect(div);
+    for (let c = 0; c < 2; c++) {
+      const a = ctxAudio.createAnalyser();
+      a.fftSize = 1024;
+      div.connect(a, c);
+      analyzers.push(a);
+    }
+  } else {
+    const a = ctxAudio.createAnalyser();
+    a.fftSize = 1024;
+    source.connect(a);
+    analyzers.push(a);
+  }
+  const silence = ctxAudio.createGain();
+  silence.gain.value = 0;
+  analyzers.forEach(a => a.connect(silence));
+  silence.connect(ctxAudio.destination);
+  await ctxAudio.resume();
+  const samples = new Uint8Array(1024);
+  const beeps = [], perChannel = [[], []], high = [false, false];
+  let inBeep = false, lastFlash = false, active = true;
+  const timer = setInterval(() => {
+    let any = false;
+    for (let c = 0; c < channels; c++) {
+      analyzers[c].getByteTimeDomainData(samples);
+      let energy = 0;
+      for (const x of samples) energy += (x - 128) * (x - 128);
+      const loud = energy / samples.length > 40;
+      if (loud && !high[c]) perChannel[c].push(performance.now());
+      high[c] = loud;
+      any = any || loud;
+    }
+    if (any && !inBeep) beeps.push(performance.now());
+    inBeep = any;
+  }, 5);
+  // quadros claros pela trilha (MSTP sobre um clone): o Chrome entrega o quadro no instante de
+  // exibicao que a sincronia A/V agendou. O requestVideoFrameCallback do headless pula quadros
+  // e atrasa outros pelo compositor (um quadro inteiro, ~66 ms, em 3 de 48 rodadas).
+  const flashes = [], flashesRtp = [], trackTime = [];   /* trilha: [rtp, chegada] de todos os quadros (8.1) */
+  const until = performance.now() + 5000;
+  while (!video.srcObject && performance.now() < until) await new Promise(r => setTimeout(r, 20));
+  if (!video.srcObject) return {signaled, error: "no video track"};
+  const vclone = video.srcObject.getVideoTracks()[0].clone();
+  const reader = new MediaStreamTrackProcessor({track: vclone}).readable.getReader();
+  const cv = new OffscreenCanvas(320, 180), c = cv.getContext("2d", {willReadFrequently: true});
+  (async () => {
+    while (active) {
+      const {value: f, done} = await reader.read();
+      if (done) break;
+      const now = performance.now();
+      const md = f.metadata ? f.metadata() : {};
+      c.drawImage(f, 0, 0, 320, 180);
+      f.close();
+      const bright = c.getImageData(300, 160, 1, 1).data[0] > 160;
+      if (md.rtpTimestamp !== undefined && trackTime.length < 4000) trackTime.push([md.rtpTimestamp, now]);
+      if (bright && !lastFlash) { flashes.push(now); flashesRtp.push(md.rtpTimestamp ?? null); }
+      lastFlash = bright;
+    }
+  })();
+  // instante de exibicao de cada quadro apresentado (rtpTimestamp -> expectedDisplayTime): o
+  // quadro claro pode ser pulado pelo compositor do headless, entao o instante dele vem dos vizinhos
+  const displayed = [];
+  const rvfc = (now, m) => {
+    if (!active) return;
+    if (m && m.rtpTimestamp !== undefined) displayed.push([m.rtpTimestamp, m.expectedDisplayTime]);
+    video.requestVideoFrameCallback(rvfc);
+  };
+  video.requestVideoFrameCallback(rvfc);
+  // segundos > 0: a ponta repete video e audio (volta de 4 s) ate la; a medida usa a ultima volta,
+  // depois que a sincronia do Chrome pelos nossos SR assentou
+  await fetch("/go", {method: "POST", body: seconds ? String(seconds) : ""});
+  // 8.1: o relogio que o Chrome tirou dos nossos SR, por trilha: o timestamp RTP que esta tocando
+  // (getSynchronizationSources) e o instante de captura NTP que o Chrome da a ele
+  // (estimatedPlayoutTimestamp), lidos juntos a cada 100 ms. Nao passa pela saida de audio nem pela
+  // exibicao: e o que a sincronia do Chrome usa
+  const clock = [];
+  const receivers = pc.getReceivers();
+  const endMeasure = performance.now() + (seconds ? (Math.ceil(seconds / 4) * 4 + 1.5) * 1000 : 5500);
+  while (performance.now() < endMeasure) {
+    const sources = {};
+    for (const rc of receivers) {
+      const f = rc.getSynchronizationSources ? rc.getSynchronizationSources()[0] : null;
+      if (f) sources[rc.track.kind] = f;
+    }
+    const st = await pc.getStats();
+    for (const x of st.values())
+      if (x.type === "inbound-rtp" && sources[x.kind] && x.estimatedPlayoutTimestamp)
+        clock.push({k: x.kind, play: x.estimatedPlayoutTimestamp, t: x.timestamp,
+                      rtp: sources[x.kind].rtpTimestamp, tf: sources[x.kind].timestamp});
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  const srs = {};
+  for (const x of (await pc.getStats()).values())
+    if (x.type === "remote-outbound-rtp") srs[x.kind] = {remote: x.remoteTimestamp, local: x.timestamp, sentItems: x.reportsSent};
+    else if (x.type === "media-playout" && x.totalSamplesCount)   // atraso medio do dispositivo de saida de audio
+      srs.output = {delay_ms: x.totalPlayoutDelay / x.totalSamplesCount * 1000, samples: x.totalSamplesCount};
+  active = false;
+  clearInterval(timer);
+  vclone.stop();
+  // latencia do AudioContext: o analisador ve o audio antes da saida (a sincronia do Chrome
+  // alinha a saida de audio com o video)
+  const latency = {base: ctxAudio.baseLatency * 1000, output: (ctxAudio.outputLatency || 0) * 1000};
+  await ctxAudio.close();
+  const stats = [], codecs = {};
+  const all = await pc.getStats();
+  for (const x of all.values()) if (x.type === "codec") codecs[x.id] = {mimeType: x.mimeType, sdpFmtpLine: x.sdpFmtpLine, channels: x.channels};
+  for (const x of all.values())
+    if (x.type === "inbound-rtp" && x.kind === "audio")
+      stats.push({packetsReceived: x.packetsReceived, packetsLost: x.packetsLost, codec: codecs[x.codecId] || null,
+        play: x.estimatedPlayoutTimestamp, jb: x.jitterBufferDelay / x.jitterBufferEmittedCount * 1000, jbt: x.jitterBufferTargetDelay / x.jitterBufferEmittedCount * 1000,
+        jbmin: x.jitterBufferMinimumDelay / x.jitterBufferEmittedCount * 1000});
+  for (const x of all.values())
+    if (x.type === "inbound-rtp" && x.kind === "video")
+      stats.push({kind: "video", play: x.estimatedPlayoutTimestamp, jb: x.jitterBufferDelay / x.jitterBufferEmittedCount * 1000,
+        jbt: x.jitterBufferTargetDelay / x.jitterBufferEmittedCount * 1000, jbmin: x.jitterBufferMinimumDelay / x.jitterBufferEmittedCount * 1000,
+        proc: x.totalProcessingDelay / x.framesDecoded * 1000, dec: x.totalDecodeTime / x.framesDecoded * 1000});
+  pc.close();
+  return {signaled, beeps, flashes, flashesRtp, displayed, trackTime, perChannel: perChannel.slice(0, channels), stats, latency, clock, srs};
+};
+
+window.startAV46 = function (role, stereo, seconds = 0) {
+  window.result46av = null;
+  window.runAV46(role, stereo, seconds).then(r => { window.result46av = r; })
+    .catch(e => { window.result46av = {role, error: String(e)}; });
+  return true;
+};
+
+// 8.1: o zero da medida A/V. Um par gerado aqui (canvas com o quadro claro em 1, 2 e 3 s de cada volta
+// de 4 s, e um oscilador de 1 kHz com o bipe agendado nos mesmos instantes) vai de uma conexao do Chrome
+// para outra, nesta pagina, e e medido pelo mesmo caminho da 4.5 (bipe no analisador + latencia de
+// saida; quadro claro pela chegada a trilha + atraso trilha -> exibicao). O remetente e o proprio
+// Chrome: o que esta medida der e o zero -- o que o medidor e a recepcao do Chrome poem sozinhos. O
+// desvio da fonte em cada quadro claro (bipe agendado - quadro capturado) vem junto, para descontar.
+window.runCalibrateAV81 = async function (seconds = 12, fps = 15) {
+  const L = 320, A = 180, lap = 4 * fps;
+  const cv = document.createElement("canvas"); cv.width = L; cv.height = A;
+  const cx = cv.getContext("2d");
+  const sourceV = cv.captureStream(0), trackV = sourceV.getVideoTracks()[0];
+  const ctxSrc = new AudioContext();
+  await ctxSrc.resume();
+  const osc = ctxSrc.createOscillator(); osc.frequency.value = 1000;
+  const gain = ctxSrc.createGain(); gain.gain.value = 0;
+  const destination = ctxSrc.createMediaStreamDestination();
+  osc.connect(gain); gain.connect(destination); osc.start();
+  const trackA = destination.stream.getAudioTracks()[0];
+  const pcA = new RTCPeerConnection(), pcB = new RTCPeerConnection();
+  pcA.onicecandidate = e => { if (e.candidate) pcB.addIceCandidate(e.candidate).catch(() => {}); };
+  pcB.onicecandidate = e => { if (e.candidate) pcA.addIceCandidate(e.candidate).catch(() => {}); };
+  const tv = pcA.addTransceiver(trackV, {direction: "sendonly"});
+  const caps = RTCRtpSender.getCapabilities("video").codecs;
+  const h264 = caps.filter(c => c.mimeType === "video/H264" && /packetization-mode=1/.test(c.sdpFmtpLine || ""));
+  if (tv.setCodecPreferences && h264.length) tv.setCodecPreferences([...h264, ...caps.filter(c => c.mimeType !== "video/H264")]);
+  pcA.addTransceiver(trackA, {direction: "sendonly"});
+  const got = {video: null, audio: null};
+  pcB.ontrack = e => { got[e.track.kind] = e.track; };
+  const of = await pcA.createOffer(); await pcA.setLocalDescription(of); await pcB.setRemoteDescription(of);
+  const an = await pcB.createAnswer(); await pcB.setLocalDescription(an); await pcA.setRemoteDescription(an);
+  const until0 = performance.now() + 10000;
+  while ((!got.video || !got.audio || pcB.connectionState !== "connected") && performance.now() < until0) await new Promise(r => setTimeout(r, 20));
+  if (!got.video || !got.audio) return {error: "the local connection did not bring audio and video"};
+  const video = document.createElement("video"); video.muted = true; video.playsInline = true;
+  video.srcObject = new MediaStream([got.video]); document.body.appendChild(video); video.play().catch(() => {});
+  /* o Chrome so entrega o audio de uma trilha remota ao WebAudio com ela tocando num elemento (mudo) */
+  const elAudio = document.createElement("audio"); elAudio.muted = true;
+  elAudio.srcObject = new MediaStream([got.audio]); document.body.appendChild(elAudio); elAudio.play().catch(() => {});
+  /* a medida: a mesma da runAV46 (mono) */
+  const ctxAudio = new AudioContext();
+  const audioSource = ctxAudio.createMediaStreamSource(new MediaStream([got.audio]));
+  const a = ctxAudio.createAnalyser(); a.fftSize = 1024; audioSource.connect(a);
+  const silence = ctxAudio.createGain(); silence.gain.value = 0; a.connect(silence); silence.connect(ctxAudio.destination);
+  await ctxAudio.resume();
+  const samples = new Uint8Array(1024), beeps = [];
+  let high = false, active = true, lastFlash = false;
+  const timer = setInterval(() => {
+    a.getByteTimeDomainData(samples);
+    let energy = 0;
+    for (const x of samples) energy += (x - 128) * (x - 128);
+    const loud = energy / samples.length > 40;
+    if (loud && !high) beeps.push(performance.now());
+    high = loud;
+  }, 5);
+  const flashes = [], flashesRtp = [], trackTime = [], displayed = [];
+  const vclone = got.video.clone();
+  const reader = new MediaStreamTrackProcessor({track: vclone}).readable.getReader();
+  const ocv = new OffscreenCanvas(L, A), oc = ocv.getContext("2d", {willReadFrequently: true});
+  (async () => {
+    while (active) {
+      const {value: f, done} = await reader.read();
+      if (done) break;
+      const now = performance.now();
+      const md = f.metadata ? f.metadata() : {};
+      oc.drawImage(f, 0, 0, L, A);
+      f.close();
+      const bright = oc.getImageData(300, 160, 1, 1).data[0] > 160;
+      if (md.rtpTimestamp !== undefined && trackTime.length < 4000) trackTime.push([md.rtpTimestamp, now]);
+      if (bright && !lastFlash) { flashes.push(now); flashesRtp.push(md.rtpTimestamp ?? null); }
+      lastFlash = bright;
+    }
+  })();
+  const rvfc = (now, m) => {
+    if (!active) return;
+    if (m && m.rtpTimestamp !== undefined) displayed.push([m.rtpTimestamp, m.expectedDisplayTime]);
+    video.requestVideoFrameCallback(rvfc);
+  };
+  video.requestVideoFrameCallback(rvfc);
+  /* a fonte: quadro k no instante t0 + k/fps; o bipe de 100 ms agendado no relogio do audio no instante
+     do quadro claro (pela correspondencia getOutputTimestamp entre os dois relogios) */
+  const t0 = performance.now() + 500, total = Math.ceil(seconds / 4) * lap;
+  const ot = ctxSrc.getOutputTimestamp();
+  const toCtx = t => ot.contextTime + (t - ot.performanceTime) / 1000;
+  const source = [];
+  for (let k = 0; k < total; k++) {
+    const q = k % lap;
+    if (q === fps || q === 2 * fps || q === 3 * fps) {
+      const tc = toCtx(t0 + k * 1000 / fps);
+      gain.gain.setValueAtTime(0.6, tc);
+      gain.gain.setValueAtTime(0, tc + 0.1);
+    }
+  }
+  for (let k = 0; k < total; k++) {
+    const target = t0 + k * 1000 / fps;
+    while (performance.now() < target - 2) await new Promise(r => setTimeout(r, Math.max(0, target - performance.now() - 2)));
+    while (performance.now() < target) {}
+    const q = k % lap, bright = q === fps || q === 2 * fps || q === 3 * fps;
+    cx.fillStyle = bright ? "rgb(240,240,240)" : "rgb(32,32,32)";
+    cx.fillRect(0, 0, L, A);
+    cx.fillStyle = "rgb(" + (k * 7 % 255) + ",80,80)"; cx.fillRect((k * 5) % 280, 10, 30, 20);   /* algo que anda */
+    trackV.requestFrame();
+    if (bright) source.push(Math.round((target - performance.now()) * 10) / 10);   /* bipe agendado - quadro pedido */
+  }
+  await new Promise(r => setTimeout(r, 1500));
+  active = false;
+  clearInterval(timer);
+  vclone.stop();
+  const latency = {base: ctxAudio.baseLatency * 1000, output: (ctxAudio.outputLatency || 0) * 1000};
+  await ctxAudio.close(); await ctxSrc.close();
+  pcA.close(); pcB.close();
+  video.remove(); elAudio.remove();
+  return {beeps, flashes, flashesRtp, displayed, trackTime, latency, source, fps};
+};
+
+window.startCalibrateAV81 = function (seconds = 12, fps = 15) {
+  window.resultCalibrate81 = null;
+  window.runCalibrateAV81(seconds, fps).then(r => { window.resultCalibrate81 = r; })
+    .catch(e => { window.resultCalibrate81 = {error: String(e)}; });
+  return true;
+};
+
+// 4.6: Chrome -> servidor; devolve o que o Chrome mandou, com o codec de cada trilha.
+// 4.6: sonda da origem. Le a camera e o microfone falsos antes do codificador (MSTP sobre um
+// clone de cada trilha) e marca, pelo instante de captura que o Chrome da a cada quadro e a cada
+// bloco de audio, o inicio de cada quadro claro e de cada bipe. Assim a defasagem A/V que ja vem
+// dos dispositivos falsos fica separada da que o nosso caminho acrescenta.
+window.probe46 = function (stream) {
+  const out = {brights: [], beeps: [], v_sample: [], a_sample: []};
+  window.source46 = out;
+  const vt = stream.getVideoTracks()[0], at = stream.getAudioTracks()[0];
+  if (vt) (async () => {
+    const rd = new MediaStreamTrackProcessor({track: vt.clone()}).readable.getReader();
+    const cv = new OffscreenCanvas(320, 180), cx = cv.getContext("2d", {willReadFrequently: true});
+    let bright = false;
+    for (;;) {
+      const {value: f, done} = await rd.read();
+      if (done) break;
+      if (out.v_sample.length < 5) out.v_sample.push([f.timestamp, Math.round(performance.now() * 1000)]);
+      cx.drawImage(f, 0, 0, 320, 180);
+      const px = cx.getImageData(300, 160, 1, 1).data;
+      const c = px[0] > 160;
+      if (c && !bright) out.brights.push(f.timestamp);
+      bright = c;
+      f.close();
+    }
+  })();
+  if (at) (async () => {
+    const rd = new MediaStreamTrackProcessor({track: at.clone()}).readable.getReader();
+    let high = false, silence = 0;
+    for (;;) {
+      const {value: d, done} = await rd.read();
+      if (done) break;
+      if (out.a_sample.length < 5) out.a_sample.push([d.timestamp, Math.round(performance.now() * 1000)]);
+      const n = d.numberOfFrames, buf = new Float32Array(n);
+      d.copyTo(buf, {planeIndex: 0, format: "f32-planar"});
+      // canal 0 so: no estereo o bipe 2 so esta no direito; soma os dois quando houver
+      let buf2 = null;
+      if (d.numberOfChannels > 1) { buf2 = new Float32Array(n); d.copyTo(buf2, {planeIndex: 1, format: "f32-planar"}); }
+      for (let i = 0; i < n; i++) {
+        const v = Math.max(Math.abs(buf[i]), buf2 ? Math.abs(buf2[i]) : 0);
+        if (v > 0.1) {
+          if (!high && silence > d.sampleRate / 20) out.beeps.push(d.timestamp + Math.round(i * 1e6 / d.sampleRate));
+          high = true; silence = 0;
+        } else {
+          silence++;
+          if (silence > d.sampleRate / 20) high = false;
+        }
+      }
+      d.close();
+    }
+  })();
+};
+
+window.runInput46 = async function (role, video, audio, ms) {
+  const signaled = await window.runSignaling(role, true, false, video, audio, audio);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, rate = [];
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    await new Promise(r => setTimeout(r, 1000));
+    const all = await pc.getStats(), codecs = {};
+    for (const x of all.values()) if (x.type === "codec") codecs[x.id] = {mimeType: x.mimeType, sdpFmtpLine: x.sdpFmtpLine, channels: x.channels};
+    for (const x of all.values())
+      if (x.type === "outbound-rtp")
+        rate.push({kind: x.kind, time: performance.now(), packetsSent: x.packetsSent, bytesSent: x.bytesSent,
+          framesEncoded: x.framesEncoded, targetBitrate: x.targetBitrate, frameWidth: x.frameWidth,
+          frameHeight: x.frameHeight, framesPerSecond: x.framesPerSecond,
+          encoderImplementation: x.encoderImplementation, codec: codecs[x.codecId] || null});
+  }
+  pc.close();
+  for (const s of [window.camera44, window.microphone45, window.avCapture45]) if (s) s.getTracks().forEach(t => t.stop());
+  return {signaled, rate, source: window.source46 || null};
+};
+
+window.startInput46 = function (role, video, audio, ms) {
+  window.result46in = null;
+  window.runInput46(role, video, audio, ms).then(r => { window.result46in = r; })
+    .catch(e => { window.result46in = {role, error: String(e)}; });
+  return true;
+};
+
+// 4.7: legendas e objetos pelo canal, casados com o quadro pelo PTS (rtpTimestamp do quadro
+// apresentado). Regras de quem recebe: a maior epoca vista vale; mensagem de epoca menor e
+// descartada; objeto vale no quadro do seu PTS; legenda vale de 'ini' (inclusive) a 'fim'
+// (exclusive), em aritmetica de 32 bits. Cada quadro e desenhado num canvas com a caixa e a
+// legenda, e a caixa e conferida lendo os pixels de volta.
+window.runMeta47 = async function (role) {
+  const signaled = await window.runSignaling(role, true, true);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, video = window.video43, dc = window.dc41;
+  const until = performance.now() + 5000;
+  while (dc.readyState !== "open" && performance.now() < until) await new Promise(r => setTimeout(r, 10));
+  if (dc.readyState !== "open") return {signaled, error: "channel did not open"};
+  let epoch = 0, discarded = 0, received = 0;
+  const objs = new Map(), subtitles = [];
+  dc.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    received++;
+    if (m.e < epoch) { discarded++; return; }
+    if (m.e > epoch) {
+      epoch = m.e;
+      for (const [k, o] of objs) if (o.e < epoch) objs.delete(k);
+      for (let i = subtitles.length - 1; i >= 0; i--) if (subtitles[i].e < epoch) subtitles.splice(i, 1);
+    }
+    if (m.t === "obj") objs.set(m.pts >>> 0, m);
+    else if (m.t === "sub") subtitles.push(m);
+  };
+  const inside = (pts, start, end) => ((pts - start) | 0) >= 0 && ((pts - end) | 0) < 0;
+  const screen = document.createElement("canvas");
+  screen.width = 320; screen.height = 180;
+  document.body.appendChild(screen);
+  const ctx = screen.getContext("2d", {willReadFrequently: true});
+  const frames = [];
+  let isActive = true;
+  const draw = (now, meta) => {
+    if (!isActive) return;
+    ctx.drawImage(video, 0, 0, 320, 180);
+    const barras = ctx.getImageData(0, 90, 320, 1).data;
+    let number = 0;
+    for (let bit = 0; bit < 12; bit++) {
+      const at = (25 + bit * 24) * 4;
+      if ((barras[at] + barras[at + 1] + barras[at + 2]) / 3 > 128) number |= 1 << bit;
+    }
+    const pts = meta.rtpTimestamp >>> 0;
+    const o = objs.get(pts);
+    const sub = subtitles.filter(l => inside(pts, l.start >>> 0, l.end >>> 0)).map(l => l.txt).join("+");
+    let box = false;
+    if (o) {
+      ctx.fillStyle = "rgb(255,0,0)";
+      ctx.fillRect(o.x, o.y, o.w, o.h);
+      const p = ctx.getImageData(o.x + (o.w >> 1), o.y + (o.h >> 1), 1, 1).data;
+      box = p[0] > 200 && p[1] < 60 && p[2] < 60;
+    }
+    if (sub) {
+      ctx.fillStyle = "yellow";
+      ctx.font = "16px sans-serif";
+      ctx.fillText(sub, 10, 175);
+    }
+    frames.push({number, pts, q: o ? o.q : null, e: o ? o.e : null, old: !!(o && o.old), box, sub, now});
+    video.requestVideoFrameCallback(draw);
+  };
+  video.requestVideoFrameCallback(draw);
+  await fetch("/go", {method: "POST"});
+  const end = performance.now() + 12000;
+  while (performance.now() < end && !frames.some(x => x.number === 59)) await new Promise(r => setTimeout(r, 50));
+  await new Promise(r => setTimeout(r, 400));
+  isActive = false;
+  pc.close();
+  return {signaled, frames, received, discarded, epoch};
+};
+
+window.startMeta47 = function (role) {
+  window.result47 = null;
+  window.runMeta47(role).then(r => { window.result47 = r; })
+    .catch(e => { window.result47 = {role, error: String(e)}; });
+  return true;
+};
+
+// 4.8: rede ruim. O servidor manda o video em laco e o Chrome manda a camera, os dois pelo proxy;
+// cada quadro que chega e lido (numero e instante) e, a cada segundo, as estatisticas do Chrome.
+window.runRede48 = async function (role, seconds) {
+  const signaled = await window.runSignaling(role, true, true, true);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, video = window.video43;
+  const until = performance.now() + 5000;
+  while (!video.srcObject && performance.now() < until) await new Promise(r => setTimeout(r, 20));
+  if (!video.srcObject) return {signaled, error: "no video track"};
+  const reader = new MediaStreamTrackProcessor({track: video.srcObject.getVideoTracks()[0], maxBufferSize: 120}).readable.getReader();   /* 8.7 */
+  const t0 = performance.now(), frames = [], line = [];
+  let canvas = null, ctx = null, isActive = true;
+  const le = (async () => {
+    while (isActive) {
+      const {value: f, done} = await reader.read();
+      if (done) break;
+      const w = f.displayWidth, h = f.displayHeight;
+      if (!canvas || canvas.width !== w) { canvas = new OffscreenCanvas(w, h); ctx = canvas.getContext("2d", {willReadFrequently: true}); }
+      ctx.drawImage(f, 0, 0, w, h);
+      const y = Math.round(90 * h / 180), px = ctx.getImageData(0, y, w, 1).data;
+      let number = 0;
+      for (let bit = 0; bit < 12; bit++) {
+        const at = Math.round((25 + bit * 24) * w / 320) * 4;
+        if ((px[at] + px[at + 1] + px[at + 2]) / 3 > 128) number |= 1 << bit;
+      }
+      frames.push([number, Math.round(performance.now() - t0)]);
+      f.close();
+    }
+  })();
+  // o estado e lido antes do getStats (como na 4.9 e na 4.10): uma coleta que ainda espera o
+  // getStats quando o fim chama pc.close() leria "closed"; essa amostra tardia e descartada
+  const collect = setInterval(async () => {
+    const x = {t: Math.round(performance.now() - t0), state: pc.connectionState};
+    const all = await pc.getStats();
+    if (!isActive) return;
+    for (const v of all.values()) {
+      if (v.type === "inbound-rtp" && v.kind === "video")
+        Object.assign(x, {in_dec: v.framesDecoded, in_drop: v.framesDropped, in_lost: v.packetsLost, in_nack: v.nackCount,
+          in_pli: v.pliCount, in_freeze: v.freezeCount, in_freeze_s: v.totalFreezesDuration, in_rx: v.packetsReceived});
+      if (v.type === "outbound-rtp" && v.kind === "video")
+        Object.assign(x, {out_meta: v.targetBitrate, out_pli: v.pliCount, out_nack: v.nackCount, out_retx: v.retransmittedPacketsSent,
+          out_enc: v.framesEncoded, out_lim: v.qualityLimitationReason, out_bytes: v.bytesSent});
+      if (v.type === "candidate-pair" && v.nominated && v.state === "succeeded")
+        Object.assign(x, {rtt: v.currentRoundTripTime, bandwidth: v.availableOutgoingBitrate});
+    }
+    line.push(x);
+  }, 1000);
+  await fetch("/go", {method: "POST", body: String(seconds)});
+  await new Promise(r => setTimeout(r, (seconds + 3) * 1000));
+  isActive = false;
+  clearInterval(collect);
+  reader.cancel();
+  await le.catch(() => {});
+  pc.close();
+  for (const st of [window.camera44]) if (st) st.getTracks().forEach(t => t.stop());
+  return {signaled, frames, line};
+};
+
+window.startRede48 = function (role, seconds) {
+  window.result48 = null;
+  window.runRede48(role, seconds).then(r => { window.result48 = r; })
+    .catch(e => { window.result48 = {role, error: String(e)}; });
+  return true;
+};
+
+// 4.9: sessao longa com reinicio do ICE e troca de rede. A pagina recebe o video em laco (lendo
+// cada quadro), faz eco pelo canal a cada segundo e atende a sinalizacao a qualquer momento:
+// candidatos novos dos dois lados e ofertas de reinicio da ponta. 'passos' = [{em: s, acao}],
+// acao "reinicio" (o lado que oferece reinicia: o Chrome com restartIce ou a ponta) ou "troca"
+// (a ponta troca de socket e reinicia).
+window.runSession49 = async function (role, seconds, steps) {
+  const signaled = await window.runSignaling(role, true, true);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, video = window.video43, dc = window.dc41;
+  const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
+  const frames = [], echoes = [], line = [], events = [];
+  let cursor = window.cursor41 || 0, isActive = true, waitAnswer = false;
+  pc.onicecandidate = e => {
+    if (e.candidate && e.candidate.candidate.toLowerCase().includes(" udp "))
+      fetch("/candidate", {method: "POST", body: e.candidate.candidate});
+  };
+  dc.onmessage = e => { const m = /^echo-(\d+)$/.exec(e.data); if (m) echoes.push([+m[1], now()]); };
+  const until = performance.now() + 5000;
+  while (!video.srcObject && performance.now() < until) await new Promise(r => setTimeout(r, 20));
+  if (!video.srcObject) return {signaled, error: "no video track"};
+  const reader = new MediaStreamTrackProcessor({track: video.srcObject.getVideoTracks()[0], maxBufferSize: 120}).readable.getReader();   /* 8.7 */
+  let canvas = null, ctx = null;
+  const le = (async () => {
+    while (isActive) {
+      const {value: f, done} = await reader.read();
+      if (done) break;
+      const w = f.displayWidth, h = f.displayHeight;
+      if (!canvas || canvas.width !== w) { canvas = new OffscreenCanvas(w, h); ctx = canvas.getContext("2d", {willReadFrequently: true}); }
+      ctx.drawImage(f, 0, 0, w, h);
+      const px = ctx.getImageData(0, Math.round(90 * h / 180), w, 1).data;
+      let number = 0;
+      for (let bit = 0; bit < 12; bit++) {
+        const at = Math.round((25 + bit * 24) * w / 320) * 4;
+        if ((px[at] + px[at + 1] + px[at + 2]) / 3 > 128) number |= 1 << bit;
+      }
+      frames.push([number, now()]);
+      f.close();
+    }
+  })();
+  const signals = (async () => {
+    while (isActive) {
+      const r = await fetch("/events?after=" + cursor);
+      for (const ev of (await r.json()).events) {
+        cursor = ev.id;
+        if (ev.type === "C" && ev.text) { try { await pc.addIceCandidate({candidate: ev.text, sdpMid: "0"}); } catch (e) { events.push(["error-candidate", String(e)]); } }
+        else if (ev.type === "O") {
+          events.push(["offer-da-peer", now()]);
+          await pc.setRemoteDescription({type: "offer", sdp: ev.text});
+          await pc.setLocalDescription(window.munge46(await pc.createAnswer()));
+          await fetch("/answer", {method: "POST", body: pc.localDescription.sdp});
+        } else if (ev.type === "A" && waitAnswer) {
+          waitAnswer = false;
+          events.push(["reply-da-peer", now()]);
+          await pc.setRemoteDescription({type: "answer", sdp: ev.text});
+        } else if (ev.type === "X") events.push(["error-peer", ev.text]);
+      }
+      await new Promise(r => setTimeout(r, 50));
+    }
+  })();
+  const collect = setInterval(async () => {
+    const all = await pc.getStats(), x = {t: now(), state: pc.connectionState, ice: pc.iceConnectionState};
+    for (const v of all.values()) {
+      if (v.type === "transport") Object.assign(x, {dtls: v.dtlsState, transport: v.id, ufrag: v.iceLocalUsernameFragment,
+        pair_swaps: v.selectedCandidatePairChanges, par: v.selectedCandidatePairId});
+    }
+    const par = x.par && all.get(x.par);
+    if (par) {
+      const l = all.get(par.localCandidateId), r = all.get(par.remoteCandidateId);
+      Object.assign(x, {local_type: l && l.candidateType, local_port: l && l.port, remote_type: r && r.candidateType, remote_port: r && r.port,
+        bytes_rx: par.bytesReceived});
+    }
+    for (const v of all.values()) if (v.type === "inbound-rtp" && v.kind === "video") x.frames = v.framesDecoded;
+    line.push(x);
+    if (dc.readyState === "open") dc.send("echo-" + line.length);
+  }, 1000);
+  await fetch("/go", {method: "POST", body: String(seconds)});
+  for (const p of steps || []) {
+    while (now() < p.em * 1000) await new Promise(r => setTimeout(r, 50));
+    events.push([p.action, now()]);
+    if (p.action === "swap") await fetch("/swap", {method: "POST"});
+    else if (role === "server") await fetch("/restart", {method: "POST"});
+    else {
+      pc.restartIce();
+      await pc.setLocalDescription(window.munge46(await pc.createOffer()));
+      waitAnswer = true;
+      await fetch("/offer", {method: "POST", body: pc.localDescription.sdp});
+    }
+  }
+  while (now() < (seconds + 2) * 1000) await new Promise(r => setTimeout(r, 100));
+  isActive = false;
+  clearInterval(collect);
+  reader.cancel();
+  await le.catch(() => {});
+  await signals.catch(() => {});
+  const sentItems = line.length;
+  pc.close();
+  return {signaled, frames, echoes, sentItems, line, events};
+};
+
+window.startSession49 = function (role, seconds, steps) {
+  window.result49 = null;
+  window.runSession49(role, seconds, steps).then(r => { window.result49 = r; })
+    .catch(e => { window.result49 = {role, error: String(e)}; });
+  return true;
+};
+
+// 4.10: longa duracao. A/V nos dois sentidos (o servidor manda video e audio em laco; o Chrome
+// manda camera e microfone falsos), eco pelo canal a cada segundo. Registra cada bipe (WebAudio)
+// e cada quadro claro (requestVideoFrameCallback) do que chega do servidor, os ecos e, a cada
+// 10 s, as estatisticas do Chrome.
+window.runLonga410 = async function (role, seconds) {
+  const signaled = await window.runSignaling(role, true, true, true, true, true);
+  if (signaled.error || signaled.browserState !== "connected") return {signaled};
+  const pc = window.pc41, video = window.video43, dc = window.dc41;
+  const t0 = performance.now(), now = () => Math.round(performance.now() - t0);
+  if (!window.audio45) return {signaled, error: "remote audio track missing"};
+  const ctxA = new AudioContext();
+  const source = ctxA.createMediaStreamSource(window.audio45);
+  const an = ctxA.createAnalyser();
+  an.fftSize = 1024;
+  source.connect(an);
+  const muted = ctxA.createGain();
+  muted.gain.value = 0;
+  an.connect(muted);
+  muted.connect(ctxA.destination);
+  await ctxA.resume();
+  const samples = new Uint8Array(1024), beeps = [], brights = [], echoes = [], line = [];
+  let high = false, bright = false, isActive = true, frames = 0, maxGap = 0, last = 0, sentItems = 0;
+  const audio = setInterval(() => {
+    an.getByteTimeDomainData(samples);
+    let e = 0;
+    for (const x of samples) e += (x - 128) * (x - 128);
+    const strong = e / samples.length > 40;
+    if (strong && !high) beeps.push(now());
+    high = strong;
+  }, 5);
+  const cv = document.createElement("canvas");
+  cv.width = 320; cv.height = 180;
+  const cx = cv.getContext("2d", {willReadFrequently: true});
+  const frame = (now) => {
+    if (!isActive) return;
+    const t = now - t0;
+    if (last && t - last > maxGap && t > 5000) maxGap = t - last;
+    last = t;
+    frames++;
+    cx.drawImage(video, 0, 0, 320, 180);
+    const px = cx.getImageData(300, 160, 1, 1).data;
+    const c = px[0] > 160;
+    if (c && !bright) brights.push(Math.round(t));
+    bright = c;
+    video.requestVideoFrameCallback(frame);
+  };
+  video.requestVideoFrameCallback(frame);
+  /* 8.2: o quadro claro tambem pela chegada a trilha (um clone, com fila): o requestVideoFrameCallback
+     chega atrasado pelo compositor quando a maquina esta ocupada, e a carga que muda ao longo da hora
+     aparecia como deriva */
+  const brightsTrack = [];
+  const vclone = video.srcObject.getVideoTracks()[0].clone();
+  const readerT = new MediaStreamTrackProcessor({track: vclone, maxBufferSize: 30}).readable.getReader();
+  const ocv = new OffscreenCanvas(320, 180), ocx = ocv.getContext("2d", {willReadFrequently: true});
+  let brightT = false;
+  const trackRead = (async () => {
+    while (isActive) {
+      const {value: f, done} = await readerT.read();
+      if (done) break;
+      const t = now();
+      ocx.drawImage(f, 0, 0, 320, 180);
+      f.close();
+      const c = ocx.getImageData(300, 160, 1, 1).data[0] > 160;
+      if (c && !brightT) brightsTrack.push(Math.round(t));
+      brightT = c;
+    }
+  })();
+  dc.onmessage = e => { const m = /^echo-(\d+)$/.exec(e.data); if (m) echoes.push(+m[1]); };
+  const echo = setInterval(() => { if (dc.readyState === "open") dc.send("echo-" + (++sentItems)); }, 1000);
+  const collect = setInterval(async () => {
+    const x = {t: now(), state: pc.connectionState, frames, heap: performance.memory ? performance.memory.usedJSHeapSize : null};
+    // relogio do audio da pagina contra o relogio da pagina (o analisador toca nesse relogio)
+    const ot = ctxA.getOutputTimestamp ? ctxA.getOutputTimestamp() : null;
+    if (ot && ot.performanceTime) Object.assign(x, {ctx_s: ot.contextTime, ctx_perf: ot.performanceTime - t0});
+    for (const v of (await pc.getStats()).values()) {
+      if (v.type === "inbound-rtp" && v.kind === "video")
+        Object.assign(x, {v_dec: v.framesDecoded, v_drop: v.framesDropped, v_lost: v.packetsLost, v_freeze: v.freezeCount, v_freeze_s: v.totalFreezesDuration,
+                          v_jb: v.jitterBufferDelay, v_jbn: v.jitterBufferEmittedCount, v_jbt: v.jitterBufferTargetDelay});
+      if (v.type === "inbound-rtp" && v.kind === "audio")
+        Object.assign(x, {a_rx: v.packetsReceived, a_lost: v.packetsLost, a_concealed: v.concealedSamples, a_total: v.totalSamplesReceived,
+                          a_jb: v.jitterBufferDelay, a_jbn: v.jitterBufferEmittedCount, a_jbt: v.jitterBufferTargetDelay,
+                          a_ins: v.insertedSamplesForDeceleration, a_rem: v.removedSamplesForAcceleration, a_dur: v.totalSamplesDuration,
+                          a_play: v.estimatedPlayoutTimestamp});
+      // SR que o Chrome recebeu: NTP do nosso relogio (remoteTimestamp) contra o relogio do Chrome (timestamp)
+      if (v.type === "remote-outbound-rtp")
+        x[v.kind === "audio" ? "sr_a" : "sr_v"] = [v.remoteTimestamp, v.timestamp, v.reportsSent];
+      if (v.type === "outbound-rtp" && v.kind === "video") Object.assign(x, {o_enc: v.framesEncoded, o_meta: v.targetBitrate});
+      if (v.type === "outbound-rtp" && v.kind === "audio") x.o_audio = v.packetsSent;
+    }
+    line.push(x);
+  }, 10000);
+  await fetch("/go", {method: "POST", body: String(seconds)});
+  while (now() < (seconds + 2) * 1000) await new Promise(r => setTimeout(r, 500));
+  isActive = false;
+  try { readerT.cancel(); } catch (e) {}
+  await trackRead.catch(() => {});
+  vclone.stop();
+  clearInterval(audio); clearInterval(echo); clearInterval(collect);
+  await ctxA.close();
+  pc.close();
+  for (const st of [window.avCapture45, window.camera44, window.microphone45]) if (st) st.getTracks().forEach(t => t.stop());
+  return {signaled, beeps, brights, brightsTrack, echoes: echoes.length, sentItems, frames, maxGap: Math.round(maxGap), line};
+};
+
+window.startLonga410 = function (role, seconds) {
+  window.result410 = null;
+  window.runLonga410(role, seconds).then(r => { window.result410 = r; })
+    .catch(e => { window.result410 = {role, error: String(e)}; });
+  return true;
+};
+</script>
+</html>

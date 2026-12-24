@@ -1,0 +1,7 @@
+# Supressoes do ThreadSanitizer (cmake -DWRTC_TSAN=ON; TSAN_OPTIONS=suppressions=test/tsan.supp).
+# So o que nao e nosso e ja esta anotado para corrigir na origem. Preferir 'race_top' (so quando a
+# corrida esta na propria funcao) a 'race': as tarefas das conexoes rodam DENTRO do pool_run do
+# xplatbase, e 'race:' de uma funcao dele esconderia corridas nossas.
+#
+# Vazio desde 27/10/2026: a corrida do pool do xplatbase (pool_run x pool_monitor_fn) foi
+# corrigida na origem (xplatbase 407c820) e o submodulo atualizado.

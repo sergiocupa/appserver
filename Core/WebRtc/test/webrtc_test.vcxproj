@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <ProjectGuid>{5EB57C00-0000-4000-8000-0000000057C1}</ProjectGuid>
+    <RootNamespace>webrtc_test</RootNamespace>
+    <ProjectName>webrtc_test</ProjectName>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectSubType>NativeUnitTestProject</ProjectSubType>
+    <VcpkgEnabled>false</VcpkgEnabled>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType><UseDebugLibraries>true</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v145</PlatformToolset><CharacterSet>Unicode</CharacterSet></PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <!-- Mesma pasta dos testes do appserver: o Gerenciador de Testes acha as duas DLLs. -->
+    <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\tests\</OutDir>
+    <IntDir>$(ProjectDir)x64\$(Configuration)\obj\</IntDir>
+    <WebRtcDir>$(ProjectDir)..\</WebRtcDir>
+    <XplatbaseDir>$(ProjectDir)..\..\..\Libs\xplatbase\Xplatbase\Xplatbase\</XplatbaseDir>
+    <!-- Raiz do projeto com barras normais, para virar string em C sem escapes (teste de arquitetura). -->
+    <WebRtcRoot>$([System.IO.Path]::GetFullPath('$(ProjectDir)..').Replace('\','/'))</WebRtcRoot>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <PreprocessorDefinitions>XPLATBASE_USE_SHARED;_CRT_SECURE_NO_WARNINGS;WIN32;_WINDOWS;_USRDLL;WEBRTC_ROOT="$(WebRtcRoot)";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(WebRtcDir);$(ProjectDir)..\..\..\test\unittests;$(XplatbaseDir)include;$(XplatbaseDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <ConformanceMode>true</ConformanceMode>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(WebRtcDir)x64\$(Configuration);$(XplatbaseDir)$(Platform)\$(Configuration)\dll;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>WebRtc.lib;Xplatbase.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile><RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary><PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile><RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary><Optimization>MaxSpeed</Optimization><PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\..\..\test\unittests\ctest_core.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="run_case.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_executor.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_architecture.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_base.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_crypto.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_sdp.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_stun.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_turn.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_ice.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_dtls.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_srtp.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_rtp.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_media.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_samples.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_flow.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_congestion.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_sctp.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_datachannel.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_network.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_negotiation.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_engine.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_protection.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_object.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_fec.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_reference.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_direct_base.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_direct.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="direct_sample.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="radio_profiles.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_connection.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="integration\test_integration.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="integration\test_bad_network.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_interop.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_tools.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_proxy_udp.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_proxy_sdp.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_turn_server.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="test_util.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="registry.cpp" />
+    <!-- executor.c e o main da linha de comando (Linux, ARM, CTest): nao entra nesta DLL. -->
+    <None Include="executor.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="cases.h" />
+    <ClInclude Include="run_case.h" />
+    <ClInclude Include="test_turn_server.h" />
+    <ClInclude Include="test_proxy_udp.h" />
+    <ClInclude Include="radio_profiles.h" />
+    <ClInclude Include="direct_sample.h" />
+    <ClInclude Include="test_samples.h" />
+    <ClInclude Include="test_network.h" />
+    <None Include="cases\all.inc" />
+    <None Include="cases\executor.inc" />
+    <None Include="cases\architecture.inc" />
+    <None Include="cases\base.inc" />
+    <None Include="cases\crypto.inc" />
+    <None Include="cases\sdp.inc" />
+    <None Include="cases\stun.inc" />
+    <None Include="cases\turn.inc" />
+    <None Include="cases\ice.inc" />
+    <None Include="cases\dtls.inc" />
+    <None Include="cases\srtp.inc" />
+    <None Include="cases\rtp.inc" />
+    <None Include="cases\media.inc" />
+    <None Include="cases\flow.inc" />
+    <None Include="cases\congestion.inc" />
+    <None Include="cases\sctp.inc" />
+    <None Include="cases\datachannel.inc" />
+    <None Include="cases\negotiation.inc" />
+    <None Include="cases\engine.inc" />
+    <None Include="cases\protection.inc" />
+    <None Include="cases\object.inc" />
+    <None Include="cases\fec.inc" />
+    <None Include="cases\direct.inc" />
+    <None Include="cases\connection.inc" />
+    <None Include="cases\integration.inc" />
+    <None Include="cases\reference.inc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WebRtc.vcxproj">
+      <Project>{5EB57C00-0000-4000-8000-0000000057C0}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+    <!-- A DLL do xplatbase, sempre (ver a mesma referencia no unittests.vcxproj). -->
+    <ProjectReference Include="..\..\..\Libs\xplatbase\Xplatbase\Xplatbase\Xplatbase.vcxproj">
+      <Project>{f217b4d5-f6bc-4fce-af5e-beef9fe1f3e8}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+      <SetConfiguration>Configuration=$(Configuration) DLL</SetConfiguration>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyXplatbaseDll" AfterTargets="Build">
+    <!-- Sem a Xplatbase.dll ao lado, o executor nem carrega este modulo e os testes somem da lista. -->
+    <Copy SourceFiles="$(XplatbaseDir)$(Platform)\$(Configuration)\dll\Xplatbase.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

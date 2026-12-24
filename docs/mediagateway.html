@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediaGateway — codecs, mídia, WebRTC e RTC direto</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--tx:#e6edf3;--mut:#8b949e;--ok:#3fb950;--err:#f85149;--warn:#d29922;--acc:#58a6ff;--pur:#a371f7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}
+nav{position:sticky;top:0;height:100vh;overflow:auto;background:var(--card);border-right:1px solid var(--line);padding:18px 14px}
+nav h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:0 0 10px}
+nav a{display:block;color:var(--tx);text-decoration:none;padding:3px 8px;border-radius:6px;font-size:14px}
+nav a.sub{padding-left:22px;color:var(--mut);font-size:13px}
+nav a:hover{background:#1f2630;color:var(--acc)}
+main{padding:28px 40px 80px;max-width:1100px}
+h1{font-size:28px;margin:0 0 4px}
+h2{font-size:22px;margin:42px 0 10px;padding-top:10px;border-top:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px;color:var(--acc)}
+p.lead{color:var(--mut);margin-top:0}
+a{color:var(--acc)}
+code{font:13px/1.4 Consolas,"Cascadia Mono",monospace;background:#1f2630;padding:1px 5px;border-radius:4px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow:auto;font:13px/1.5 Consolas,"Cascadia Mono",monospace}
+pre code{background:none;padding:0}
+table{width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:14px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--card);color:var(--mut);font-weight:600}
+tr:nth-child(even) td{background:#11161d}
+.note{border-left:3px solid var(--acc);background:var(--card);padding:10px 14px;border-radius:0 8px 8px 0;margin:12px 0}
+.warn{border-left-color:var(--warn)}
+.s{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}
+.s.a{background:#3d2e05;color:var(--warn)} .s.b{background:#3a1414;color:var(--err)} .s.c{background:#2a1f45;color:var(--pur)} .s.d{background:#12301a;color:var(--ok)}
+svg{display:block;max-width:100%;margin:14px 0}
+.svgbox{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+<h2>Índice</h2>
+<a href="#visao">1. Visão geral</a>
+<a href="#inicio">2. Início rápido</a>
+<a href="#codecs">3. Codecs</a>
+<a class="sub" href="#codecs-lista">Codecs e backends</a>
+<a class="sub" href="#codecs-sel">Seleção e aceleração</a>
+<a class="sub" href="#codecs-api">API de encode/decode</a>
+<a href="#gw">4. MediaGateway</a>
+<a class="sub" href="#gw-fontes">Fontes</a>
+<a class="sub" href="#gw-camera">Modo da câmera</a>
+<a class="sub" href="#gw-perfil">Perfil e processamento</a>
+<a class="sub" href="#gw-saidas">Saídas</a>
+<a class="sub" href="#gw-escada">Escada e áudio</a>
+<a class="sub" href="#gw-corte">Arquivo cortado</a>
+<a class="sub" href="#gw-frag">Sessões (fragmenter)</a>
+<a href="#webrtc">5. WebRtc</a>
+<a class="sub" href="#webrtc-niveis">Níveis</a>
+<a class="sub" href="#webrtc-conexao">Conexão WebRTC</a>
+<a class="sub" href="#webrtc-direto">RTC direto</a>
+<a class="sub" href="#webrtc-cliente">Cliente nativo</a>
+<a href="#exemplos">6. Exemplos de partida</a>
+<a href="#config">7. Configuração e padrões</a>
+<a href="#build">8. Build e testes</a>
+<a href="#licencas">9. Licenças</a>
+<a href="#pendencias">10. Pendências</a>
+</nav>
+<main>
+<h1>MediaGateway</h1>
+<p class="lead">Tudo o que trata mídia no projeto: os codecs, o processamento e empacotamento (MediaGateway), a pilha WebRTC própria e o RTC direto para clientes nativos. Documento de referência, 23/12/2026. O servidor HTTP e a aplicação estão em <a href="appserver.html">appserver.html</a>.</p>
+
+<h2 id="visao">1. Visão geral</h2>
+<p>O MediaGateway é uma biblioteca C sem dependência de servidor: lê uma fonte (arquivo ou câmera), decodifica, escala e codifica quando precisa, e entrega o resultado em HLS, DASH, MP4 ou numa janela em memória para o ao vivo. Abaixo dele ficam os codecs, carregados como módulos; ao lado, o WebRtc, que transporta a mídia em tempo real para o navegador (WebRTC) e para aplicações nativas (RTC direto). Nenhuma dessas partes conhece HTTP: quem as liga a rotas é o appserver.</p>
+<div class="svgbox">
+<svg viewBox="0 0 920 360" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,system-ui,sans-serif" font-size="13">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b949e"/></marker></defs>
+<rect x="20" y="18" width="880" height="54" rx="8" fill="#1f2630" stroke="#58a6ff"/>
+<text x="460" y="42" fill="#e6edf3" text-anchor="middle" font-weight="600">appserver (rotas, sessões, salas, usuários) — documentado em appserver.html</text>
+<text x="460" y="60" fill="#8b949e" text-anchor="middle">chama o MediaGateway e o WebRtc; não faz mídia nem protocolo</text>
+<rect x="20" y="104" width="520" height="150" rx="8" fill="#161b22" stroke="#3fb950"/>
+<text x="280" y="126" fill="#3fb950" text-anchor="middle" font-weight="600">MediaGateway</text>
+<rect x="36" y="138" width="150" height="100" rx="6" fill="#0d1117" stroke="#30363d"/><text x="111" y="160" fill="#e6edf3" text-anchor="middle">fragmenter</text><text x="111" y="180" fill="#8b949e" text-anchor="middle">sessões, escada,</text><text x="111" y="196" fill="#8b949e" text-anchor="middle">cancelamento,</text><text x="111" y="212" fill="#8b949e" text-anchor="middle">publicação</text>
+<rect x="198" y="138" width="160" height="100" rx="6" fill="#0d1117" stroke="#30363d"/><text x="278" y="160" fill="#e6edf3" text-anchor="middle">media/process</text><text x="278" y="180" fill="#8b949e" text-anchor="middle">gateway_run: decode,</text><text x="278" y="196" fill="#8b949e" text-anchor="middle">escala, encode, tempo,</text><text x="278" y="212" fill="#8b949e" text-anchor="middle">áudio, composição</text>
+<rect x="370" y="138" width="156" height="100" rx="6" fill="#0d1117" stroke="#30363d"/><text x="448" y="160" fill="#e6edf3" text-anchor="middle">input / output / mp4</text><text x="448" y="180" fill="#8b949e" text-anchor="middle">demux MP4, WebM,</text><text x="448" y="196" fill="#8b949e" text-anchor="middle">câmera; mux HLS,</text><text x="448" y="212" fill="#8b949e" text-anchor="middle">DASH, MP4, ao vivo</text>
+<rect x="570" y="104" width="330" height="150" rx="8" fill="#161b22" stroke="#a371f7"/>
+<text x="735" y="126" fill="#a371f7" text-anchor="middle" font-weight="600">WebRtc</text>
+<text x="735" y="152" fill="#e6edf3" text-anchor="middle">nível 5: conexão WebRTC · RTC direto</text>
+<text x="735" y="174" fill="#8b949e" text-anchor="middle">nível 4: motor, ICE</text>
+<text x="735" y="196" fill="#8b949e" text-anchor="middle">nível 3: DTLS, SRTP, DataChannel, mídia, TURN</text>
+<text x="735" y="218" fill="#8b949e" text-anchor="middle">nível 2: RTP, SCTP, SDP, STUN</text>
+<text x="735" y="240" fill="#8b949e" text-anchor="middle">níveis 0–1: base e cripto (BoringSSL)</text>
+<rect x="20" y="284" width="520" height="54" rx="8" fill="#161b22" stroke="#d29922"/>
+<text x="280" y="306" fill="#d29922" text-anchor="middle" font-weight="600">codecs (módulos: .dll no Windows, libcodec_*.so no Linux)</text>
+<text x="280" y="324" fill="#8b949e" text-anchor="middle">H.264 · H.265 · VP9 · AV1 · VP8 (decode) · Opus · AAC · libyuv · hardware MF/DXVA</text>
+<rect x="570" y="284" width="330" height="54" rx="8" fill="#161b22" stroke="#8b949e"/>
+<text x="735" y="306" fill="#e6edf3" text-anchor="middle" font-weight="600">Libs: xplatbase · yason · utility</text>
+<text x="735" y="324" fill="#8b949e" text-anchor="middle">memória, threads, timers, JSON</text>
+<line x1="280" y1="72" x2="280" y2="102" stroke="#8b949e" marker-end="url(#ar)"/>
+<line x1="735" y1="72" x2="735" y2="102" stroke="#8b949e" marker-end="url(#ar)"/>
+<line x1="280" y1="254" x2="280" y2="282" stroke="#8b949e" marker-end="url(#ar)"/>
+<line x1="600" y1="254" x2="430" y2="282" stroke="#8b949e" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+<text x="560" y="276" fill="#8b949e" font-size="11">encode ao vivo</text>
+</svg>
+</div>
+<table>
+<tr><th>Parte</th><th>Pasta</th><th>O que faz</th></tr>
+<tr><td>codecs</td><td><code>Core/codecs</code></td><td>Encoders e decoders de vídeo e áudio, seleção de backend (hardware, SIMD, threads), conversão e escala de imagem.</td></tr>
+<tr><td>MediaGateway</td><td><code>Core/MediaGateway</code></td><td>Fontes, decode/escala/encode, tempo e áudio, empacotamento HLS/DASH/MP4/ao vivo, sessões de preparo com cancelamento e publicação.</td></tr>
+<tr><td>WebRtc</td><td><code>Core/WebRtc</code></td><td>WebRTC completo do lado do servidor (ICE, DTLS, SRTP, SCTP, RTP/RTCP, controle de banda) e o RTC direto, um protocolo próprio mais simples para aplicações nativas.</td></tr>
+<tr><td>Bibliotecas de base</td><td><code>Libs/</code></td><td>xplatbase (memória em pool, threads, atômicos, timers, varredura de vazamento), yason (JSON), utility.</td></tr>
+</table>
+<p><b>Onde roda.</b> No appserver, o MediaGateway e os codecs de vídeo trabalham num processo próprio, o <code>appserver-media</code>, e o WebRtc fica no servidor, para a conexão sobreviver a uma falha de codec. As bibliotecas não sabem disso: quem as usa direto as chama no próprio processo, como nos <a href="#exemplos">exemplos</a>. Ver <a href="appserver.html#app-processos">Processo de mídia</a>.</p>
+
+<h2 id="inicio">2. Início rápido</h2>
+<p>Windows x64, a partir da raiz do repositório, no prompt de desenvolvimento do Visual Studio:</p>
+<pre><code>git submodule update --init --recursive
+Core\WebRtc\third_party\boringssl\build_windows.bat
+Core\codecs\build-codecs.bat Release
+msbuild appserver.sln /t:Build /p:Configuration=Release /p:Platform=x64 /m</code></pre>
+<p>Linux x64 (dependências: <code>build-essential cmake ninja-build nasm pkg-config libopenh264-dev libde265-dev</code>; opcional <code>libjpeg-dev</code>, sem a qual a câmera MJPEG não é aceita):</p>
+<pre><code>bash Core/WebRtc/third_party/boringssl/build_linux.sh
+cmake -S . -B build/linux-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/linux-x64</code></pre>
+<p>O script da BoringSSL roda uma vez por clone: baixa o fonte fixado (SHA-256 conferido) e gera a pasta <code>lib/</code>, que não vai para o repositório. Sem ela, o build para com <i>"libssl.a, missing and no known rule to make it"</i>. O do Linux também gera a versão ARM64, por isso pede <code>aarch64-linux-gnu-gcc/g++</code> e <code>qemu-aarch64-static</code>.</p>
+<div class="note warn">Os codecs são módulos carregados de <b>ao lado do executável</b>. No Linux, sem os <code>libcodec_*.so</code> na mesma pasta, os decoders não abrem; o preparo então falha com a mensagem <i>"no video frame could be decoded from the source (is the decoder module next to the executable?)"</i>. Copie os módulos junto quando levar o executável para outra pasta.</div>
+<p>O caminho mais curto para ver o MediaGateway funcionando é o servidor de exemplo <code>appservertester</code> (ver <a href="appserver.html#inicio">appserver.html</a>). Para usar só a biblioteca, veja os <a href="#exemplos">exemplos</a>.</p>
+
+<h2 id="codecs">3. Codecs</h2>
+<p>Camada de encode/decode embutida, sem ffmpeg. Cada codec é um módulo separado, carregado sob demanda pelo <code>codec_loader</code> (o servidor já carrega H.264, AAC e Opus, os padrões, ao iniciar); um módulo em uso não é descarregado. Se o arquivo ainda não existe, a pasta é olhada de novo a cada pedido, então dá para acrescentar um codec com o servidor no ar (ver <a href="appserver.html#app-codecs">appserver</a>). O primeiro uso pode vir de várias threads: quem chega durante a carga espera por ela.</p>
+<h3 id="codecs-lista">Codecs e backends</h3>
+<table>
+<tr><th>Codec</th><th>Encode</th><th>Decode</th><th>Módulo</th><th>Onde é usado</th></tr>
+<tr><td>H.264</td><td>OpenH264; Media Foundation (hardware) no Windows</td><td>OpenH264; DXVA/D3D11 no Windows</td><td><code>codec_h264_plugin</code></td><td>HLS, MP4, WebRTC (o vídeo enviado ao navegador), RTC direto, gravação</td></tr>
+<tr><td>H.265</td><td>x265; Media Foundation no Windows</td><td>libde265; DXVA no Windows</td><td><code>codec_h265_plugin</code></td><td>HLS, MP4</td></tr>
+<tr><td>VP9</td><td>libvpx</td><td>libvpx</td><td><code>codec_vp9_plugin</code></td><td>DASH, MP4</td></tr>
+<tr><td>VP8</td><td>—</td><td>libvpx (no módulo do VP9)</td><td><code>codec_vp9_plugin</code></td><td>Entrada WebM</td></tr>
+<tr><td>AV1</td><td>SVT-AV1</td><td>dav1d</td><td><code>codec_av1_plugin</code></td><td>DASH AV1, MP4</td></tr>
+<tr><td>Opus</td><td>libopus</td><td>libopus</td><td><code>codec_opus_plugin</code></td><td>WebRTC (nos dois sentidos), DASH/WebM</td></tr>
+<tr><td>AAC</td><td>FDK-AAC (AAC-LC e HE-AAC)</td><td>FDK-AAC</td><td><code>codec_aac_plugin</code></td><td>HLS, DASH (faixa fMP4 separada), MP4</td></tr>
+<tr><td>Imagem</td><td colspan="2">libyuv: conversão de formato de pixel e escala; MJPEG de câmera (no Linux, sobre a libjpeg-turbo)</td><td>(estático)</td><td>Escada de resoluções, câmera crua para I420</td></tr>
+</table>
+<h3 id="codecs-sel">Seleção e aceleração</h3>
+<p><code>media_encoder_open</code> passa pela cascata de <code>enc_select.c</code>, nesta ordem: <b>placa de vídeo dedicada → vídeo integrado na CPU → codec que usa a GPU para cálculo (nenhum existe ainda; o degrau é pulado) → vetorização da CPU → C puro</b>. Quem não abre passa a vez, e <code>media_encoder_refused()</code> diz quem recusou e por quê (por thread, até a próxima abertura). O encoder aberto informa quem atendeu em <code>Backend</code> (ex.: <code>"mf-hw"</code>, <code>"openh264"</code>, <code>"x265"</code>), <code>Tier</code> e <code>BackendDetail</code> (ex.: <i>"NVIDIA H.264 Encoder MFT"</i>, <i>"AVX2"</i>), para a tela e o log mostrarem se a GPU foi usada.</p>
+<table>
+<tr><th>MediaAccel</th><th>Comportamento</th></tr>
+<tr><td><code>MEDIA_ACCEL_AUTO</code> (0, padrão)</td><td>O seletor decide; se o hardware não abrir, cai para software.</td></tr>
+<tr><td><code>MEDIA_ACCEL_SOFTWARE</code></td><td>Pula os degraus de hardware.</td></tr>
+<tr><td><code>MEDIA_ACCEL_HARDWARE</code></td><td>Só hardware; falha se não houver (diagnóstico e teste).</td></tr>
+</table>
+<p>Ao vivo, se o encoder de hardware falhar no meio da sessão, o servidor troca para o de software e pede um quadro-chave novo. No Linux o CMake atual não habilita VAAPI: o encode é sempre em software.</p>
+<h3 id="codecs-api">API de encode/decode (<code>Core/codecs/media/media_codec.h</code>)</h3>
+<table>
+<tr><th>Função</th><th>Contrato</th></tr>
+<tr><td><code>media_encoder_open(&amp;params)</code></td><td>Abre o encoder do codec pedido pela cascata. NULL se o codec não foi compilado ou nada abriu.</td></tr>
+<tr><td><code>e-&gt;SendFrame(e, frame)</code> / <code>e-&gt;ReceivePacket(e, &amp;pkt)</code></td><td>Envia um quadro (NULL = fim, esvazia); puxa pacotes em laço até devolver 0.</td></tr>
+<tr><td><code>media_encoder_set_bitrate(e, bps)</code></td><td>Troca a taxa com o encoder aberto (o ao vivo segue o controle de banda). Vale do próximo quadro.</td></tr>
+<tr><td><code>media_decoder_open(codec)</code></td><td><code>SendPacket</code> / <code>ReceiveFrame</code>, mesmo modelo.</td></tr>
+<tr><td><code>media_codec_available</code> / <code>media_decoder_available</code></td><td>1 se o encoder / decoder do codec existe neste build.</td></tr>
+</table>
+<table>
+<tr><th>MediaEncoderParams</th><th>Padrão (campo em 0)</th></tr>
+<tr><td><code>Codec, Width, Height, Fps</code></td><td>obrigatórios para vídeo</td></tr>
+<tr><td><code>BitrateBps</code></td><td>estimado pela resolução</td></tr>
+<tr><td><code>GopFrames</code></td><td>2 s de quadros (casa com segmentos HLS/DASH); ao vivo o quadro-chave vem por pedido (PLI)</td></tr>
+<tr><td><code>SpeedPreset</code></td><td>0 = o mais rápido; cada codec interpreta</td></tr>
+<tr><td><code>Threads</code></td><td>padrão do codec</td></tr>
+<tr><td><code>Accel</code></td><td><code>MEDIA_ACCEL_AUTO</code></td></tr>
+<tr><td><code>SampleRate, Channels, AudioProfile</code></td><td>áudio; AAC: 2 = AAC-LC (padrão), 5 = HE-AAC</td></tr>
+</table>
+<p>Quadro cru (<code>MediaFrame</code>): vídeo I420 planar (Y/U/V com stride) ou áudio PCM S16 intercalado. Pacote (<code>MediaPacket</code>): <code>Data</code>, <code>Size</code>, <code>Pts</code>, <code>Dts</code>, <code>KeyFrame</code>; <code>Data</code> vale até o próximo <code>SendFrame</code>.</p>
+
+<h2 id="gw">4. MediaGateway</h2>
+<div class="svgbox">
+<svg viewBox="0 0 920 190" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,system-ui,sans-serif" font-size="13">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b949e"/></marker></defs>
+<g>
+<rect x="10" y="40" width="140" height="70" rx="8" fill="#161b22" stroke="#58a6ff"/><text x="80" y="66" fill="#e6edf3" text-anchor="middle" font-weight="600">MediaSource</text><text x="80" y="86" fill="#8b949e" text-anchor="middle">MP4 · WebM · câmera</text>
+<rect x="190" y="40" width="120" height="70" rx="8" fill="#161b22" stroke="#30363d"/><text x="250" y="66" fill="#e6edf3" text-anchor="middle" font-weight="600">decode</text><text x="250" y="86" fill="#8b949e" text-anchor="middle">ou bypass/cópia</text>
+<rect x="350" y="40" width="120" height="70" rx="8" fill="#161b22" stroke="#30363d"/><text x="410" y="66" fill="#e6edf3" text-anchor="middle" font-weight="600">escala</text><text x="410" y="86" fill="#8b949e" text-anchor="middle">uma por pista</text>
+<rect x="510" y="40" width="120" height="70" rx="8" fill="#161b22" stroke="#30363d"/><text x="570" y="66" fill="#e6edf3" text-anchor="middle" font-weight="600">encode</text><text x="570" y="86" fill="#8b949e" text-anchor="middle">GOP fixo</text>
+<rect x="670" y="40" width="240" height="70" rx="8" fill="#161b22" stroke="#3fb950"/><text x="790" y="66" fill="#e6edf3" text-anchor="middle" font-weight="600">MediaSink</text><text x="790" y="86" fill="#8b949e" text-anchor="middle">HLS · DASH · MP4 · memória</text>
+<line x1="150" y1="75" x2="188" y2="75" stroke="#8b949e" marker-end="url(#ar2)"/><line x1="310" y1="75" x2="348" y2="75" stroke="#8b949e" marker-end="url(#ar2)"/><line x1="470" y1="75" x2="508" y2="75" stroke="#8b949e" marker-end="url(#ar2)"/><line x1="630" y1="75" x2="668" y2="75" stroke="#8b949e" marker-end="url(#ar2)"/>
+<path d="M250 110 Q 460 175 668 100" fill="none" stroke="#d29922" stroke-dasharray="5 4" marker-end="url(#ar2)"/>
+<text x="460" y="168" fill="#d29922" text-anchor="middle">bypass: todos os parâmetros em 0 e sem escada = remux puro, sem decode nem encode</text>
+<text x="460" y="24" fill="#8b949e" text-anchor="middle">gateway_run (media/process/sync_gateway.c): puxa da fonte até o fim, corta o segmento no quadro-chave, emite eventos</text>
+</g>
+</svg>
+</div>
+<h3 id="gw-fontes">Fontes (<code>media/input/media_source.h</code>)</h3>
+<table>
+<tr><th>Função</th><th>O que abre</th></tr>
+<tr><td><code>source_file_open(path)</code></td><td>Escolhe o demux pelo <b>conteúdo</b> (assinatura); a extensão só desempata. É a que se deve chamar.</td></tr>
+<tr><td><code>source_mp4_open(path)</code></td><td>MP4/MOV/fMP4: H.264, H.265 e AAC, com lista de edição.</td></tr>
+<tr><td><code>source_webm_open(path)</code></td><td>WebM/Matroska: VP8, VP9, AV1, H.26x, Opus, AAC.</td></tr>
+<tr><td><code>source_camera_open(&amp;CameraParams)</code></td><td>Câmera: Media Foundation no Windows, V4L2 no Linux. <code>Mode</code> AUTO/RAW/ENCODED; cru é normalizado para I420. Campos em 0 = <a href="#gw-camera">escolha automática do modo</a>.</td></tr>
+<tr><td><code>gw_sniff_stream(data, size, &amp;is_raw)</code></td><td>Decide cru ou codificado e o codec (NAL Annex-B, MJPEG por SOI).</td></tr>
+</table>
+<p>A fonte é <i>pull</i>: <code>Read</code> devolve 1 (pacote), 0 (fim) ou &lt;0 (erro); numa fonte ao vivo, bloqueia. Pacotes de vídeo e áudio já vêm intercalados por tempo (pts em µs). A enumeração de câmeras, encoders e decoders da máquina fica em <code>device_enum.h</code>.</p>
+<h3 id="gw-camera">Modo da câmera (<code>media/input/camera_select.h</code>)</h3>
+<p>Sem nada pedido, a câmera abre no modo mais próximo de <b>1080p a 30 quadros/s</b>, com a mesma regra no Windows e no Linux. O que pesa, nesta ordem:</p>
+<ol>
+<li><b>Fluidez:</b> 24 quadros/s ou mais. Um modo 4K a 5 quadros/s perde para 720p a 30.</li>
+<li><b>Tamanho</b> mais próximo do alvo.</li>
+<li><b>Formato:</b> H.264 perto do alvo (720p ou mais, 24 quadros/s ou mais); depois cru, codificado em H.264; depois outro codec com decoder; por último MJPEG.</li>
+</ol>
+<p>O que for pedido em <code>CameraParams</code> vence. Se o modo escolhido não abrir, a captura tenta o seguinte. Os modos são os que a câmera <i>anuncia</i>: com pouca luz, muitas entregam menos quadros do que anunciam.</p>
+<h3 id="gw-perfil">Perfil e processamento (<code>gateway_run</code>)</h3>
+<p><code>media_profile_default()</code> (<code>media/process/gw_defaults.h</code>) devolve o perfil padrão: <b>MP4, H.264, AAC, até 1080p, quadros por segundo da fonte</b> e bitrate mediano. Um arquivo mantém o que já é: é copiado quando o MP4 aceita o codec dele, só é reduzido se passar de 1080p e nunca é ampliado. Um <code>MediaProfile</code> zerado continua significando "herda tudo da entrada".</p>
+<table>
+<tr><th>Bitrate padrão (<code>gw_default_bitrate</code>)</th><th>480p</th><th>720p</th><th>1080p</th><th>1440p</th><th>4K</th></tr>
+<tr><td>H.264 a 30 quadros/s</td><td>1,6 Mb/s</td><td>3,5 Mb/s</td><td>6 Mb/s</td><td>10 Mb/s</td><td>20 Mb/s</td></tr>
+</table>
+<p>Tamanhos intermediários são interpolados pela área. 60 quadros/s: × 1,5. H.265, VP9 e AV1: × 0,65. Os 6 Mb/s saíram de medida em vídeo com muito movimento: SSIM 0,857 com 4 Mb/s, 0,933 com 5, 0,945 com 6 e 0,959 com 8.</p>
+<pre><code>int gateway_run(MediaSource* src, const MediaProfile* profile, const char* base_dir,
+                const GwFeedback* fb, GwControl* ctl);   // 0 = sucesso</code></pre>
+<table>
+<tr><th>MediaProfile</th><th>Significado e padrão</th></tr>
+<tr><td><code>Container</code></td><td><code>CONT_HLS_FMP4</code>, <code>CONT_DASH_WEBM</code>, <code>CONT_DASH_MP4</code>, <code>CONT_MP4_FILE</code>, <code>CONT_LIVE_MEM</code></td></tr>
+<tr><td><code>VideoCodec</code></td><td>H264/H265/VP9/AV1; <code>NONE</code> = herda a entrada</td></tr>
+<tr><td><code>AudioCodec</code></td><td>Opus para WebM; AAC copiado para MP4/HLS</td></tr>
+<tr><td><code>SegmentMs</code></td><td>alvo do segmento (DASH e MP4: 2 s; HLS: múltiplo do GOP)</td></tr>
+<tr><td><code>Mode</code></td><td><code>GW_VOD</code> (até o fim da fonte) ou <code>GW_LIVE</code></td></tr>
+<tr><td><code>Width, Height, Fps, BitrateBps</code></td><td>0 = herda da entrada (bitrate 0 = estimado pela resolução); FPS diferente reamostra por PTS</td></tr>
+<tr><td><code>MaxSide</code></td><td>maior lado permitido na saída: reduz se a fonte passar, nunca amplia; 0 = sem limite (1920 no perfil padrão)</td></tr>
+<tr><td><code>Renditions, RenditionCount</code></td><td>escada multi-resolução (0 = usa os campos acima)</td></tr>
+<tr><td><code>CutFileMode</code></td><td>o que fazer com arquivo cortado (ver abaixo)</td></tr>
+<tr><td><code>Live</code></td><td>o <code>LiveStore</code> que recebe os segmentos em <code>CONT_LIVE_MEM</code></td></tr>
+<tr><td><code>AudioMainBps, AudioLowBps, AudioLowSide, AudioSourceBps</code></td><td>escada de áudio; <code>AudioMainBps</code> 0 = copia o AAC da fonte numa faixa só</td></tr>
+</table>
+<p><b>Eventos</b> (<code>GwFeedback{Fn, User}</code>): <code>GW_EV_START</code>, <code>GW_EV_TRACK_START</code>, <code>GW_EV_PROGRESS</code> (0..1), <code>GW_EV_TRACK_DONE</code>, <code>GW_EV_DONE</code>, <code>GW_EV_ERROR</code>, <code>GW_EV_CANCELLED</code>, <code>GW_EV_WARNING</code> (segue, mas algo saiu diferente do pedido) e <code>GW_EV_MEM</code> (amostra do pool de memória). <b>Parada:</b> <code>GwControl.Stop = 1</code> é cooperativa; a saída interrompida não é publicada.</p>
+<p>Também em <code>media/process</code>: <code>gw_audio</code> (AAC, reamostragem, silêncio quando o áudio chega atrasado), <code>gw_opus</code> (AAC → Opus para WebRTC), <code>gw_compositor</code> (duas fontes lado a lado) e <code>gw_decode</code> (reordenação de quadros B no H.265).</p>
+<h3 id="gw-saidas">Saídas</h3>
+<table>
+<tr><th>Saída</th><th>Formato</th><th>Detalhes</th></tr>
+<tr><td>HLS</td><td>fMP4; H.264 (padrão) ou H.265</td><td>Também publica um <code>master.mpd</code> DASH sobre os mesmos segmentos.</td></tr>
+<tr><td>DASH</td><td>WebM com VP9 ou AV1; AAC em faixa fMP4 separada (CMAF)</td><td>Segmentos de 2 s; manifesto e pedaços por pista. É o formato do primeiro uso (VP9).</td></tr>
+<tr><td>Arquivo único</td><td>MP4 com H.264, H.265, VP9 ou AV1</td><td>Copia a fonte compatível; lista de edição no MP4; áudio AAC original quando há.</td></tr>
+<tr><td>Ao vivo</td><td>fMP4 numa janela em memória (<code>live_store</code>)</td><td>6 segmentos de ~2 s, só vídeo; sem disco.</td></tr>
+<tr><td>Gravação</td><td>MP4, MP4 em partes (sem buraco entre partes) ou HLS</td><td><code>frag_recording</code> / <code>frag_continuous</code>; a escrita roda fora da thread de rede. Se a resolução muda, continua em outro arquivo.</td></tr>
+</table>
+<h3 id="gw-escada">Escada de resoluções e áudio</h3>
+<p><code>frag_ladder_source</code>: resoluções padrão que cabem na fonte, da maior para a menor, contadas pelo <b>lado menor</b> (vídeo em pé também funciona). Nada é ampliado. Uma fonte com lado fora do padrão entra no topo como <code>original</code>; uma menor que a menor pista vira uma pista só, <code>source</code>.</p>
+<table>
+<tr><th>Pista</th><th>2160p</th><th>1440p</th><th>1080p</th><th>720p</th><th>480p</th><th>360p</th><th>240p</th><th>144p</th></tr>
+<tr><td>H.264 (Mb/s)</td><td>16</td><td>8</td><td>5</td><td>3</td><td>1,4</td><td>0,8</td><td>0,5</td><td>0,3</td></tr>
+<tr><td>Áudio</td><td colspan="6">AAC-LC 128 kb/s</td><td colspan="2">HE-AAC 64 kb/s</td></tr>
+</table>
+<p>VP9 e AV1 usam 65% da tabela. A taxa tem teto no bitrate da fonte (convertido para o codec de saída) e cada pista pede no máximo 85% da de cima. Um AAC da fonte que cabe na faixa é copiado.</p>
+<h3 id="gw-corte">Arquivo cortado (lista de edição)</h3>
+<table>
+<tr><th>Modo</th><th>Texto</th><th>Comportamento</th></tr>
+<tr><td><code>GW_CUT_RECODE</code> (padrão)</td><td><code>recode</code></td><td>Recodifica respeitando o começo exibido.</td></tr>
+<tr><td><code>GW_CUT_SMART</code></td><td><code>smart</code></td><td>Recodifica só o primeiro grupo e copia o resto (parâmetros dentro das amostras: <code>avc3</code>/<code>hev1</code>, que nem todo player aceita).</td></tr>
+<tr><td><code>GW_CUT_COPY</code></td><td><code>copy</code></td><td>Mantém o trecho escondido e indica o início da apresentação; depende do player.</td></tr>
+<tr><td><code>GW_CUT_SHOW_ALL</code></td><td><code>showall</code></td><td>Ignora o corte e mostra tudo o que está gravado.</td></tr>
+</table>
+<h3 id="gw-frag">Sessões de preparo (<code>fragmenter/</code>)</h3>
+<p>O fragmenter é a porta de entrada para preparar um <b>arquivo com sessão</b>: quem chama não monta <code>MediaProfile</code> nem abre fonte. Cada sessão é uma subpasta da raiz, com <code>source.mp4</code>, as saídas e um <code>session.json</code> (entrada, saída, estado, pistas, formatos publicados). O estado mora em disco: reiniciar o processo não perde nem confunde nada, e sessões interrompidas são recuperadas no início.</p>
+<table>
+<tr><th>Função</th><th>Contrato</th></tr>
+<tr><td><code>frag_session_init(root)</code></td><td>Define e cria a raiz; uma vez no início.</td></tr>
+<tr><td><code>frag_session_create(name, id, n)</code> / <code>_delete</code> / <code>_exists</code> / <code>_dir</code> / <code>_source_path</code></td><td>Ciclo de vida da sessão. Excluir cancela o job e apaga a pasta.</td></tr>
+<tr><td><code>frag_session_prepare_dir(id)</code></td><td>Deixa a pasta pronta para uma fonte nova (antes de gravar o upload).</td></tr>
+<tr><td><code>frag_plan(path, &amp;plan)</code></td><td>Lê a fonte e devolve o plano: metadados, pistas, bitrates, trecho escondido pelo corte, alvo do segmento.</td></tr>
+<tr><td><code>frag_process_hls(id, fn, user)</code><br><code>frag_process_dash(id, av1, fn, user)</code><br><code>frag_process_file(id, "h264"|"h265"|"vp9"|"av1", fn, user)</code></td><td><b>Bloqueia</b> até terminar (quem chama escolhe a thread). Uma execução por sessão; a segunda recebe <code>GW_EV_ERROR</code>. 0 = publicado; &lt;0 = falha; −13 = metadados finais não confirmados (arquivos preservados).</td></tr>
+<tr><td><code>frag_session_cancel(id)</code> / <code>_cancel_all(timeout)</code></td><td>Cancelamento cooperativo.</td></tr>
+<tr><td><code>frag_set_default_cut_mode</code>, <code>frag_set_public_prefix</code></td><td>Padrões do processo: modo de corte (<code>recode</code>) e prefixo das URLs (<code>/hls</code>).</td></tr>
+<tr><td><code>frag_context_create(root)</code> e as funções <code>_in</code></td><td>Outra biblioteca independente no mesmo processo (outra raiz, outros jobs). Sem contexto, vale o padrão.</td></tr>
+</table>
+<p>Estados da sessão: <code>idle</code>, <code>ready</code>, <code>running</code>, <code>done</code>, <code>cancelled</code>, <code>error</code>. A identidade do vídeo é um FNV-1a de 64 bits sobre metadados, duração e resolução (ou sobre o conteúdo, sem metadados): enviar o mesmo arquivo de novo reaproveita a sessão.</p>
+
+<h2 id="webrtc">5. WebRtc</h2>
+<p>Pilha WebRTC própria, em C, do lado do servidor: fala com o navegador sem biblioteca externa de WebRTC (a única dependência é a BoringSSL, para DTLS e TLS). O mesmo motor atende o <b>RTC direto</b>, um protocolo próprio para aplicações nativas, sem SDP nem ICE.</p>
+<h3 id="webrtc-niveis">Níveis</h3>
+<table>
+<tr><th>Nível</th><th>Pastas</th><th>Conteúdo</th></tr>
+<tr><td>0 base</td><td><code>base</code></td><td>Relógio monotônico, endereços, sockets, buffers, filas.</td></tr>
+<tr><td>1 cripto</td><td><code>crypto</code></td><td>BoringSSL: certificados, fingerprint, HMAC, AES-GCM.</td></tr>
+<tr><td>2 protocolos</td><td><code>rtp, sctp, sdp, stun</code></td><td>Formatos de pacote e de negociação.</td></tr>
+<tr><td>3 transporte e mídia</td><td><code>dtls, srtp, datachannel, turn, media</code></td><td>DTLS, SRTP, canais de dados (SCTP + DCEP), TURN; envio e recepção de mídia com NACK, PLI/FIR, FEC, TWCC, ritmo (pacer) e sincronia por SR.</td></tr>
+<tr><td>4 motor e ICE</td><td><code>engine, ice</code></td><td>Uma thread de rede espera todos os sockets num poll só; o trabalho de cada sessão roda no pool do xplatbase, uma tarefa por vez por sessão. ICE com STUN/TURN.</td></tr>
+<tr><td>5 sessões</td><td><code>connection, direct</code></td><td>Conexão WebRTC (o equivalente ao RTCPeerConnection) e a sessão do RTC direto.</td></tr>
+</table>
+<p><b>Modelo de threads:</b> a API pode ser chamada de qualquer thread; os callbacks rodam <b>só</b> dentro de <code>wrtc_engine_events</code>, na thread que a chamou. Nenhuma thread da biblioteca chama código da aplicação. Nada é alocado por pacote.</p>
+<h3 id="webrtc-conexao">Conexão WebRTC (<code>connection/wrtc_connection.h</code>)</h3>
+<pre><code>WrtcEngine* motor = wrtc_engine_create(NULL);
+conexao = wrtc_connection_create(motor, &amp;cfg);        // sockets e ICE (candidatos host já prontos)
+wrtc_connection_track(...); wrtc_connection_data(...); // o que entra na negociação
+// quem oferece:  wrtc_connection_offer -> sinalização -> wrtc_connection_remote_answer
+// quem responde: wrtc_connection_remote_offer -> wrtc_connection_answer
+// trickle: evento CANDIDATO; os do outro lado por wrtc_connection_remote_candidate
+// conectada: wrtc_connection_send_frame, wrtc_connection_channel ...
+wrtc_connection_close(conexao);</code></pre>
+<p>Um transporte só (BUNDLE, rtcp-mux). O servidor envia vídeo H.264 e áudio Opus; recebe H.264 e Opus do navegador; objetos e legendas (WebVTT) vão pelo DataChannel junto do quadro certo. Uso fora de ordem devolve <code>WRTC_ERROR_STATE</code> e não muda nada. Quando o navegador some sem fechar, a sessão é liberada quando o consentimento ICE expira (~30 s).</p>
+<h3 id="webrtc-direto">RTC direto (<code>direct/wrtc_direct.h</code>)</h3>
+<div class="svgbox">
+<svg viewBox="0 0 920 170" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,system-ui,sans-serif" font-size="13">
+<defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b949e"/></marker></defs>
+<rect x="20" y="30" width="230" height="110" rx="8" fill="#161b22" stroke="#a371f7"/><text x="135" y="56" fill="#e6edf3" text-anchor="middle" font-weight="600">Cliente nativo</text><text x="135" y="78" fill="#8b949e" text-anchor="middle">stream_client / direct_client</text><text x="135" y="98" fill="#8b949e" text-anchor="middle">recebe quadros codificados,</text><text x="135" y="116" fill="#8b949e" text-anchor="middle">objetos e resultado da IA</text>
+<rect x="670" y="30" width="230" height="110" rx="8" fill="#161b22" stroke="#3fb950"/><text x="785" y="56" fill="#e6edf3" text-anchor="middle" font-weight="600">Servidor</text><text x="785" y="78" fill="#8b949e" text-anchor="middle">wrtc_direct_server</text><text x="785" y="98" fill="#8b949e" text-anchor="middle">porta TCP (padrão 5440)</text><text x="785" y="116" fill="#8b949e" text-anchor="middle">+ uma porta UDP por sessão</text>
+<line x1="252" y1="60" x2="668" y2="60" stroke="#58a6ff" marker-end="url(#ar3)"/><line x1="668" y1="72" x2="252" y2="72" stroke="#58a6ff" marker-end="url(#ar3)"/>
+<text x="460" y="52" fill="#58a6ff" text-anchor="middle">canal de controle TCP (TLS 1.3 quando há certificado): abre, comandos, fim</text>
+<line x1="668" y1="110" x2="252" y2="110" stroke="#d29922" marker-end="url(#ar3)"/>
+<text x="460" y="102" fill="#d29922" text-anchor="middle">RTP/RTCP em UDP: vídeo, áudio, objetos (SSRC), retransmissão, FEC, TWCC</text>
+<text x="460" y="150" fill="#8b949e" text-anchor="middle">CONECTANDO → ATIVA ⇄ SEM_TRÁFEGO · queda do controle: o cliente religa sozinho (0,5 s a 8 s) · FECHADA · FALHOU</text>
+</svg>
+</div>
+<table>
+<tr><th>Função</th><th>Contrato</th></tr>
+<tr><td><code>wrtc_direct_server_create(motor, &amp;escuta, tls, &amp;cfg)</code></td><td>Servidor; cada sessão nova chega pelo callback. <code>wrtc_direct_server_fingerprint</code> dá o fingerprint (NULL sem TLS).</td></tr>
+<tr><td><code>wrtc_direct_connect(motor, &amp;servidor, &amp;cfg)</code></td><td>Cliente; <code>cfg.fingerprint_server</code> liga o TLS conferindo esse fingerprint (NULL = TCP simples).</td></tr>
+<tr><td><code>wrtc_direct_flows</code> / <code>_my_flow</code></td><td>Tabela de fluxos combinada na abertura.</td></tr>
+<tr><td><code>wrtc_direct_send_frame(d, fluxo, dados, n, avcc, captura_us)</code></td><td>Envia um quadro codificado com o instante de captura.</td></tr>
+<tr><td><code>wrtc_direct_send_object(d, fluxo, tipo, captura_us, dados, n)</code></td><td>Objeto preso a um quadro (caixas, metadados, IA).</td></tr>
+<tr><td><code>wrtc_direct_message(d, dados, n)</code></td><td>Comando que precisa chegar (pelo canal de controle), ex.: <code>open camera</code>.</td></tr>
+<tr><td><code>wrtc_direct_stats</code></td><td>Contadores por fluxo.</td></tr>
+<tr><td colspan="2">Padrões de <code>WrtcDirectConfig</code>: sem tráfego após 3 s (<code>no_traffic_ms</code>), fecha sem canal de controle após 120 s (<code>resume_ms</code>), objeto até 1 MB (<code>object_max</code>), FEC desligado (<code>fec</code>), todas as proteções e formatos aceitos (<code>modes</code>, <code>receive</code> = 0), taxas do controle de banda (<code>rate_*</code> = 0).</td></tr>
+</table>
+<h3 id="webrtc-cliente">Cliente nativo por URL (<code>direct/wrtc_stream_client.h</code>)</h3>
+<p>O mesmo contrato da página: a aplicação diz <b>qual</b> fonte, por URL, e o servidor decide <b>como</b> ela viaja. <code>stream_client_open</code> pede <code>POST /api/stream {"url","client":"native"}</code>, lê o plano (endereço do RTC direto, fingerprint, se precisa pedir a fonte), conecta e reconecta sozinho quando a sessão cai.</p>
+<table>
+<tr><th>URL</th><th>Fonte</th></tr>
+<tr><td><code>file:&lt;id&gt;</code></td><td>vídeo da biblioteca</td></tr>
+<tr><td><code>camera:</code> / <code>camera:&lt;dispositivo&gt;</code></td><td>câmera do servidor</td></tr>
+<tr><td><code>room:</code>, <code>browser:</code></td><td>não servem a cliente nativo: <code>open</code> falha com a mensagem do servidor</td></tr>
+</table>
+<p>Ferramentas prontas em <code>x64\Release\tools\</code>: <code>direct_server</code> (servidor mínimo de exemplo), <code>direct_client</code> (linha de comando: <code>--server 192.168.1.4:5440 --no-tls</code>; com a sessão aberta, <code>open &lt;id&gt;</code> e <code>open camera</code>) e <code>stream_play</code>.</p>
+
+<h2 id="exemplos">6. Exemplos de partida</h2>
+<h3>Preparar um arquivo em DASH VP9, sem servidor</h3>
+<pre><code>#include "frag_session.h"
+#include "frag_process.h"
+
+static void on_event(void* user, const FragRun* run, const GwEvent* ev)
+{
+    if (ev-&gt;Kind == GW_EV_PROGRESS) printf("%.0f%%\n", ev-&gt;Progress * 100);
+    if (ev-&gt;Kind == GW_EV_DONE)     printf("pronto: %s\n", run-&gt;Url);
+    if (ev-&gt;Kind == GW_EV_ERROR)    printf("erro: %s\n", ev-&gt;Message);
+}
+
+int main(void)
+{
+    platform_init();                          // xplatbase: memória e threads
+    frag_session_init("biblioteca");          // raiz das sessões (criada se faltar)
+    char id[64];
+    frag_session_create("meu video", id, sizeof id);
+    char src[512];
+    frag_session_source_path(id, src, sizeof src);
+    /* copie o MP4 para 'src' */
+    return frag_process_dash(id, 0 /* 0 = VP9, 1 = AV1 */, on_event, NULL);
+}</code></pre>
+<h3>Remux direto pelo núcleo (sem sessão)</h3>
+<pre><code>MediaSource* src = source_file_open("entrada.mp4");
+MediaProfile p = {0};
+p.Container = CONT_MP4_FILE;    // tudo o mais em 0: bypass, sem decode nem encode
+p.SegmentMs = 2000;
+GwControl ctl = {0};
+int r = gateway_run(src, &amp;p, "saida", NULL, &amp;ctl);
+src-&gt;Close(src);</code></pre>
+<h3>Codificar quadros com o encoder escolhido pela cascata</h3>
+<pre><code>MediaEncoderParams ep = {0};
+ep.Codec = MEDIA_CODEC_H264; ep.Width = 1280; ep.Height = 720; ep.Fps = 30;
+MediaEncoder* e = media_encoder_open(&amp;ep);
+printf("backend: %s (%s)\n", e-&gt;Backend, e-&gt;BackendDetail);
+e-&gt;SendFrame(e, &amp;frame);                         // I420
+MediaPacket pkt;
+while (e-&gt;ReceivePacket(e, &amp;pkt) == 1) { /* grava pkt.Data, pkt.Size */ }
+e-&gt;SendFrame(e, NULL);                           // fim: esvazia
+while (e-&gt;ReceivePacket(e, &amp;pkt) == 1) { }
+e-&gt;Close(e);</code></pre>
+<h3>Cliente nativo recebendo a câmera do servidor</h3>
+<pre><code>static void got_frame(void* user, const StreamClientFrame* f) { /* decodifique ou grave */ }
+
+StreamClientConfig c = {0};
+c.on_frame = got_frame;
+StreamClient* s = stream_client_open("http://127.0.0.1:1234", "camera:", &amp;c);
+if (!s) return 1;
+while (running) stream_client_poll(s, 50);      // os callbacks rodam aqui
+stream_client_close(s);</code></pre>
+
+<h2 id="config">7. Configuração e padrões</h2>
+<table>
+<tr><th>Item</th><th>Padrão</th><th>Onde muda</th></tr>
+<tr><td>Perfil de saída</td><td>MP4, H.264, AAC, até 1080p</td><td><code>media_profile_default()</code>, campos de <code>MediaProfile</code></td></tr>
+<tr><td>Bitrate</td><td>por tamanho e quadros por segundo (<a href="#gw-perfil">tabela</a>)</td><td><code>MediaProfile.BitrateBps</code></td></tr>
+<tr><td>Modo da câmera</td><td>o mais próximo de 1080p a 30 quadros/s (<a href="#gw-camera">regra</a>)</td><td><code>CameraParams</code></td></tr>
+<tr><td>Segmento DASH e MP4</td><td>2 s</td><td><code>MediaProfile.SegmentMs</code></td></tr>
+<tr><td>GOP do encoder</td><td>2 s (divide o segmento)</td><td><code>MediaEncoderParams.GopFrames</code></td></tr>
+<tr><td>Modo de arquivo cortado</td><td><code>recode</code></td><td><code>frag_set_default_cut_mode</code>, por sessão em <code>session.json</code></td></tr>
+<tr><td>Prefixo público das sessões</td><td><code>/hls</code></td><td><code>frag_set_public_prefix</code></td></tr>
+<tr><td>Aceleração</td><td>AUTO</td><td><code>MediaEncoderParams.Accel</code>; no servidor, <code>REALTIME_VIDEO_ACCELERATION=sw|hw</code></td></tr>
+<tr><td>Janela ao vivo HLS</td><td>6 segmentos de ~2 s, só vídeo, até 4 sessões</td><td>fixo</td></tr>
+<tr><td>Porta do RTC direto</td><td>5440 pelo primeiro uso; 0 desliga</td><td><code>RtvConfig.DirectPort</code>; <code>directPort</code> no JSON do servidor de exemplo</td></tr>
+<tr><td>Reconexão do cliente nativo</td><td>5 tentativas, 0,5 s a 8 s entre elas</td><td><code>StreamClientConfig.max_attempts</code></td></tr>
+</table>
+<table>
+<tr><th>Variável de ambiente</th><th>Efeito</th></tr>
+<tr><td><code>GW_PROFILE</code></td><td>Diagnóstico de tempo do gateway (não vazio e sem começar por 0).</td></tr>
+<tr><td><code>REALTIME_VIDEO_ACCELERATION=sw|hw</code></td><td>Encoder do ao vivo (lida pelo servidor de exemplo).</td></tr>
+<tr><td><code>REALTIME_VIDEO_LIBRARY</code></td><td>Pasta de vídeos do ao vivo (os testes usam uma própria).</td></tr>
+</table>
+<table>
+<tr><th>Opção de CMake</th><th>Efeito</th></tr>
+<tr><td><code>XPLATBASE_SHARED=ON</code></td><td>Um runtime do xplatbase compartilhado entre o executável e os módulos de codec (padrão OFF: cada módulo leva sua cópia).</td></tr>
+<tr><td><code>XPLATBASE_DIR</code>, <code>YASON_DIR</code></td><td>Usar outra cópia das bibliotecas de base.</td></tr>
+<tr><td><code>WRTC_SANITIZAR=ON</code>, <code>WRTC_TSAN=ON</code></td><td>ASan/UBSan ou TSan no WebRtc.</td></tr>
+</table>
+
+<h2 id="build">8. Build e testes</h2>
+<table>
+<tr><th>Alvo</th><th>Como</th></tr>
+<tr><td>Codecs (terceiros)</td><td><code>Core\codecs\build-codecs.bat Release</code> (ou Debug, ou ambas sem argumento). Reaproveita as .lib prontas; Rebuild do projeto do terceiro para recompilar de propósito.</td></tr>
+<tr><td>Codecs ARM64</td><td><code>cmake -S Core/codecs -B build/codecs-arm64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PWD/Core/codecs/cmake/toolchain-aarch64-linux.cmake</code> e <code>qemu-aarch64-static ... codecs_smoke</code></td></tr>
+<tr><td>Projeto inteiro para ARM64</td><td>Extraia os pacotes arm64 <code>libopenh264-7</code>, <code>libopenh264-dev</code>, <code>libde265-0</code> e <code>libde265-dev</code> numa pasta (<code>dpkg -x</code>) e use <code>cmake -S . -B build/linux-arm64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PWD/Core/codecs/cmake/toolchain-aarch64-linux.cmake -DARM64_LIBS=&lt;pasta&gt;</code>.</td></tr>
+<tr><td>WebRtc no Linux</td><td>CTest: <code>ctest --test-dir build/linux-x64 --output-on-failure</code> (77 = pulado por falta de recurso).</td></tr>
+<tr><td>Testes nativos (Windows)</td><td><code>vstest.console x64/Release/tests/unittests.dll</code></td></tr>
+<tr><td>Interop com o Chrome</td><td><code>Core/WebRtc/test</code> (página em <code>test/interop/index.html</code>, Chrome guiado pelo CDP).</td></tr>
+<tr><td>Benchmark de preparo</td><td><code>python test/prepbench/prepbench.py --repete 3 --formatos hls,dash-vp9</code>: tempo, razão sobre a duração, CPU, pico de memória e tamanho, sem HTTP.</td></tr>
+</table>
+<p>Os testes práticos de ponta a ponta (arquivo, câmera, RTC direto, salas, IA, recuperação, log, Linux) estão no documento do <a href="appserver.html#testes">appserver</a>.</p>
+
+<h2 id="licencas">9. Licenças</h2>
+<table>
+<tr><th>Componente</th><th>Licença</th><th>Observação</th></tr>
+<tr><td>Código do projeto</td><td>MIT modificada, com atribuição obrigatória</td><td><code>LICENSE</code></td></tr>
+<tr><td>OpenH264</td><td>BSD 2 cláusulas</td><td></td></tr>
+<tr><td>x265</td><td>GPL v2 ou posterior</td><td>Confinado ao módulo <code>codec_h265_plugin</code>: distribuir sem ele não distribui a obra combinada. Há licença comercial da MulticoreWare.</td></tr>
+<tr><td>libde265</td><td>LGPL v3 ou posterior</td><td></td></tr>
+<tr><td>libvpx, libyuv</td><td>BSD 3 cláusulas (+ aviso de patentes no libvpx)</td><td></td></tr>
+<tr><td>SVT-AV1</td><td>BSD 3-Clause Clear + AOM Patent License</td><td></td></tr>
+<tr><td>dav1d</td><td>BSD 2 cláusulas</td><td></td></tr>
+<tr><td>Opus</td><td>BSD 3 cláusulas</td><td></td></tr>
+<tr><td>FDK-AAC</td><td>Licença própria da Fraunhofer</td><td>O build leva <code>FDK-AAC-NOTICE.txt</code> junto do executável; não concede licença de patentes.</td></tr>
+<tr><td>BoringSSL</td><td>Licença do projeto (OpenSSL/ISC)</td><td><code>Core/WebRtc/third_party</code></td></tr>
+</table>
+
+<h2 id="pendencias">10. Pendências</h2>
+<table>
+<tr><th>#</th><th>Status</th><th>Pendência</th><th>Observação</th></tr>
+<tr><td>1</td><td><span class="s a">a fazer</span></td><td>Rodar no aparelho ARM64 físico: build completo, câmera e ao vivo.</td><td>Hoje só pelo qemu-user. Em 14/12 o projeto inteiro compilou, os unitários de codecs, módulos e padrões passaram e o servidor mínimo preparou um arquivo em H.264. Em 23/12 compilou de novo, já com o <code>appserver-media</code>, e 15 de 17 unitários do processo de mídia passaram; conferir no aparelho os dois que falham no emulador (<code>Supervisor.RestartOnCrash</code> e <code>Supervisor.LeavesRecord</code>). Câmera e ao vivo não rodaram em ARM64.</td></tr>
+<tr><td>2</td><td><span class="s c">adiado</span></td><td>Medir CPU e bateria no aparelho ARM.</td><td>Adiado por decisão até haver o aparelho.</td></tr>
+<tr><td>3</td><td><span class="s a">a fazer</span></td><td>Câmera do servidor no Linux (V4L2) com uma câmera real.</td><td>O WSL não tem câmera: lá os casos de câmera rodam com uma simulada, que não passa pelo V4L2. O decoder de MJPEG foi testado com um quadro fixo.</td></tr>
+<tr><td>4</td><td><span class="s b">bloqueado</span></td><td>Encode por hardware no Linux (VAAPI e NVENC).</td><td>Falta uma máquina Linux com GPU para validar. VAAPI atende Intel e AMD; NVENC, NVIDIA. O CMake não habilita: até lá, o Linux codifica só em software (com vetorização). O teste deve codificar e decodificar de volta em cada placa.</td></tr>
+<tr><td>5</td><td><span class="s c">adiado</span></td><td>GPU por shader/compute.</td><td>Nenhum codec do projeto faz isso. O degrau <code>ENC_TIER_GPU</code> fica na ordem de escolha e é pulado, até surgir uma biblioteca que valha a pena.</td></tr>
+<tr><td>6</td><td><span class="s a">a fazer</span></td><td>Fontes de rede (<code>rtsp://</code>, <code>http(s)://</code>).</td><td>Hoje respondidas como "unsupported".</td></tr>
+<tr><td>7</td><td><span class="s a">a fazer</span></td><td>Teste com rede ruim de verdade (perda, atraso, banda baixa), muitos espectadores e sessões de horas.</td><td>Os mecanismos (NACK, FEC, TWCC) têm testes de unidade; falta a medida de ponta a ponta.</td></tr>
+<tr><td>8</td><td><span class="s b">falhou</span></td><td>Teste <code>Interop.RealtimeAudio86</code> (sincronia de áudio ao vivo).</td><td>Falha em 6 de 32 medidas, igual antes e depois da refatoração (30/11): não é regressão, mas o critério não passa.</td></tr>
+<tr><td>9</td><td><span class="s a">a fazer</span></td><td>Repetibilidade exata do áudio HLS com encoder de hardware.</td><td>A fronteira entre segmentos pode variar com a latência do encoder assíncrono.</td></tr>
+<tr><td>10</td><td><span class="s a">a fazer</span></td><td>Usar <code>FragContext</code> por instância no servidor.</td><td>O fragmenter já tem contexto; o appserver ainda usa o padrão (uma biblioteca por processo).</td></tr>
+<tr><td>11</td><td><span class="s a">a fazer</span></td><td>Duas corridas apontadas pelo TSan em <code>memop_get_stats</code>.</td><td>No xplatbase; corrigir no repositório de origem. Estimativa (16/12): 30 a 60 min (contadores atômicos e uma rodada do TSan no Linux), mais o commit no xplatbase e o novo ponteiro do submódulo aqui, que dependem de você.</td></tr>
+<tr><td>12</td><td><span class="s a">a fazer</span></td><td>Ressalvas da auditoria do WebRtc (14 etapas aprovadas com ressalvas, 1 reprovada).</td><td>Rodada 1 de 03/11; as rodadas seguintes não foram feitas.</td></tr>
+<tr><td>13</td><td><span class="s a">a fazer</span></td><td>Câmera física diferente (USB) e máquina sem placa NVIDIA.</td><td>Os testes rodaram numa máquina só, sem vídeo integrado: a preferência da GPU dedicada sobre a integrada foi testada com adaptadores simulados.</td></tr>
+<tr><td>14</td><td><span class="s a">a fazer</span></td><td>Repasse do H.264 da câmera sem recodificar, com uma câmera H.264 real.</td><td>Testado com a câmera simulada. A volta à recodificação por falta de quadro-chave ou de banda está no código, mas só a volta por IA foi exercitada.</td></tr>
+<tr><td>15</td><td><span class="s a">a fazer</span></td><td>Compilar os exemplos antigos deste documento.</td><td>Só os exemplos novos foram compilados, em 14/12.</td></tr>
+<tr><td>16</td><td><span class="s a">a fazer</span></td><td>Ler VP9 e AV1 dentro de MP4.</td><td>Visto em 24/12: <code>source_mp4_open</code> só abre H.264 e H.265. Como fonte, VP9 e AV1 entram por WebM.</td></tr>
+</table>
+</main>
+</div>
+</body>
+</html>

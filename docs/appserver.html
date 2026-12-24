@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>appserver</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--tx:#e6edf3;--mut:#8b949e;--ok:#3fb950;--err:#f85149;--warn:#d29922;--acc:#58a6ff;--pur:#a371f7}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}
+nav{position:sticky;top:0;height:100vh;overflow:auto;background:var(--card);border-right:1px solid var(--line);padding:18px 14px}
+nav h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:0 0 10px}
+nav a{display:block;color:var(--tx);text-decoration:none;padding:3px 8px;border-radius:6px;font-size:14px}
+nav a.sub{padding-left:22px;color:var(--mut);font-size:13px}
+nav a:hover{background:#1f2630;color:var(--acc)}
+main{padding:28px 40px 80px;max-width:1100px}
+h1{font-size:28px;margin:0 0 4px}
+h2{font-size:22px;margin:42px 0 10px;padding-top:10px;border-top:1px solid var(--line)}
+h3{font-size:17px;margin:26px 0 8px;color:var(--acc)}
+p.lead{color:var(--mut);margin-top:0}
+a{color:var(--acc)}
+code{font:13px/1.4 Consolas,"Cascadia Mono",monospace;background:#1f2630;padding:1px 5px;border-radius:4px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;overflow:auto;font:13px/1.5 Consolas,"Cascadia Mono",monospace}
+pre code{background:none;padding:0}
+table{width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:14px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{background:var(--card);color:var(--mut);font-weight:600}
+tr:nth-child(even) td{background:#11161d}
+.note{border-left:3px solid var(--acc);background:var(--card);padding:10px 14px;border-radius:0 8px 8px 0;margin:12px 0}
+.warn{border-left-color:var(--warn)}
+.s{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap}
+.s.a{background:#3d2e05;color:var(--warn)} .s.b{background:#3a1414;color:var(--err)} .s.c{background:#2a1f45;color:var(--pur)} .s.d{background:#12301a;color:var(--ok)}
+svg{display:block;max-width:100%;margin:14px 0}
+.svgbox{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}nav{position:static;height:auto}}
+.lib{border:1px solid var(--line);border-radius:10px;padding:4px 22px 10px;margin-top:42px;background:#0f141b}
+.lib h2{border-top:none;color:var(--mut)}
+.lib h3{color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+<h2>Índice</h2>
+<a href="#visao">1. Visão geral</a>
+<a href="#inicio">2. Início rápido</a>
+<a href="#app">3. Módulos do appserver</a>
+<a class="sub" href="#app-start">Primeiro uso (start)</a>
+<a class="sub" href="#app-stream">Stream por URL</a>
+<a class="sub" href="#app-media">Mídia e biblioteca</a>
+<a class="sub" href="#app-processos">Processo de mídia</a>
+<a class="sub" href="#app-rtv">Vídeo em tempo real</a>
+<a class="sub" href="#app-users">Usuários</a>
+<a class="sub" href="#app-ai">IA</a>
+<a class="sub" href="#app-player">StreamPlayer (página)</a>
+<a href="#montar">4. Montar um servidor</a>
+<a href="#exemplo">5. Servidor de exemplo</a>
+<a href="#env">6. Variáveis de ambiente</a>
+<a href="#testes">7. Build e testes</a>
+<a href="#pendencias">8. Pendências</a>
+<a href="#http">Anexo: HttpServer (biblioteca)</a>
+<a class="sub" href="#http-recursos">Recursos</a>
+<a class="sub" href="#http-config">Configuração e padrões</a>
+<a class="sub" href="#http-api">API pública</a>
+<a class="sub" href="#http-threads">Threads e filas</a>
+<a class="sub" href="#http-contrato">Contrato HTTP</a>
+<a class="sub" href="#http-saude">Saúde e log</a>
+<a class="sub" href="#http-direto">Usar a biblioteca direto</a>
+</nav>
+<main>
+<h1>appserver</h1>
+<p class="lead">O servidor de vídeo do projeto: biblioteca de vídeos, preparo, câmera, WebRTC, salas, RTC direto para clientes nativos, usuários e IA, em módulos que quem hospeda liga com uma chamada. Documento de referência, 23/12/2026. Ele roda sobre o HttpServer, a biblioteca HTTP descrita no <a href="#http">anexo</a>; codecs, mídia e WebRTC estão em <a href="mediagateway.html">mediagateway.html</a>.</p>
+<h2 id="visao">1. Visão geral</h2>
+<p>O <b>appserver</b> é a aplicação: um conjunto de módulos em C (<code>Core/appserver</code>) que transformam um servidor HTTP num servidor de vídeo. Quem hospeda escolhe os módulos, preenche as configurações e cria o servidor; um <code>appstart_attach</code> liga tudo com os padrões. O cliente diz <b>qual</b> fonte quer (arquivo, câmera, câmera do navegador, sala); o servidor decide <b>como</b> ela viaja (DASH, WebRTC, RTC direto) e responde sempre com o estado, a configuração que ficou valendo e o próximo passo.</p>
+<table>
+<tr><th>O appserver entrega</th><th>Como</th></tr>
+<tr><td>Vídeo gravado</td><td>Upload, preparo em DASH/HLS/MP4 com progresso, biblioteca persistente, reaproveitamento do mesmo arquivo.</td></tr>
+<tr><td>Câmera ao vivo</td><td>Câmera do servidor ao navegador por WebRTC; câmera do navegador ao servidor, com gravação opcional; HLS ao vivo em memória.</td></tr>
+<tr><td>Salas</td><td>Vários navegadores, sala de espera, admissão e moderação; o servidor encaminha sem recodificar.</td></tr>
+<tr><td>Cliente nativo</td><td>RTC direto: quadros codificados com o instante de captura, objetos e resultados de IA, reconexão sozinha.</td></tr>
+<tr><td>IA</td><td>Quadros decodificados para um modelo (em C ou por rota local) e o resultado entregue junto do vídeo.</td></tr>
+<tr><td>Usuários</td><td>Administrador local, usuários da rede, acesso público opcional.</td></tr>
+<tr><td>Operação</td><td>Recuperação sozinha (câmera, encoder, conexão e <a href="#app-processos">processo de mídia</a>), log único com balanço de memória por sessão, parada limpa.</td></tr>
+</table>
+<div class="svgbox">
+<svg viewBox="0 0 920 330" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,system-ui,sans-serif" font-size="13">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b949e"/></marker></defs>
+<rect x="20" y="14" width="420" height="56" rx="8" fill="#1f2630" stroke="#58a6ff"/><text x="230" y="38" fill="#e6edf3" text-anchor="middle" font-weight="600">Navegador</text><text x="230" y="56" fill="#8b949e" text-anchor="middle">página + StreamPlayer (DASH, WebRTC, salas)</text>
+<rect x="480" y="14" width="420" height="56" rx="8" fill="#1f2630" stroke="#a371f7"/><text x="690" y="38" fill="#e6edf3" text-anchor="middle" font-weight="600">Aplicação nativa · IA em Python</text><text x="690" y="56" fill="#8b949e" text-anchor="middle">stream_client (RTC direto) · /api/ai</text>
+<rect x="20" y="96" width="880" height="122" rx="8" fill="#161b22" stroke="#3fb950"/>
+<text x="460" y="116" fill="#3fb950" text-anchor="middle" font-weight="600">appserver (Core/appserver) — módulos ligados por rotas</text>
+<g font-size="12">
+<rect x="34" y="128" width="130" height="78" rx="6" fill="#0d1117" stroke="#30363d"/><text x="99" y="148" fill="#e6edf3" text-anchor="middle">start</text><text x="99" y="166" fill="#8b949e" text-anchor="middle">/api/start</text><text x="99" y="182" fill="#8b949e" text-anchor="middle">um attach liga tudo</text>
+<rect x="176" y="128" width="130" height="78" rx="6" fill="#0d1117" stroke="#30363d"/><text x="241" y="148" fill="#e6edf3" text-anchor="middle">stream</text><text x="241" y="166" fill="#8b949e" text-anchor="middle">/api/stream</text><text x="241" y="182" fill="#8b949e" text-anchor="middle">decide o protocolo</text>
+<rect x="318" y="128" width="130" height="78" rx="6" fill="#0d1117" stroke="#30363d"/><text x="383" y="148" fill="#e6edf3" text-anchor="middle">media</text><text x="383" y="166" fill="#8b949e" text-anchor="middle">/api/video, session,</text><text x="383" y="182" fill="#8b949e" text-anchor="middle">media, live</text>
+<rect x="460" y="128" width="140" height="78" rx="6" fill="#0d1117" stroke="#30363d"/><text x="530" y="148" fill="#e6edf3" text-anchor="middle">realtime_video</text><text x="530" y="166" fill="#8b949e" text-anchor="middle">/api/realtime, rooms,</text><text x="530" y="182" fill="#8b949e" text-anchor="middle">direct</text>
+<rect x="612" y="128" width="130" height="78" rx="6" fill="#0d1117" stroke="#30363d"/><text x="677" y="148" fill="#e6edf3" text-anchor="middle">users</text><text x="677" y="166" fill="#8b949e" text-anchor="middle">/api/auth</text><text x="677" y="182" fill="#8b949e" text-anchor="middle">guarda das rotas</text>
+<rect x="754" y="128" width="130" height="78" rx="6" fill="#0d1117" stroke="#30363d"/><text x="819" y="148" fill="#e6edf3" text-anchor="middle">ai</text><text x="819" y="166" fill="#8b949e" text-anchor="middle">/api/ai</text><text x="819" y="182" fill="#8b949e" text-anchor="middle">quadros e resultados</text>
+</g>
+<rect x="20" y="244" width="430" height="70" rx="8" fill="#161b22" stroke="#d29922"/><text x="235" y="268" fill="#d29922" text-anchor="middle" font-weight="600">HttpServer (Core/HttpServer)</text><text x="235" y="288" fill="#8b949e" text-anchor="middle">biblioteca HTTP (anexo deste documento)</text><text x="235" y="304" fill="#8b949e" text-anchor="middle">rotas, SSE, jobs, estáticos, log</text>
+<rect x="470" y="244" width="430" height="70" rx="8" fill="#161b22" stroke="#8b949e"/><text x="685" y="268" fill="#e6edf3" text-anchor="middle" font-weight="600">MediaGateway · WebRtc · codecs</text><text x="685" y="288" fill="#8b949e" text-anchor="middle">mídia e transporte em tempo real</text><text x="685" y="304" fill="#8b949e" text-anchor="middle">(ver mediagateway.html)</text>
+<line x1="230" y1="70" x2="230" y2="94" stroke="#8b949e" marker-end="url(#ar)"/><line x1="690" y1="70" x2="690" y2="94" stroke="#8b949e" marker-end="url(#ar)"/>
+<line x1="235" y1="218" x2="235" y2="242" stroke="#8b949e" marker-end="url(#ar)"/><line x1="685" y1="218" x2="685" y2="242" stroke="#8b949e" marker-end="url(#ar)"/>
+</svg>
+</div>
+
+<h2 id="inicio">2. Início rápido</h2>
+<p>O menor servidor, com tudo no padrão:</p>
+<pre><code>#include "appserver_start.h"
+#include "xplatbase.h"
+
+platform_init();
+AppServerInfo* server = appstart_server_create(NULL, NULL);   // http://&lt;máquina&gt;:8080
+/* ... */
+appstart_server_stop(server, 30000);</code></pre>
+<p>Já sobe com login, preparo e stream de arquivo, câmera do servidor, salas e RTC direto, sem escrever nenhuma rota. O programa completo é <code>test/minimal_server/minimal_server.c</code>; ajuste fino e controllers próprios estão em <a href="#montar">Montar um servidor</a>.</p>
+<p>Para ver tudo numa página pronta, use o servidor de exemplo.</p>
+<p>Compile (detalhes em <a href="#testes">Build e testes</a>) e rode o servidor de exemplo:</p>
+<pre><code>Core\codecs\build-codecs.bat Release
+msbuild appserver.sln /t:Build /p:Configuration=Release /p:Platform=x64 /m
+.\x64\Release\appservertester.exe</code></pre>
+<p>Linux: <code>cmake -S . -B build/linux-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release</code>, <code>cmake --build build/linux-x64</code> e <code>./build/linux-x64/appservertester</code> (os <code>libcodec_*.so</code> ficam na mesma pasta).</p>
+<p>Abra <code>http://127.0.0.1:1234/</code>. Em <b>Try a video</b> estão as quatro ações:</p>
+<table>
+<tr><th>Ação</th><th>O que acontece</th></tr>
+<tr><td><b>Open file</b></td><td>Envia um MP4; o servidor prepara em H.264 (DASH e HLS sobre os mesmos segmentos) com progresso e toca na página. Um vídeo que já estava pronto em VP9 toca como está. A página ganha <code>?session=&lt;id&gt;</code>; enviar o mesmo arquivo de novo reaproveita o preparo.</td></tr>
+<tr><td><b>Use camera</b></td><td><i>Server camera</i>: a câmera do servidor vai ao navegador por WebRTC, com a resolução e o FPS que de fato abriram. <i>This browser's camera</i>: o navegador envia a câmera ao servidor; com <i>Record</i>, a gravação aparece na biblioteca.</td></tr>
+<tr><td><b>Connect RTC client</b></td><td>Mostra o endereço, a segurança (TLS e fingerprint ou TCP simples) e o comando pronto, ex.: <code>direct_client --server 192.168.1.4:5440 --no-tls</code>. Escolha a fonte (vídeo da biblioteca ou câmera do servidor).</td></tr>
+<tr><td><b>Create room</b></td><td>Cria uma sala (opcional: sala de espera), dá o link do espectador com o endereço da rede e publica a câmera. Quem abre o link vê "aguardando" até a transmissão começar.</td></tr>
+</table>
+<p>O player completo e as opções finas (formato, codec, resolução, FPS, bitrate, modo de corte, HLS/DASH/MP4) ficam em <b>Advanced options</b>.</p>
+<table>
+<tr><th>Situação</th><th>Resposta do servidor e o que fazer</th></tr>
+<tr><td>Arquivo que não é MP4 ou está corrompido</td><td><code>invalid</code>: escolha outro arquivo.</td></tr>
+<tr><td>Servidor sem câmera</td><td><code>no-camera</code> / <code>not-found</code>: conecte uma câmera ou use a do navegador.</td></tr>
+<tr><td>RTC direto desligado</td><td><code>inactive</code>: defina <code>directPort</code> e reinicie.</td></tr>
+<tr><td>Biblioteca vazia no RTC direto</td><td><code>no-source</code>: abra um arquivo ou escolha a câmera.</td></tr>
+<tr><td>Limite de salas</td><td><code>full</code>: encerre uma sala.</td></tr>
+<tr><td>Outra máquina não abre a página</td><td>Libere a porta HTTP (1234) e as portas UDP do WebRTC no firewall.</td></tr>
+</table>
+
+<h2 id="app">3. Módulos do appserver</h2>
+<p>Cada módulo tem <code>xxx_config_default</code>, <code>xxx_attach(bind, &amp;cfg)</code> antes de <code>appserver_create</code>, e <code>xxx_detach</code> no fim. Nenhum módulo lê variáveis de ambiente: a configuração vem só de quem hospeda.</p>
+<h3 id="app-start">Primeiro uso — <code>appserver_start.h</code></h3>
+<p><code>appstart_server_create(&amp;cfg, bind)</code> cria o servidor inteiro: pastas, usuários com a guarda de acesso, mídia, tempo real, stream por URL, IA e as rotas <code>/api/start</code>. <code>appstart_server_stop</code> desfaz tudo. Um por processo.</p>
+<p>Quem cria o próprio <code>appserver_create</code> usa <code>appstart_attach</code>, que liga só as rotas. Ele devolve 1 (ok), 2 (modo de corte desconhecido; vale <code>recode</code>) ou 0 (biblioteca não iniciada).</p>
+<table>
+<tr><th>AppStartConfig</th><th>Padrão</th></tr>
+<tr><td><code>Media</code> (AppMediaConfig)</td><td>os de <code>appmedia_config_default</code>; <code>LibraryPath</code> vazio = <code>&lt;web&gt;/hls</code> (no <code>appstart_attach</code>, obrigatório)</td></tr>
+<tr><td><code>Realtime</code> (RtvConfig)</td><td>os de <code>rtv_config_default</code>; <code>LibraryPath</code> vazio = o da mídia; RTC direto na porta 5440</td></tr>
+<tr><td><code>EnableUsers</code>, <code>Users</code> (AppUsersConfig)</td><td>só no <code>appstart_server_create</code>: ligado; arquivo <code>appserver-users.json</code> ao lado do executável; acesso público. Para exigir login: <code>cfg.Users.PublicAccess = 0</code></td></tr>
+<tr><td><code>Server</code> (AppServerConfig)</td><td>só no <code>appstart_server_create</code>: porta 8080, prefixo <code>api</code>; <code>WebContentPath</code> vazio = pasta <code>web</code> ao lado do executável, criada se faltar</td></tr>
+</table>
+<table>
+<tr><th>Rota</th><th>Uso</th></tr>
+<tr><td><code>POST /api/start/file</code></td><td>Corpo = o arquivo, cabeçalho <code>X-File-Name</code>. Abre ou reaproveita a sessão do vídeo e começa o preparo em H.264.</td></tr>
+<tr><td><code>GET /api/start/state/&lt;id&gt;</code></td><td>Estado; só lê, nunca começa trabalho.</td></tr>
+<tr><td><code>POST /api/start/prepare/&lt;id&gt;</code></td><td>Prepara (ou tenta de novo).</td></tr>
+<tr><td><code>POST /api/start/camera {device?}</code></td><td>Câmeras do servidor e o pedido de sessão WebRTC pronto.</td></tr>
+<tr><td><code>GET|POST /api/start/direct {source, video?, device?}</code></td><td>Como conectar o cliente nativo; fonte das próximas sessões.</td></tr>
+<tr><td><code>POST /api/start/room {name, lobby}</code>, <code>GET /api/start/room/&lt;id&gt;[/&lt;participante&gt;]</code>, <code>POST /api/start/room/&lt;id&gt;/admit|reject|end</code></td><td>Sala: criar, estado do espectador, ações do organizador (com o token).</td></tr>
+</table>
+<p>Toda resposta traz <code>state</code>, <code>message</code> e <code>next</code> (a próxima ação), mais a configuração efetiva.</p>
+<h3 id="app-stream">Stream por URL — <code>appserver_stream.h</code></h3>
+<table>
+<tr><th>Fonte (URL)</th><th>Navegador</th><th>Nativo</th></tr>
+<tr><td><code>file:&lt;id&gt;</code> ou <code>file:&lt;caminho&gt;</code> (texto sem esquema = <code>file:</code>)</td><td>DASH; com <code>latency:"low"</code>, WebRTC do arquivo</td><td>RTC direto</td></tr>
+<tr><td><code>camera:</code> / <code>camera:&lt;dispositivo&gt;</code></td><td>WebRTC</td><td>RTC direto</td></tr>
+<tr><td><code>browser:</code></td><td>WebRTC, o navegador envia (com <code>record</code>, grava)</td><td>não se aplica</td></tr>
+<tr><td><code>room:&lt;id&gt;</code></td><td>assinatura da sala por WebRTC</td><td>não se aplica</td></tr>
+<tr><td><code>rtsp://</code>, <code>http(s)://</code></td><td colspan="2">respondido <code>unsupported</code> (ponto de extensão)</td></tr>
+</table>
+<p>HTTP: <code>POST /api/stream {"url","client":"browser|native","latency":"any|low","record":false}</code>, <code>GET /api/stream[/&lt;id&gt;]</code>, <code>POST /api/stream/&lt;id&gt;/close</code>. Opcionais, para fontes ao vivo: <code>width</code>, <code>height</code>, <code>fps</code> e <code>bitrate</code> (bits por segundo), sempre dentro do limite do servidor (<code>RtvConfig.Video</code>). Em C: <code>appstream_open</code>, <code>appstream_state</code>, <code>appstream_close</code>, <code>appstream_free</code>. A resposta (o plano) diz o protocolo escolhido e por quê, os valores efetivos, o estado, a próxima ação e como o cliente se conecta.</p>
+<h3 id="app-media">Mídia e biblioteca — <code>appserver_media.h</code></h3>
+<table>
+<tr><th>AppMediaConfig</th><th>Padrão</th><th>Significado</th></tr>
+<tr><td><code>LibraryPath</code></td><td>obrigatório</td><td>Raiz das sessões (uma subpasta por vídeo).</td></tr>
+<tr><td><code>PublicPrefix</code></td><td><code>"/hls"</code></td><td>Como a raiz aparece nas URLs.</td></tr>
+<tr><td><code>DefaultCutMode</code></td><td><code>recode</code></td><td><code>recode</code>, <code>smart</code> ou <code>copy</code> (ver MediaGateway).</td></tr>
+<tr><td><code>LeakScan</code></td><td>0</td><td>Varredura de vazamento ao fim de cada sessão. Só olha o servidor; para o preparo, use com <code>MediaProcess</code> 0.</td></tr>
+<tr><td><code>MinFreeMB</code></td><td>1024</td><td>Espaço livre mínimo no disco da biblioteca. Abaixo dele, upload, cópia, preparo e gravação novos são recusados com 507, estado <code>no-space</code> e próximo passo <code>free-space</code>; abaixo da metade, as gravações em curso fecham com o que já gravaram e a sessão continua. 0 desliga.</td></tr>
+<tr><td><code>LibraryMaxMB</code></td><td>0 (sem limite)</td><td>Tamanho máximo da biblioteca. Acima dele, saem as pastas usadas há mais tempo, uma por vez, até caber; nunca uma em preparo, em gravação, tocada como fonte ou escrita no último minuto. Cada exclusão vai para o log.</td></tr>
+<tr><td><code>MediaProcess</code>, <code>MediaProcessPath</code></td><td>1, ao lado do executável</td><td>Processo de mídia separado (<code>appserver-media</code>). <b>Distribua o executável junto com o seu.</b> 0 = tudo no servidor. Ver <a href="#app-processos">Processo de mídia</a>.</td></tr>
+<tr><td><code>MediaHeartbeatMs</code>, <code>MediaStallMs</code></td><td>1000, 5000</td><td>Intervalo entre as perguntas ao processo de mídia, e quanto tempo sem resposta conta como travamento.</td></tr>
+<tr><td><code>SessionStallMs</code></td><td>3000</td><td>Uma sessão cuja fonte não dá sinal por esse tempo é reaberta sozinha, sem mexer nas outras.</td></tr>
+<tr><td><code>PrepareCrashLimit</code></td><td>2</td><td>Quantas quedas do processo encerram em erro o arquivo que estava sendo preparado, em vez de tentar de novo.</td></tr>
+</table>
+<table>
+<tr><th>Rota</th><th>Uso</th></tr>
+<tr><td><code>POST /api/video/prepare</code></td><td>Upload bruto (<code>X-Hls-Folder</code>, <code>X-File-Name</code>) e plano JSON da fonte.</td></tr>
+<tr><td><code>GET /api/video/prepare-stream/&lt;id&gt;</code></td><td>Preparo HLS com progresso por SSE.</td></tr>
+<tr><td><code>GET /api/video/prepare-dash/&lt;id&gt;[/vp9|av1]</code></td><td>Preparo DASH com progresso.</td></tr>
+<tr><td><code>GET /api/video/convert/&lt;id&gt;/&lt;h264|h265|vp9|av1&gt;</code></td><td>Arquivo único MP4.</td></tr>
+<tr><td><code>/api/session/create|list|get/&lt;id&gt;|config/&lt;id&gt;|cancel/&lt;id&gt;|delete/&lt;id&gt;</code></td><td>Sessões da biblioteca.</td></tr>
+<tr><td><code>/api/media/devices[/&lt;id&gt;]</code></td><td>Câmeras, encoders e decoders da máquina. Responde em até 15 s mesmo com um driver travado: <code>captureAvailable</code> falso e o motivo em <code>captureError</code>.</td></tr>
+<tr><td><code>GET /api/media/disk</code></td><td>Disco da biblioteca: <code>state</code> (<code>ok</code>, <code>low</code>, <code>critical</code>), espaço livre e total, mínimo, tamanho e limite da biblioteca, pastas apagadas pelo limite. O espaço livre é medido a cada 5 s; o tamanho, a cada 5 min e ao fim de cada preparo ou gravação.</td></tr>
+<tr><td><code>/api/live/start|stop|status/&lt;id&gt;</code>, <code>/api/live/media/&lt;id&gt;/live.m3u8</code></td><td>HLS ao vivo da câmera, em memória.</td></tr>
+<tr><td><code>/hls/&lt;id&gt;/...</code></td><td>Arquivos preparados (estáticos).</td></tr>
+</table>
+<p><code>appmedia_detach(timeout_ms)</code> para o ao vivo, cancela os preparos e espera; devolve quantos não saíram a tempo.</p>
+<h3 id="app-processos">Processo de mídia (<code>appserver-media</code>)</h3>
+<p>O servidor trabalha em dois processos. O principal segura as conexões e as sessões; o outro abre câmeras e arquivos e roda os codecs. Um erro num codec ou num driver derruba só o segundo, e o servidor o inicia de novo e retoma o trabalho.</p>
+<div class="svgbox">
+<svg viewBox="0 0 920 210" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,system-ui,sans-serif" font-size="13">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#8b949e"/></marker></defs>
+<rect x="20" y="14" width="350" height="180" rx="8" fill="#161b22" stroke="#3fb950"/><text x="195" y="38" fill="#3fb950" text-anchor="middle" font-weight="600">servidor (o seu executável)</text>
+<g fill="#e6edf3" text-anchor="middle"><text x="195" y="66">HTTP, login, páginas, biblioteca</text><text x="195" y="88">sessões WebRTC, RTC direto e salas</text><text x="195" y="110">estado do preparo, lista do HLS ao vivo</text></g>
+<text x="195" y="144" fill="#8b949e" text-anchor="middle">media_link: pedidos à mídia</text><text x="195" y="164" fill="#8b949e" text-anchor="middle">media_supervisor: vigia e reinicia</text><text x="195" y="184" fill="#8b949e" text-anchor="middle">incidents/: registro das falhas</text>
+<rect x="550" y="14" width="350" height="180" rx="8" fill="#161b22" stroke="#d29922"/><text x="725" y="38" fill="#d29922" text-anchor="middle" font-weight="600">appserver-media</text>
+<g fill="#e6edf3" text-anchor="middle"><text x="725" y="66">câmeras, leitura de MP4</text><text x="725" y="88">decode, escala, encode, áudio</text><text x="725" y="110">preparo DASH/HLS/MP4, gravação</text></g>
+<text x="725" y="144" fill="#8b949e" text-anchor="middle">não conhece HTTP nem conexões</text><text x="725" y="164" fill="#8b949e" text-anchor="middle">sai junto com o servidor</text>
+<line x1="374" y1="84" x2="546" y2="84" stroke="#8b949e" marker-start="url(#ar2)" marker-end="url(#ar2)"/><text x="460" y="74" fill="#e6edf3" text-anchor="middle">pipe</text><text x="460" y="104" fill="#8b949e" text-anchor="middle" font-size="12">ordens, quadros,</text><text x="460" y="120" fill="#8b949e" text-anchor="middle" font-size="12">estado, log, vida</text>
+</svg>
+</div>
+<table>
+<tr><th>Quando ele cai ou trava</th><th>O que acontece</th></tr>
+<tr><td>Vídeo em tempo real e RTC direto</td><td>A conexão continua. A imagem para e volta em segundos, começando por um quadro-chave. O estado traz <code>media</code> (<code>ok</code> ou <code>recovering</code>) e <code>mediaRecoveries</code>.</td></tr>
+<tr><td>Uma sessão travada sozinha</td><td>Só ela é reaberta (<code>SessionStallMs</code>). Se nem isso responder em 2 s, o processo é reiniciado.</td></tr>
+<tr><td>Gravação da câmera do navegador</td><td>O que foi gravado é publicado, e a gravação continua em <code>&lt;nome&gt;-parte-0002</code> (ou na próxima parte da mesma pasta, quando se pede <code>part</code>). O estado traz <code>interruptions</code>, <code>framesLost</code> e <code>files</code>. Uma mudança de resolução também continua em outra <code>-parte-000N</code>, com ou sem queda, e sem perder quadro. Para ter um arquivo só, a sua página deve pedir <code>degradationPreference: 'maintain-resolution'</code>, como faz o StreamPlayer.</td></tr>
+<tr><td>Preparo de arquivo</td><td>Recomeça sozinho. Depois de <code>PrepareCrashLimit</code> quedas, termina em erro com o motivo.</td></tr>
+<tr><td>HLS ao vivo</td><td>A mesma lista continua, com uma descontinuidade. O estado traz <code>notice</code> enquanto recomeça.</td></tr>
+<tr><td>Salas, login, páginas</td><td>Não dependem dele: as salas só encaminham pacotes.</td></tr>
+</table>
+<p><b>Tempo de volta.</b> A primeira falha volta em cerca de 2 s; um travamento soma o prazo de detecção (<code>MediaStallMs</code>). Em falhas seguidas, a espera antes de cada reinício cresce de 0,5 s a 30 s, e volta ao começo depois de 5 min sem falha.</p>
+<p><b>Um processo só.</b> <code>MediaProcess = 0</code> roda o mesmo código dentro do servidor, útil para depurar ou para a varredura de vazamento, que só enxerga o servidor. Sem o executável ao lado, o servidor avisa no log e trabalha assim.</p>
+<h4 id="app-codecs">Acrescentar e remover codecs com o servidor no ar</h4>
+<p><b>Padrão:</b> H.264, AAC e Opus são carregados ao iniciar, sem ninguém pedir, e de novo se o processo de mídia reiniciar (menos o que tiver sido removido). Se algum arquivo faltar, o servidor inicia do mesmo jeito e registra no log: aviso para o H.264, informação para o áudio. Os outros codecs entram no primeiro pedido.</p>
+<p><b>Acrescentar:</b> copie os arquivos do módulo para a pasta do executável. O próximo pedido que precisar dele o carrega, sem comando e sem reiniciar. Enquanto o arquivo não existir, o pedido termina em erro dizendo que o codec não está instalado.</p>
+<p><b>Remover:</b> só por pedido. Com o codec em uso, a remoção é recusada e a resposta diz quem o usa. Com <code>force=1</code>, novas aberturas são bloqueadas, as sessões que o usam são encerradas com o motivo, e o módulo é descarregado; aí os arquivos podem ser trocados ou apagados. Se uma sessão não fechar em 10 s, só o processo de mídia é reiniciado, e as sessões dos outros codecs voltam sozinhas. Um codec removido fica de fora até ser carregado de novo pela rota ou até o servidor reiniciar.</p>
+<table>
+<tr><th>Rota (mesma regra de acesso de <code>/api/health</code>)</th><th>O que faz</th></tr>
+<tr><td><code>GET /api/media/codecs</code></td><td>Módulos da pasta, estado (<code>available</code>, <code>loaded</code>, <code>removed</code>, ou <code>failed</code> com o motivo) e sessões que usam cada um.</td></tr>
+<tr><td><code>POST /api/media/codecs/load[?name=h265]</code></td><td>Carrega um módulo, ou todos; também traz de volta o que foi removido.</td></tr>
+<tr><td><code>POST /api/media/codecs/unload?name=h265[&amp;force=1]</code></td><td>Remove. 409 = em uso; 404 = não existe; 503 = o processo de mídia não respondeu.</td></tr>
+</table>
+<p>O codec da placa de vídeo faz parte do programa e não é um módulo: sem o módulo H.265, por exemplo, a placa pode continuar atendendo o H.265.</p>
+<h4>Investigar uma falha</h4>
+<p>Cada falha gera uma linha ERROR no log, com o número do incidente, e arquivos em <code>incidents/</code>, ao lado do log (ficam os 10 mais novos). <code>GET /api/media/incidents</code> mostra a mesma lista.</p>
+<table>
+<tr><th>Arquivo</th><th>Conteúdo</th></tr>
+<tr><td><code>&lt;id&gt;.json</code></td><td>Comece por ele: <code>cause</code>, <code>sessions</code> (fonte, codec, encoder, se voltou e em quanto tempo), <code>stack</code> e <code>log</code>, com as últimas 40 linhas do processo.</td></tr>
+<tr><td><code>&lt;id&gt;.txt</code></td><td>A pilha de quem caiu. No Linux, num travamento, a de todas as threads.</td></tr>
+<tr><td><code>&lt;id&gt;.dmp</code></td><td>Só no Windows: minidump, com todas as threads.</td></tr>
+</table>
+<ol>
+<li><b>Windows, queda:</b> o <code>.txt</code> já traz função, arquivo e linha, desde que o <code>appserver-media.pdb</code> esteja ao lado do executável.</li>
+<li><b>Windows, travamento:</b> abra o <code>.dmp</code> no Visual Studio, escolha <i>Depurar somente com nativo</i> e veja as pilhas em <i>Threads</i>. Use os <code>.pdb</code> <b>da mesma compilação</b>: guarde-os a cada versão distribuída.</li>
+<li><b>Linux:</b> traduza os endereços com o mesmo binário: <code>addr2line -f -e appserver-media 0x170bb</code> (o número depois do <code>+</code>). Sem símbolos de depuração, sai só o nome da função. O arquivo core depende do sistema (<code>ulimit -c</code>, <code>core_pattern</code>).</li>
+</ol>
+<p>Limites: corrupção de memória que o próprio Windows detecta encerra o processo sem pilha nem despejo, e no Linux um estouro de pilha fora da thread principal também; o incidente ainda traz causa e log. Uma queda conta para todos os arquivos em preparo naquele momento, porque não dá para saber qual a causou.</p>
+<h3 id="app-rtv">Vídeo em tempo real — <code>appserver_realtime_video.h</code></h3>
+<table>
+<tr><th>RtvConfig</th><th>Padrão</th><th>Significado</th></tr>
+<tr><td><code>LibraryPath</code></td><td>(o da mídia, via start)</td><td>Vídeos em <code>&lt;LibraryPath&gt;/&lt;id&gt;/source.mp4</code>.</td></tr>
+<tr><td><code>Acceleration</code></td><td>o seletor decide</td><td><code>"sw"</code> ou <code>"hw"</code> para o encoder ao vivo.</td></tr>
+<tr><td><code>EnableRooms</code> / <code>EnableRealtime</code></td><td>1 / 1</td><td><code>/api/rooms</code> e <code>/api/realtime</code>.</td></tr>
+<tr><td><code>DirectPort</code></td><td>0 (desligado)</td><td>Porta TCP do RTC direto; o exemplo usa 5440.</td></tr>
+<tr><td><code>DirectTls</code></td><td>0</td><td>RTC direto com TLS 1.3; o fingerprint vai pela tela.</td></tr>
+<tr><td><code>DirectVideo</code></td><td>o primeiro com <code>source.mp4</code></td><td>Vídeo padrão do RTC direto.</td></tr>
+<tr><td><code>Video</code> (RtvVideoConfig)</td><td>tudo 0 = automático</td><td>Ajuste do vídeo ao vivo, abaixo.</td></tr>
+</table>
+<table>
+<tr><th>RtvVideoConfig</th><th>0 significa</th><th>Significado</th></tr>
+<tr><td><code>Width, Height, Fps</code></td><td>o modo automático da câmera</td><td>O que pedir à câmera. Também é o limite do que um cliente pode pedir.</td></tr>
+<tr><td><code>BitrateStart</code></td><td>2/3 do bitrate padrão do tamanho aberto (4 Mb/s em 1080p a 30)</td><td>Taxa inicial; o controle de banda ajusta a partir dela.</td></tr>
+<tr><td><code>BitrateMin, BitrateMax</code></td><td>150 kb/s e 1,5 × o bitrate padrão</td><td>Limites do controle de banda.</td></tr>
+<tr><td><code>KeyframeSeconds</code></td><td>10 s no WebRTC (os outros são pedidos quando faltam); 2 s no RTC direto</td><td>Intervalo entre quadros-chave.</td></tr>
+<tr><td><code>ForwardH264</code></td><td>desligado</td><td>1 = envia o H.264 da câmera sem recodificar.</td></tr>
+</table>
+<p>No repasse (<code>ForwardH264</code>) não há como mudar a taxa nem forçar quadro-chave. Por isso a sessão volta sozinha a recodificar, e registra o motivo no log, quando falta quadro-chave por 3 s, quando a rede fica abaixo da taxa da câmera por 3 s ou quando uma IA pede os quadros.</p>
+<table>
+<tr><th>Rota</th><th>Uso</th></tr>
+<tr><td><code>/api/realtime</code></td><td>Uma sessão WebRTC por cliente: <code>session</code>, <code>offer</code>, <code>server-offer</code>, <code>answer</code>, <code>candidate</code>, <code>candidates</code>, <code>state</code>, <code>close</code>. Corpo: <code>video=</code>, <code>mode=live</code>, <code>video2=</code> (composição), <code>camera=</code>, <code>record=</code> (MP4, MP4 em partes, HLS).</td></tr>
+<tr><td><code>/api/rooms</code></td><td>Salas com vários navegadores: <code>create</code>, <code>join</code>, <code>connection</code>, <code>moderate</code> (silenciar, rebaixar, expulsar), <code>leave</code>, <code>state</code>. O servidor encaminha sem recodificar; admissão por token e sala de espera.</td></tr>
+<tr><td><code>/api/direct</code></td><td>Estado da sessão direta.</td></tr>
+</table>
+<p>Recuperação: um vigia por recurso (câmera, encoder, sessão) reabre a câmera travada (desiste após 6 tentativas e avisa), troca o encoder de hardware pelo de software, pede quadro-chave e reconecta, e libera órfãos (câmera sem sessão, conexão sem cliente). Os estados <code>recovering</code> e <code>failed</code> aparecem na API e no StreamPlayer.</p>
+<h3 id="app-users">Usuários — <code>appserver_users.h</code></h3>
+<table>
+<tr><th>AppUsersConfig</th><th>Padrão</th><th>Significado</th></tr>
+<tr><td><code>StorePath</code></td><td>obrigatório</td><td>Arquivo JSON dos usuários, fora da pasta web.</td></tr>
+<tr><td><code>PublicAccess</code></td><td>1</td><td>Tudo responde sem login. Com 0, a API (menos <code>auth</code> e <code>health</code>) e a pasta protegida pedem sessão.</td></tr>
+<tr><td><code>ApiPrefix</code></td><td><code>"api"</code></td><td></td></tr>
+<tr><td><code>ProtectedStatic</code></td><td><code>"hls"</code></td><td>Pasta estática que também pede sessão.</td></tr>
+<tr><td><code>SessionHours</code></td><td>12</td><td>Validade da sessão (cookie HttpOnly; reiniciar desconecta todos).</td></tr>
+</table>
+<p>Regras: o primeiro usuário vira administrador e só é criado e só entra a partir desta máquina. O administrador cria os outros, que entram pela rede, e pode liberar o cadastro público (desligado por padrão). Senhas com sal e SHA-256 iterado. Rotas em <code>/api/auth/</code>: <code>status</code>, <code>setup</code>, <code>login</code>, <code>logout</code>, <code>signup</code>, <code>users</code>, <code>users/create</code>, <code>users/active</code>, <code>settings</code>. O <code>appstart_server_create</code> já liga a guarda; num servidor montado à mão, use <code>AppServerConfig.RequestGuard = appusers_guard</code>.</p>
+<h3 id="app-ai">IA — <code>appserver_ai.h</code></h3>
+<p>A IA vê quadros decodificados (I420) de uma fonte pela URL (<code>camera:</code>); nunca vê RTP, SDP ou segmentos. O resultado (JSON) volta preso ao número do quadro e ao instante de captura, e o servidor o entrega com o vídeo a quem assiste. Cada assinante tem fila limitada (2 quadros): se a IA for lenta, o quadro mais antigo é descartado e contado; o vídeo nunca espera.</p>
+<table>
+<tr><th>Forma</th><th>Uso</th></tr>
+<tr><td>C, no processo</td><td><code>ai_subscribe("camera:", on_frame, me, 2)</code> e <code>ai_publish_result(fonte, numero, captura_us, json)</code>.</td></tr>
+<tr><td>Rota local (Python ou outra)</td><td><code>GET /api/ai/frame/camera[/&lt;dev&gt;]</code> (cabeçalho de 32 bytes "AIF1" + I420; 204 = ainda sem quadro), <code>POST /api/ai/result {"source","frame","capture","result"}</code>, <code>GET /api/ai/stats</code>.</td></tr>
+<tr><td>Exemplo</td><td><code>test/appservertester/ai/example_predict.py</code>: conta quadros e devolve uma caixa fixa.</td></tr>
+</table>
+<h3 id="app-player">StreamPlayer (página) — <code>web/components/stream/stream-player.js</code></h3>
+<pre><code>const p = new StreamPlayer();
+p.addEventListener('state', e =&gt; console.log(e.detail.state, e.detail.message));
+await p.open('camera:', videoElement, { latency: 'any', record: false });   // opcionais: width, height, fps, bitrate
+// file:&lt;id&gt; · camera:[dispositivo] · browser: · room:&lt;id&gt;
+p.close();</code></pre>
+<table>
+<tr><th>Evento</th><th>Dados</th></tr>
+<tr><td><code>state</code></td><td><code>{state, next, message}</code></td></tr>
+<tr><td><code>effective</code></td><td><code>{protocol, codec, width, height, fps, ...}</code>: o que de fato foi usado</td></tr>
+<tr><td><code>object</code> / <code>ai</code></td><td>objeto que veio com a mídia; resultado de IA preso ao quadro (desenhado por cima quando <code>overlay</code> é true, o padrão)</td></tr>
+<tr><td><code>recovering</code></td><td><code>{attempt, reason}</code>: caiu e está reconectando</td></tr>
+<tr><td><code>ended</code> / <code>error</code></td><td>a fonte terminou / desistiu, com a mensagem</td></tr>
+</table>
+
+<h2 id="montar">4. Montar um servidor</h2>
+<p>O caminho normal: partir do padrão, mudar só o que difere e, se quiser, juntar controllers próprios.</p>
+<pre><code>static Element* orders(Message* m)
+{
+    m-&gt;Response = message_response_create_text(HTTP_STATUS_OK, "...");
+    return 0;
+}
+
+AppStartConfig cfg = appstart_config_default();
+cfg.Server.Port               = 1234;
+cfg.Server.WebContentPath     = "web";
+cfg.Users.PublicAccess        = 0;                 // pede login
+cfg.Realtime.Video.Width      = 1280;              // vídeo ao vivo até 720p e 3 Mb/s
+cfg.Realtime.Video.Height     = 720;
+cfg.Realtime.Video.BitrateMax = 3000000;
+
+FunctionBindList* bind = bind_list_create();
+app_add_receiver(bind, "orders", orders, true);    // /api/orders
+AppServerInfo* server = appstart_server_create(&amp;cfg, bind);
+/* ... */
+appstart_server_stop(server, 30000);
+bind_list_release(bind);</code></pre>
+<p><b>Responde a primeira rota registrada que combina.</b> As suas entram antes das prontas: uma rota sua com o nome de uma pronta (<code>"ai"</code>, <code>"stream"</code>) a substitui, e as outras continuam. Com login exigido, as suas também ficam protegidas.</p>
+<h3>Em partes</h3>
+<p>Para controlar cada passo: usuários, um <code>appstart_attach</code> com a pasta da biblioteca e o servidor HTTP com a guarda de usuários.</p>
+<pre><code>FunctionBindList* bind = bind_list_create();
+
+AppUsersConfig users = appusers_config_default();
+users.StorePath = "usuarios.json";                 // fora da pasta web
+appusers_attach(bind, &amp;users);
+
+AppStartConfig start = appstart_config_default();
+start.Media.LibraryPath     = "web/hls";
+appstart_attach(bind, &amp;start, NULL);               // mídia, tempo real, stream, IA, /api/start
+
+AppServerConfig cfg = appserver_config_default();
+cfg.Port = 1234; cfg.WebContentPath = "web"; cfg.EnableHealthMonitor = true;
+cfg.RequestGuard = appusers_guard;
+AppServerInfo* s = appserver_create(&amp;cfg, bind);
+/* ... */
+appstart_detach(30000);                            // ao vivo primeiro; preparos viram "cancelled"
+appusers_detach();
+appserver_shutdown();</code></pre>
+
+
+<h3>Só uma parte</h3>
+<p>Sem o primeiro uso: <code>appmedia_attach</code> (biblioteca, preparo, câmera, HLS ao vivo) ou <code>rtv_attach</code> (WebRTC, salas, RTC direto), cada um com sua configuração. Sem usuários: <code>EnableUsers = 0</code>. O <code>test/appservertester/appservertester.c</code> é o exemplo completo de referência.</p>
+<h2 id="exemplo">5. Servidor de exemplo (<code>appservertester</code>)</h2>
+<p>Configuração em <code>appservertester.json</code>, ao lado do executável. Todos os campos são opcionais; caminho relativo é lido a partir da pasta do executável.</p>
+<pre><code>{ "web": "../../test/appservertester/web", "port": 1234, "directPort": 5440, "directTls": false, "publicAccess": true }</code></pre>
+<table>
+<tr><th>Campo</th><th>Padrão</th><th>Para que serve</th></tr>
+<tr><td><code>web</code></td><td>a pasta do executável</td><td>Pasta da página; a biblioteca fica em <code>&lt;web&gt;/hls</code>, publicada em <code>/hls</code>.</td></tr>
+<tr><td><code>port</code></td><td>1234</td><td>Porta HTTP da página e da API.</td></tr>
+<tr><td><code>directPort</code></td><td>5440</td><td>Porta do RTC direto; 0 desliga.</td></tr>
+<tr><td><code>directTls</code></td><td>false</td><td>RTC direto com TLS 1.3.</td></tr>
+<tr><td><code>directVideo</code></td><td>o primeiro da biblioteca</td><td>Vídeo padrão do RTC direto.</td></tr>
+<tr><td><code>publicAccess</code></td><td>true</td><td>Com false, a API e os vídeos pedem login.</td></tr>
+<tr><td><code>cutFiles</code></td><td><code>recode</code></td><td>Modo padrão de arquivo cortado.</td></tr>
+<tr><td><code>minFreeMB</code>, <code>libraryMaxMB</code></td><td>1024, 0</td><td>Os campos de mesmo nome de <code>AppMediaConfig</code>.</td></tr>
+<tr><td><code>mediaProcess</code>, <code>mediaStallMs</code></td><td>true, 5000</td><td><code>MediaProcess</code> e <code>MediaStallMs</code> de <code>AppMediaConfig</code>.</td></tr>
+</table>
+<p>O exemplo também fixa: nome <code>video-service</code>, prefixo <code>api</code>, saúde ligada, pool em economia com jobs em performance, usuários em <code>appservertester-users.json</code> ao lado do executável. <b>Parada:</b> Ctrl+C, fechar a janela ou SIGINT/SIGTERM param o ao vivo, cancelam os preparos (cada sessão vira <code>cancelled</code>, sem saída publicada) e esperam até 30 s antes de encerrar o servidor.</p>
+
+<h2 id="env">6. Variáveis de ambiente</h2>
+<table>
+<tr><th>Variável</th><th>Quem lê</th><th>Efeito</th></tr>
+<tr><td><code>APPSERVER_MAX_BODY_MB</code></td><td>HttpServer</td><td>Limite de corpo em MiB.</td></tr>
+<tr><td><code>APPSERVER_HEALTH_ALLOW_REMOTE=1</code></td><td>HttpServer</td><td>Saúde acessível de fora da máquina.</td></tr>
+<tr><td><code>APPSERVER_LOG_LEVEL</code></td><td>log</td><td><code>debug</code>, <code>info</code> (padrão), <code>warn</code>, <code>error</code>.</td></tr>
+<tr><td><code>APPSERVER_LOG_FILE</code></td><td>log</td><td>Caminho do log (padrão: ao lado do executável).</td></tr>
+<tr><td><code>APPSERVER_LOG_LEAK_SCAN=0</code></td><td>log</td><td>Desliga a varredura automática.</td></tr>
+<tr><td><code>APPSERVER_TEST_HOOKS=1</code></td><td>saúde</td><td>Liga as rotas de falha de teste.</td></tr>
+<tr><td><code>APPSERVER_DEBUG_REACTOR</code></td><td>HttpServer</td><td>Diagnóstico do reator.</td></tr>
+<tr><td><code>TMPDIR</code></td><td>HttpServer (Linux)</td><td>Temporário quando <code>TempDir</code> não é dado.</td></tr>
+<tr><td><code>APPSERVERTESTER_WEB</code></td><td>exemplo</td><td>Troca a pasta web (os testes usam uma própria).</td></tr>
+<tr><td><code>REALTIME_VIDEO_LIBRARY</code>, <code>REALTIME_VIDEO_ACCELERATION</code></td><td>exemplo</td><td>Biblioteca e encoder do tempo real.</td></tr>
+<tr><td><code>REALTIME_VIDEO_SIZE=1280x720</code>, <code>REALTIME_VIDEO_FPS</code>, <code>REALTIME_VIDEO_BITRATE</code>, <code>REALTIME_VIDEO_FORWARD=1</code></td><td>exemplo</td><td>Os campos de <code>RtvVideoConfig</code>.</td></tr>
+<tr><td><code>APPSERVERTESTER_CAMERA=raw|h264</code></td><td>exemplo</td><td>Troca a câmera do servidor por uma simulada, para testar sem câmera.</td></tr>
+<tr><td><code>MEDIA_LEAK_WATCH=1</code></td><td>exemplo</td><td>Varredura ao fim de cada sessão de preparo.</td></tr>
+</table>
+
+<h2 id="testes">7. Build e testes</h2>
+<table>
+<tr><th>Alvo</th><th>Como</th></tr>
+<tr><td>Windows</td><td><code>msbuild appserver.sln /t:Build /p:Configuration=Release /p:Platform=x64 /m</code>, depois de <code>Core\codecs\build-codecs.bat Release</code>. Não misture Debug e Release.</td></tr>
+<tr><td>Linux</td><td><code>cmake -S . -B build/linux-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release</code>; <code>-DAPP_SANITIZAR=ON</code> liga ASan/UBSan.</td></tr>
+<tr><td>Testes nativos</td><td><code>vstest.console x64/Release/tests/unittests.dll</code>; Linux: <code>ctest --test-dir build/linux-x64 --output-on-failure</code>.</td></tr>
+<tr><td>Testes práticos de ponta a ponta</td><td><code>python -u test/appservertester/practical/run.py --media &lt;pasta de mídia&gt; [--only t1,t6] [--camera raw|h264] [--single] [--part &lt;parte do t16&gt;] [--wsl &lt;appservertester do Linux&gt;]</code>. <code>--camera</code> usa a câmera simulada; <code>--single</code> roda tudo em um processo só. Usa a porta 1234: uma rodada por vez.</td></tr>
+<tr><td>Benchmark HTTP</td><td><code>httpbench --exe &lt;bench_server&gt; --web &lt;pasta&gt; --rodadas 5</code>; com dois <code>--exe</code>, compara versões em rodadas pareadas.</td></tr>
+</table>
+<table>
+<tr><th>Teste prático</th><th>Cobre</th><th>Windows (23/12)</th><th>Linux (23/12, pelo WSL)</th></tr>
+<tr><td>t1</td><td>Arquivo, preparo DASH, reaproveitamento, cancelamento</td><td>17/17</td><td>17/17</td></tr>
+<tr><td>t2</td><td>Usuários, rede fechada, acesso público</td><td>28/28</td><td>28/28</td></tr>
+<tr><td>t3</td><td>Câmera do servidor e do navegador, gravação</td><td>9/9</td><td>9/9</td></tr>
+<tr><td>t4</td><td>Cliente nativo direto: arquivo, câmera, troca, reconexão</td><td>13/13</td><td>13/13</td></tr>
+<tr><td>t5</td><td>Salas, espera e admissão</td><td>16/16</td><td>16/16</td></tr>
+<tr><td>t6</td><td>Stream por URL, quatro modos ao mesmo tempo</td><td>22/22</td><td>22/22</td></tr>
+<tr><td>t7</td><td>Biblioteca nativa sem navegador</td><td>6/6</td><td>6/6</td></tr>
+<tr><td>t8</td><td>Log, giro, balanço, vazamento provocado</td><td>10/10</td><td>10/10</td></tr>
+<tr><td>t9</td><td>Recuperação (câmera, encoder, órfãos)</td><td>10/10</td><td>10/10</td></tr>
+<tr><td>t10</td><td>IA</td><td>10/10</td><td>10/10</td></tr>
+<tr><td>t11</td><td>Parada com Ctrl+C</td><td>3/3</td><td>3/3</td></tr>
+<tr><td>t12</td><td>Câmera e taxa automáticas; limites do servidor e do pedido</td><td>12/12</td><td>12/12</td></tr>
+<tr><td>t13</td><td>H.264 da câmera sem recodificar (câmera simulada)</td><td>6/6</td><td>6/6</td></tr>
+<tr><td>t14</td><td>Servidor mínimo, aberto e com login</td><td>12/12</td><td>12/12</td></tr>
+<tr><td>t15</td><td>Disco: temporário de uma queda, disco cheio (gancho <code>disk-full</code>) com gravação em curso, limite da biblioteca</td><td>17/17</td><td>17/17</td></tr>
+<tr><td>t16</td><td>Processo de mídia: queda, saída e travamento com vídeo tocando, gravação, preparo, salas, RTC direto, IA e HLS ao vivo; servidor encerrado à força; incidentes; modo de um processo</td><td>95/95</td><td>95/95</td></tr>
+<tr><td>t17</td><td>Codecs com o servidor no ar: copiar, pedir, recusar a remoção em uso, forçar, trocar o arquivo e trazer de volta; no preparo e ao vivo</td><td>21/21</td><td>21/21</td></tr>
+</table>
+<p>Os t1 a t15 passam igual nos dois modos, com o processo de mídia e com <code>--single</code>. Todos com a câmera simulada.</p>
+
+<h2 id="pendencias">8. Pendências</h2>
+<table>
+<tr><th>#</th><th>Parte</th><th>Status</th><th>Pendência</th><th>Observação</th></tr>
+<tr><td>1</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Teste manual em outra máquina da rede: link da sala e cliente RTC com TLS.</td><td>Todos os testes rodaram em 127.0.0.1 ou na VM do WSL.</td></tr>
+<tr><td>2</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Liberar antes a câmera quando o navegador morre ou a rede cai.</td><td>Medido em 14/12: recarregar a página libera em 0,3 s; matar o navegador leva 27 s, até o consentimento ICE expirar. Proposta (16/12, cerca de 1 h): encerrar a sessão de câmera após uns 10 s sem nada do outro lado, com o tempo configurável, para não derrubar quem tem uma queda curta de rede.</td></tr>
+<tr><td>3</td><td>projeto</td><td><span class="s c">com você</span></td><td>Commit do trabalho desde 18/10.</td><td>Nada foi commitado.</td></tr>
+<tr><td>4</td><td>projeto</td><td><span class="s c">adiado</span></td><td>Integração contínua.</td><td>Adiada por você.</td></tr>
+<tr><td>5</td><td>projeto</td><td><span class="s c">decisão sua</span></td><td>Nome da licença.</td><td></td></tr>
+<tr><td>6</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Ao vivo com rede limitada: subida e recuo da taxa.</td><td>Em 22/12, <code>realtime84.py --round bandwidth</code> falhou com 640x360: a taxa ficou em 736 kbit/s antes do limite de 700, e não voltou a subir com clareza depois. O mesmo ocorre com o código anterior à fase 3. Taxa inicial (2/3 do padrão do tamanho aberto) e máxima (1,5 vez) testadas; a subida e o recuo, não. Proposta (16/12, 1 a 2 h): servidor no WSL com <code>tc netem</code> (banda, perda, atraso) e um teste que mede a subida e o recuo; sem mexer no servidor, salvo se aparecer defeito.</td></tr>
+<tr><td>7</td><td>projeto</td><td><span class="s a">a fazer</span></td><td>Medida de desempenho de base (antes/depois) das refatorações.</td><td>"Medir antes de mexer" não foi feito na refatoração do vídeo ao vivo.</td></tr>
+<tr><td>8</td><td>HttpServer</td><td><span class="s a">a fazer</span></td><td><code>Transfer-Encoding: chunked</code> e CORS por origem.</td><td>Hoje: 501 e CORS fixo. Estimativa (16/12): CORS por origem cerca de 1 h (lista na configuração, cabeçalho, OPTIONS); chunked 2 a 3 h (parser incremental, corpo em memória e em disco, limites, testes).</td></tr>
+<tr><td>9</td><td>HttpServer</td><td><span class="s c">fora do escopo</span></td><td>TLS no HTTP, autenticação de produção, Apple/Safari.</td><td>Use proxy reverso para TLS.</td></tr>
+<tr><td>10</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Vários servidores HTTP com bibliotecas de mídia independentes no mesmo processo.</td><td>A raiz das sessões e alguns padrões ainda são do processo. Estimativa (16/12): dias. O estado é global em mídia, tempo real, salas, RTC direto, usuários, guarda de disco e na sessão padrão do fragmenter; pede um plano próprio antes.</td></tr>
+<tr><td>11</td><td>projeto</td><td><span class="s a">a fazer</span></td><td>Incluir no commit a versão nova do submódulo <code>Libs/xplatbase</code> (<code>407c820</code> ou mais nova) e tirar as duas entradas órfãs de <code>streammanager/submodules</code>.</td><td>O índice aponta para <code>fd4db2a</code>: um clone novo não liga (faltam <code>atomic_get_relaxed_inline</code> e <code>atomic_set_relaxed_inline</code>). As entradas órfãs fazem <code>git submodule status</code> falhar. Minutos: <code>git add Libs/xplatbase</code> e <code>git rm --cached</code> nas duas entradas, junto com o commit (mexe no índice: só com você).</td></tr>
+<tr><td>12</td><td>HttpServer</td><td><span class="s d">feito</span></td><td>Apagar, ao iniciar, os temporários de upload deixados por uma queda.</td><td>15/12: só os de processos que já não existem. Testes <code>Disk.OrphanTemporariesRemoved</code> e t15.</td></tr>
+<tr><td>13</td><td>appserver</td><td><span class="s d">feito</span></td><td>Controle de espaço em disco.</td><td>15/12: <code>MinFreeMB</code>, <code>LibraryMaxMB</code>, <code>/api/media/disk</code> e o disco no <code>/api/health</code>. Disco cheio de verdade não foi testado: o teste usa o gancho <code>disk-full</code>.</td></tr>
+<tr><td>14</td><td>processo de mídia</td><td><span class="s a">a fazer</span></td><td>Provocar as falhas com câmera real e em sessões de horas.</td><td>Até 23/12 só com a câmera simulada e em rodadas curtas. Aparelho ARM64: ver a pendência 1 do <a href="mediagateway.html#pendencias">mediagateway.html</a>.</td></tr>
+<tr><td>15</td><td>processo de mídia</td><td><span class="s a">a fazer</span></td><td>Recuperar, ao iniciar, a gravação cortada por uma queda do servidor inteiro.</td><td>O diário da gravação em MP4 fica no disco, ao lado do arquivo, mas hoje só uma queda do processo de mídia o aproveita.</td></tr>
+<tr><td>16</td><td>processo de mídia</td><td><span class="s a">a fazer</span></td><td>Perceber um preparo que trava sozinho, com o processo ainda respondendo.</td><td>Hoje só se nota ao cancelar: se ele não parar em 20 s, o processo é reiniciado.</td></tr>
+<tr><td>17</td><td>processo de mídia</td><td><span class="s a">a fazer</span></td><td>Descobrir qual arquivo causou a queda quando há vários em preparo.</td><td>Hoje a queda conta para todos, e um arquivo bom pode terminar em erro por causa de outro.</td></tr>
+<tr><td>18</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Abrir uma gravação pelo nome (<code>file:&lt;nome&gt;</code>) em <code>/api/stream</code>.</td><td>Só abre pela rota de tempo real. Já era assim antes do processo de mídia.</td></tr>
+<tr><td>19</td><td>processo de mídia</td><td><span class="s c">limite aceito</span></td><td>A conexão WebRTC continua no processo do servidor.</td><td>Decisão do plano: é o que mantém a conexão do navegador durante uma falha de mídia. Um defeito no WebRTC ainda pode derrubar o servidor, e com ele as sessões.</td></tr>
+<tr><td>20</td><td>processo de mídia</td><td><span class="s c">limite aceito</span></td><td>A gravação perde alguns quadros na queda e continua em outro arquivo.</td><td>Medido em 22/12: 11 a 14 quadros na queda e 33 a 36 no travamento.</td></tr>
+<tr><td>21</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Testar com o disco cheio de verdade.</td><td>Hoje só pelo gancho <code>disk-full</code>. Um preparo já em curso segue, e a falha de gravação vira erro da sessão.</td></tr>
+<tr><td>22</td><td>processo de mídia</td><td><span class="s c">limite aceito</span></td><td>Em um processo só (<code>MediaProcess = 0</code>), uma fonte travada continua travada.</td><td>Reabrir a sessão travada depende do processo separado.</td></tr>
+<tr><td>23</td><td>projeto</td><td><span class="s a">a fazer</span></td><td>Trocar as referências a planos nos comentários do código.</td><td>Uns 20 arquivos citam <code>docs/plano-isolamento-midia.html</code> ou o antigo <code>plano-primeiro-uso-appserver.html</code>. Os planos são temporários: apontar para este documento.</td></tr>
+<tr><td>24</td><td>processo de mídia</td><td><span class="s d">feito</span></td><td>O servidor caía (0xC0000005) se fosse encerrado durante uma listagem de câmeras.</td><td>Corrigido em 23/12: <code>media_link_destroy</code> só libera as tarefas depois de parar o supervisor e os trabalhos, que ainda entregavam mensagens a elas. Antes, 11 quedas em 11 tentativas no Windows; depois, nenhuma em 26. Teste novo: <code>MediaLink.CloseWhileListing</code>, no Windows e no Linux.</td></tr>
+<tr><td>25</td><td>gravação</td><td><span class="s d">feito</span></td><td>A gravação da câmera do navegador parava quando o Chrome mudava a resolução.</td><td>Corrigido em 24/12. A gravação continua em outro arquivo, sem perder quadro, e a página de demonstração pede ao Chrome que mantenha a resolução. Teste novo: <code>Recording.ResolutionChangesOneFile</code>; o t16 (gravação) agora troca a resolução de propósito, antes e depois das quedas.</td></tr>
+<tr><td>26</td><td>projeto</td><td><span class="s a">a fazer</span></td><td>O teste <code>Architecture.MediaLayers</code> falha.</td><td><code>appmedia.c</code> e <code>disk_guard.c</code> incluem <code>gw_path.h</code> direto. Decidir: aceitar esse cabeçalho, que só trata de caminhos de arquivo, ou levá-lo para fora do MediaGateway.</td></tr>
+</table>
+<div class="lib">
+<h2 id="http">Anexo: HttpServer (biblioteca)</h2>
+<p>O HttpServer (<code>Core/HttpServer</code>) é a biblioteca HTTP sobre a qual o appserver roda. Quem usa o appserver só precisa dela para criar o servidor (<code>appserver_config_default</code> e <code>appserver_create</code>); o resto desta seção é referência para ajustar limites ou escrever rotas próprias.</p>
+<h3 id="http-recursos">Recursos</h3>
+<table>
+<tr><th>Recurso</th><th>Comportamento</th></tr>
+<tr><td>HTTP</td><td>HTTP/1.0 e 1.1, parser incremental, keep-alive, pipelining com respostas em ordem, limites de cabeçalho, corpo e fila.</td></tr>
+<tr><td>Rotas</td><td>Curtas (no reator) e longas (pista longa, com threads próprias). Uma rota curta lenta 3 vezes seguidas sai do reator sozinha.</td></tr>
+<tr><td>Arquivos estáticos</td><td>Raiz web, <code>index.html</code>, envio em blocos, Range único e múltiplo, ETag, Last-Modified, 304, If-Range.</td></tr>
+<tr><td>Upload</td><td>Corpo em memória até 8 MiB; acima, em arquivo temporário (<code>app_body_file</code>, <code>app_body_save</code>).</td></tr>
+<tr><td>WebSocket</td><td>Handshake, mensagens fragmentadas, ping/pong, close.</td></tr>
+<tr><td>SSE</td><td>Canal direto num handler longo ou assinatura de tópico sem thread (o reator segura a conexão).</td></tr>
+<tr><td>Tópicos e jobs</td><td>Estado retido por slot, reconexão recebe o retido; um job por chave na pista longa, ligado ao tópico de mesmo nome.</td></tr>
+<tr><td>Saúde</td><td>CPU, memória, pool, GPU, log e varredura de vazamento (Windows), por <code>/api/health</code>.</td></tr>
+<tr><td>Log único</td><td>Arquivo rotativo ao lado do executável, console e memória, com balanço de memória por sessão.</td></tr>
+<tr><td>Guarda</td><td><code>RequestGuard</code> chamado antes de cada requisição (rota, estático, WebSocket): devolve 0 ou o status de recusa.</td></tr>
+</table>
+<h3 id="http-config">Configuração e padrões (<code>AppServerConfig</code>, <code>appserver_config_default</code>)</h3>
+<table>
+<tr><th>Campo</th><th>Padrão</th><th>Significado</th></tr>
+<tr><td><code>AgentName</code></td><td><code>"appserver"</code></td><td>Nome no cabeçalho Server.</td></tr>
+<tr><td><code>Port</code></td><td>8080</td><td>Porta TCP IPv4, em todas as interfaces.</td></tr>
+<tr><td><code>Prefix</code></td><td><code>"api"</code></td><td>Prefixo das rotas: a rota <code>"ping"</code> responde em <code>/api/ping</code>.</td></tr>
+<tr><td><code>WebContentPath</code></td><td>sem</td><td>Pasta dos estáticos.</td></tr>
+<tr><td><code>EnableHealthMonitor</code></td><td>false</td><td>Liga <code>/&lt;prefix&gt;/health</code>.</td></tr>
+<tr><td><code>HealthAllowRemote</code></td><td>false</td><td>Saúde só de 127.x; true (ou <code>APPSERVER_HEALTH_ALLOW_REMOTE=1</code>) libera.</td></tr>
+<tr><td><code>MaxClients</code></td><td>512</td><td>Conexões simultâneas; acima, 503.</td></tr>
+<tr><td><code>IdleTimeoutMs</code></td><td>75 000</td><td>Conexão ociosa fecha.</td></tr>
+<tr><td><code>MaxHeaderBytes</code></td><td>64 KiB</td><td>Acima, 431.</td></tr>
+<tr><td><code>MaxBodyBytes</code></td><td>1 GiB</td><td>Acima, 413 (<code>APPSERVER_MAX_BODY_MB</code>).</td></tr>
+<tr><td><code>BodyToDiskBytes</code></td><td>8 MiB</td><td>Acima, o corpo vai para arquivo em <code>TempDir</code>.</td></tr>
+<tr><td><code>TempDir</code></td><td>temporário do sistema</td><td>Um corpo que deixaria menos de 256 MB livres ali é recusado com 507 antes de ser gravado. Ao iniciar, o servidor apaga os temporários de upload (<code>appsrv_&lt;pid&gt;_&lt;n&gt;.body</code>) de processos que já não existem; os de outro servidor vivo ficam.</td></tr>
+<tr><td><code>MaxOutputQueueBytes</code></td><td>8 MiB</td><td>Fila de saída por conexão; cliente que não lê cai.</td></tr>
+<tr><td><code>SseHeartbeatMs</code></td><td>15 000</td><td>Comentário periódico nos canais SSE (0 = sem).</td></tr>
+<tr><td><code>Pool</code></td><td>pool global do xplatbase</td><td></td></tr>
+<tr><td><code>LogRequests</code></td><td>true</td><td>Uma linha por requisição e resposta.</td></tr>
+<tr><td><code>SlowRouteUs</code></td><td>1 000 µs</td><td>Rota curta acima disto, 3 vezes seguidas, sai do reator.</td></tr>
+<tr><td><code>MaxInlinePerTurn</code></td><td>1</td><td>Conexões que o reator atende ele mesmo por volta; o resto vai ao pool.</td></tr>
+<tr><td><code>LongWorkers</code></td><td>16</td><td>Máximo de threads da pista longa (criadas sob demanda).</td></tr>
+<tr><td><code>PoolProfile</code></td><td>−1 (não mexe)</td><td><code>POOL_PERFIL_PERFORMANCE</code> ou <code>POOL_PERFIL_ECONOMIA</code> (aparelho com bateria).</td></tr>
+<tr><td><code>JobsInPerformance</code></td><td>true</td><td>Em economia, o pool sobe para performance enquanto houver job.</td></tr>
+<tr><td><code>SseTurnUs</code> / <code>SseMaxPerLane</code></td><td>1 000 µs / 64</td><td>Quem publica entrega sozinho até este tempo; o resto vai em pistas ao pool.</td></tr>
+<tr><td><code>RequestGuard</code>, <code>RequestGuardArgs</code></td><td>sem</td><td>Guarda de acesso, segura entre threads (ex.: <code>appusers_guard</code>).</td></tr>
+</table>
+<h3 id="http-api">API pública (<code>Core/HttpServer/include/appserver.h</code>)</h3>
+<table>
+<tr><th>Grupo</th><th>Funções</th></tr>
+<tr><td>Instância</td><td><code>appserver_config_default</code>, <code>appserver_create(&amp;cfg, bind)</code>, <code>appserver_port</code>, <code>appserver_destroy</code>, <code>appserver_shutdown</code> (todas)</td></tr>
+<tr><td>Rotas</td><td><code>bind_list_create</code> / <code>bind_list_release</code>, <code>app_add_receiver(bind, rota, fn, with_callback)</code>, <code>app_add_receiver_long(bind, rota, fn)</code>, <code>app_add_receiver_extension</code>, <code>app_add_web_resource</code>, <code>app_add_emitter</code></td></tr>
+<tr><td>Requisição</td><td><code>app_request_address</code>, <code>app_body_file</code>, <code>app_body_save</code>, <code>appserver_http_response_send</code></td></tr>
+<tr><td>SSE direto</td><td><code>app_channel_sse</code>, <code>app_channel_event</code>, <code>app_channel_active</code>, <code>app_channel_close</code></td></tr>
+<tr><td>Tópicos</td><td><code>app_subscribe(req, topico)</code>, <code>app_publish(srv, topico, slot, dados)</code>, <code>app_topic_close</code>, <code>app_topic_subscribers</code></td></tr>
+<tr><td>Jobs</td><td><code>app_job_start(srv, chave, fn, arg, release)</code>, <code>app_job_publish</code>, <code>app_job_key</code>, <code>app_job_running</code></td></tr>
+<tr><td>Log (<code>appserver_log.h</code>)</td><td><code>app_log</code>, <code>LOG_INFO/WARN/ERROR(mod, ...)</code>, <code>LOG_S</code>, <code>app_log_session_begin</code> / <code>_end</code>, <code>app_log_set_level</code></td></tr>
+</table>
+<p>Um handler tem a forma <code>Element* rota(Message* m)</code>: preenche <code>m-&gt;Response</code> (ex.: <code>message_response_create_content(200, APPLICATION_JSON, txt, n)</code>) e devolve 0. A lista de rotas pertence a quem chama: libere depois da parada e não a altere durante o atendimento. A parada espera o trabalho aceito; chame-a fora dos handlers e jobs.</p>
+<h3 id="http-threads">Threads e filas</h3>
+<div class="svgbox">
+<svg viewBox="0 0 920 170" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,system-ui,sans-serif" font-size="13">
+<defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8b949e"/></marker></defs>
+<rect x="20" y="50" width="160" height="70" rx="8" fill="#161b22" stroke="#58a6ff"/><text x="100" y="78" fill="#e6edf3" text-anchor="middle" font-weight="600">Reator</text><text x="100" y="98" fill="#8b949e" text-anchor="middle">poll de todos os sockets</text>
+<rect x="250" y="14" width="200" height="56" rx="8" fill="#161b22" stroke="#3fb950"/><text x="350" y="38" fill="#e6edf3" text-anchor="middle">rota curta</text><text x="350" y="56" fill="#8b949e" text-anchor="middle">no reator ou no pool</text>
+<rect x="250" y="100" width="200" height="56" rx="8" fill="#161b22" stroke="#d29922"/><text x="350" y="124" fill="#e6edf3" text-anchor="middle">pista longa</text><text x="350" y="142" fill="#8b949e" text-anchor="middle">até 16 threads; jobs</text>
+<rect x="520" y="14" width="380" height="56" rx="8" fill="#161b22" stroke="#30363d"/><text x="710" y="38" fill="#e6edf3" text-anchor="middle">assinantes SSE ficam no reator, sem thread</text><text x="710" y="56" fill="#8b949e" text-anchor="middle">app_publish entrega até 1 ms; o resto em pistas de 64</text>
+<rect x="520" y="100" width="380" height="56" rx="8" fill="#161b22" stroke="#30363d"/><text x="710" y="124" fill="#e6edf3" text-anchor="middle">fila de saída por conexão (8 MiB)</text><text x="710" y="142" fill="#8b949e" text-anchor="middle">cliente que não acompanha é desconectado</text>
+<line x1="180" y1="72" x2="248" y2="44" stroke="#8b949e" marker-end="url(#ar2)"/><line x1="180" y1="98" x2="248" y2="126" stroke="#8b949e" marker-end="url(#ar2)"/>
+<line x1="450" y1="42" x2="518" y2="42" stroke="#8b949e" marker-end="url(#ar2)"/><line x1="450" y1="128" x2="518" y2="128" stroke="#8b949e" marker-end="url(#ar2)"/>
+<text x="350" y="88" fill="#8b949e" text-anchor="middle" font-size="11">3× acima de 1 ms → promovida</text>
+</svg>
+</div>
+<h3 id="http-contrato">Contrato HTTP</h3>
+<ul>
+<li>Métodos: GET, OPTIONS (atendido pelo framework), POST, HEAD (só estáticos; numa rota, 405), PUT, DELETE, PATCH.</li>
+<li><code>Transfer-Encoding</code> não é decodificado: 501. Junto de <code>Content-Length</code> ou com comprimento inválido: 400. Versão não suportada: 505.</li>
+<li>CORS com padrões embutidos, sem política por origem.</li>
+<li>Sem TLS no HTTP: use um proxy reverso quando precisar.</li>
+</ul>
+<h3 id="http-saude">Saúde e log</h3>
+<table>
+<tr><th>Rota</th><th>Uso</th></tr>
+<tr><td><code>GET /api/health</code></td><td>CPU, GPU, memória, blocos vivos, pool reservado, nível de vazamento, encoder em uso, e <code>disk</code>: espaço livre e total do disco das páginas e do temporário. O bloco <code>media</code> mostra o processo de mídia: estado, pid, memória, reinícios e o último incidente.</td></tr>
+<tr><td><code>GET /api/media/incidents</code></td><td>As 10 últimas falhas do processo de mídia, da mais nova para a mais antiga: causa, últimas linhas do log, pilha, sessões afetadas e se cada uma voltou. Como ler: <a href="#app-processos">Processo de mídia</a>. Atende só a própria máquina, como o health.</td></tr>
+<tr><td><code>GET /api/health/log[?level=warn]</code></td><td>Últimas linhas do log em memória, com contagem por nível.</td></tr>
+<tr><td><code>POST /api/health/leak-scan</code></td><td>Varredura de vazamento sob demanda (Windows; suspende threads).</td></tr>
+<tr><td><code>/api/health/fault/&lt;nome&gt;/&lt;s&gt;</code>, <code>/api/health/leak-test</code></td><td>Só com <code>APPSERVER_TEST_HOOKS=1</code>: liga uma falha de teste por N segundos (0 desliga) ou deixa memória alocada de propósito.</td></tr>
+</table>
+<p>Cada linha do log: hora, nível, módulo, sessão, recurso, número do evento e mensagem, por exemplo:</p>
+<pre><code>2026-12-07 10:11:12.345 WARN  [direct] s=4 r=camera:0 #812 camera stopped delivering | mem live=81234 reserved=48.0MB, session +201 blocks +0.0MB</code></pre>
+<ul>
+<li>Vai para <code>appserver.log</code> ao lado do executável (gira aos 8 MB, guarda 3 antigos), para o console e para a memória. Flush a cada linha.</li>
+<li>WARN e ERROR levam o retrato do pool de memória e a diferença desde o início da sessão.</li>
+<li>Diferença acima do limite agenda uma varredura do <code>mem_leak_watch</code> (Windows, no máximo uma a cada 10 min); o resultado aponta onde cada bloco suspeito foi criado.</li>
+<li>Ao fechar cada sessão, o balanço (memória, threads, conexões, dispositivos) com aviso do que sobrou. Durações por relógio monotônico.</li>
+</ul>
+
+<h3 id="http-direto">Usar a biblioteca direto</h3>
+<h4>Mínimo: uma rota JSON e arquivos estáticos</h4>
+<pre><code>#include "appserver.h"
+
+static Element* rota_ping(Message* m)
+{
+    const char* r = "{\"ok\":1}";
+    m-&gt;Response = message_response_create_content(200, APPLICATION_JSON, (char*)r, (int)strlen(r));
+    return 0;
+}
+
+int main(void)
+{
+    platform_init();
+    FunctionBindList* bind = bind_list_create();
+    app_add_receiver(bind, "ping", rota_ping, true);     // GET /api/ping
+
+    AppServerConfig cfg = appserver_config_default();   // porta 8080, prefixo "api"
+    cfg.WebContentPath = "web";
+    AppServerInfo* s = appserver_create(&amp;cfg, bind);
+    if (!s) return 1;
+    /* ... espera o sinal de parada ... */
+    appserver_shutdown();
+    bind_list_release(bind);
+    return 0;
+}</code></pre>
+<h4>Trabalho longo com progresso (job + tópico)</h4>
+<pre><code>static void trabalho(AppJob* job, void* arg)
+{
+    for (int i = 1; i &lt;= 10; i++) { sleep_ms(500); char t[32]; snprintf(t, sizeof t, "{\"p\":%d}", i * 10);
+        app_job_publish(job, "progress", t); }               // slot: substitui o estado retido
+}
+static Element* rota_iniciar(Message* m)
+{
+    app_job_start(g_server, "tarefa-1", trabalho, NULL, NULL);   // g_server: o que appserver_create devolveu; um job por chave
+    app_subscribe(m, "tarefa-1");                               // SSE sem thread
+    return 0;
+}</code></pre>
+</div>
+</main>
+
+</div>
+</body>
+</html>

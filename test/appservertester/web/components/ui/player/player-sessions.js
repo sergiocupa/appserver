@@ -17,7 +17,7 @@
 //  para instanciar: o video-player.js instala estes metodos no prototipo do VideoPlayer, e
 //  'this' e o proprio player. O corpo e o mesmo de antes da divisao.
 
-export class PlayerSessoes
+export class PlayerSessions
 {
     // ---- sessoes de fragmentacao -------------------------------------------
     // Cada sessao e uma subpasta com os videos gerados e um session.json de controle.
@@ -42,7 +42,7 @@ export class PlayerSessoes
         }
         catch (error)
         {
-            this.set_session_info('Falha ao listar sessoes: ' + error.message);
+            this.set_session_info('Failed to list sessions: ' + error.message);
             return;
         }
 
@@ -53,7 +53,7 @@ export class PlayerSessoes
         {
             const opt = document.createElement('option');
             opt.value = '';
-            opt.textContent = 'Nenhuma sessao - clique em "Nova sessao"';
+            opt.textContent = 'No session - click "New session"';
             this.session_select.appendChild(opt);
         }
         else
@@ -65,8 +65,8 @@ export class PlayerSessoes
                 const opt = document.createElement('option');
                 opt.value = item.id;
                 // Video preparado: o titulo (metadados ou nome do arquivo); senao o nome da sessao.
-                const rotulo = this.media_title(item) || (item.name && item.name !== item.id ? item.name : '');
-                opt.textContent = rotulo ? `${rotulo} (${item.id})` : item.id;
+                const label = this.media_title(item) || (item.name && item.name !== item.id ? item.name : '');
+                opt.textContent = label ? `${label} (${item.id})` : item.id;
                 this.session_select.appendChild(opt);
             });
             this.session_select.value = list.some(i => i.id === wanted) ? wanted : list[0].id;

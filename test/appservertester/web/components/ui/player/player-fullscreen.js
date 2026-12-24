@@ -17,7 +17,7 @@
 //  para instanciar: o video-player.js instala estes metodos no prototipo do VideoPlayer, e
 //  'this' e o proprio player. O corpo e o mesmo de antes da divisao.
 
-export class PlayerTelaCheia
+export class PlayerFullscreen
 {
     // ================================================================
     //  Tela cheia
@@ -27,57 +27,57 @@ export class PlayerTelaCheia
     //  proprio <video> entregaria a tela ao navegador, que desenha os controles nativos
     //  dele -- e a barra de busca, o seletor de qualidade e os botoes daqui sumiriam.
 
-    digitando(e)
+    isTyping(e)
     {
-        const alvo = e.composedPath ? e.composedPath()[0] : e.target;
-        if (!alvo || !alvo.tagName) return false;
-        const t = alvo.tagName.toUpperCase();
-        return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || alvo.isContentEditable === true;
+        const target = e.composedPath ? e.composedPath()[0] : e.target;
+        if (!target || !target.tagName) return false;
+        const t = target.tagName.toUpperCase();
+        return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || target.isContentEditable === true;
     }
 
-    tela_cheia_ativa()
+    fullscreen_active()
     {
         const el = document.fullscreenElement || document.webkitFullscreenElement || null;
         // Em shadow DOM o fullscreenElement do documento e o HOST, nao o elemento interno.
         return el === this || el === this.player_shell;
     }
 
-    async tela_cheia_alternar()
+    async fullscreen_toggle()
     {
         if (!this.player_shell) return;
         try
         {
-            if (this.tela_cheia_ativa())
+            if (this.fullscreen_active())
             {
-                const sair = document.exitFullscreen || document.webkitExitFullscreen;
-                if (sair) await sair.call(document);
+                const exit = document.exitFullscreen || document.webkitExitFullscreen;
+                if (exit) await exit.call(document);
             }
             else
             {
-                const pedir = this.player_shell.requestFullscreen
+                const ask = this.player_shell.requestFullscreen
                            || this.player_shell.webkitRequestFullscreen;
-                if (pedir) await pedir.call(this.player_shell);
+                if (ask) await ask.call(this.player_shell);
             }
         }
         catch (err)
         {
             // Sem permissao (gesto do usuario exigido) ou nao suportado: avisa em vez de
             // falhar calado, senao o botao parece quebrado.
-            if (this.status_field) this.status_field.textContent = `Tela cheia indisponivel: ${err.message}`;
+            if (this.status_field) this.status_field.textContent = `Fullscreen unavailable: ${err.message}`;
         }
-        this.tela_cheia_sincronizar();
+        this.fullscreen_sync();
     }
 
-    tela_cheia_sincronizar()
+    fullscreen_sync()
     {
-        const ativa = this.tela_cheia_ativa();
+        const active = this.fullscreen_active();
         if (this.fullscreen_btn)
         {
-            this.fullscreen_btn.setAttribute('aria-pressed', ativa ? 'true' : 'false');
-            this.fullscreen_btn.setAttribute('aria-label', ativa ? 'Sair da tela cheia' : 'Tela cheia');
-            this.fullscreen_btn.title = ativa
-                ? 'Sair da tela cheia (F ou Esc)'
-                : 'Tela cheia (F, ou duplo clique no video). Esc sai.';
+            this.fullscreen_btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            this.fullscreen_btn.setAttribute('aria-label', active ? 'Exit fullscreen' : 'Fullscreen');
+            this.fullscreen_btn.title = active
+                ? 'Exit fullscreen (F or Esc)'
+                : 'Fullscreen (F, or double click on the video). Esc exits.';
         }
     }
 }

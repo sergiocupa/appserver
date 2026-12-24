@@ -1,84 +1,93 @@
-                                                                                                                                                                                                                                                                                                                                 //  MIT License – Modified for Mandatory Attribution
-//  
+//  MIT License – Modified for Mandatory Attribution
+//
 //  Copyright(c) 2025 Sergio Paludo
 //
 //  github.com/sergiocupa
-//  
-//  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, 
+//
+//  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files,
 //  to use, copy, modify, merge, publish, distribute, and sublicense the software, including for commercial purposes, provided that:
-//  
+//
 //     01. The original author’s credit is retained in all copies of the source code;
 //     02. The original author’s credit is included in any code generated, derived, or distributed from this software, including templates, libraries, or code - generating scripts.
-//  
+//
 //  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
+//
+//  appservertester: the test host of the appserver. It only prepares and calls: reads the
+//  configuration (appservertester.json and the environment), hands it to the appserver
+//  (appmedia_attach, rtv_attach, appserver_create) and serves the test page in web/. The
+//  coordination (video library, rooms, admission, moderation, live sessions) belongs to the
+//  appserver.
 
 
 #include "appserver.h"
+#include "appserver_media.h"           // video library, sessions, devices, live HLS
+#include "appserver_realtime_video.h"  // rooms, realtime WebRTC, direct session
+#include "appserver_start.h"           // one attach for both + the first-use routes (/api/start)
+#include "appserver_users.h"           // users, login and the access guard (/api/auth)
+#include "../simulated_camera/test_camera.h"               // simulated camera (APPSERVERTESTER_CAMERA)
 #include <string.h>
-#include "video_controller.h"
-#include "session_controller.h"
-#include "device_controller.h"
-#include "live_controller.h"
-#include "frag_session.h"
-#include "frag_process.h"     // modo de arquivo cortado padrao e prefixo publico das sessoes
-#include "mem_leak_watch.h"   // monitor de alcancabilidade da xplatbase
 #include "yason.h"            // appservertester.json
-#include "yason_build.h"      // yb_free
 #include <stdlib.h>
 
-
-
-Element* app_login(Message* message)
+// Frees a tree read by yason_parse (yason has no call for it; same as the fragmenter's yb_free).
+static void free_tree(Element* e)
 {
-    Element* obj = (Element*)message->Object;
-
-    if (obj)
-    {
-        Element* user = yason_find_element(obj,"UserName");
-        Element* pass = yason_find_element(obj,"Password");
-
-        if (user && pass)
-        {
-			if (user->Value.Length == 5 && pass->Value.Length == 5 &&
-                memcmp(user->Value.Content, "admin", 5) == 0 && memcmp(pass->Value.Content, "admin", 5) == 0)
-			{
-                message->Response = message_response_create_text(HTTP_STATUS_OK, "0123456789...");
-			}
-            else
-            {
-                message->Response = message_response_create_text(HTTP_STATUS_UNAUTHORIZED, "");
-            }
-        }
-    }
-    return 0;
+    if (!e) return;
+    for (int i = 0; i < e->Children.Count; i++) free_tree(e->Children.Items[i]);
+    memop_free_raw(e->Children.Items);
+    string_release(&e->Name);
+    string_release(&e->Value);
+    string_release(&e->Comment);
+    memop_free_raw(e);
 }
+
+
+
+// Login: the appserver's user control (appserver_users.h). The fixed admin/admin that lived here
+// is gone: the first user created on this machine is the administrator.
 
 MessageEmitterCalback Notification;
 void Notification_Result(ResourceBuffer* object)
 {
-    printf("Notificou...");
+    printf("Notified...");
 }
 
 
 
-// ---- configuracao: appservertester.json ao lado do executavel -------------------------
-// {"web": "<pasta do conteudo web>", "port": 1234, "cutFiles": "recode|smart|copy"}, todos opcionais. Caminho relativo vale a
-// partir da PASTA DO EXECUTAVEL, nao do diretorio de trabalho: iniciado por servico, script ou
-// atalho de outra pasta, o servidor subia e nao achava arquivo nenhum. Sem o arquivo, ou sem
-// "web", o conteudo e a propria pasta do executavel. A saida das sessoes fica em <web>/hls.
+// ---- configuration: appservertester.json next to the executable -------------------------------
+// {"web": "<web content folder>", "port": 1234, "cutFiles": "recode|smart|copy",
+//  "directPort": 5440, "directTls": 0, "directVideo": "<id>", "publicAccess": true}, all optional. A relative path is taken
+// from the EXECUTABLE FOLDER, not from the working directory: started by a service, a script or a
+// shortcut from another folder, the server came up and found no file at all. Without the file, or
+// without "web", the content is the executable folder itself. The sessions output goes to <web>/hls.
+//
+// Environment (tests): APPSERVERTESTER_WEB replaces the web folder; REALTIME_VIDEO_LIBRARY replaces
+// the realtime video library (the tests use their own -- the user's library is not touched);
+// REALTIME_VIDEO_ACCELERATION=sw|hw chooses the live encoder; MEDIA_LEAK_WATCH=1 scans for leaks at
+// the end of each session.
 static char g_web[MAX_PATH];
-static int  g_porta = 1234;
+static int  g_port = 1234;
+static char g_cut_mode[16];
+static long long g_min_free_mb = -1, g_library_max_mb = 0;   /* "minFreeMB", "libraryMaxMB" (-1 = the default) */
+static int  g_media_process = -1, g_media_stall_ms = 0;       /* "mediaProcess": false = everything in one process; "mediaStallMs" (0 = the default) */
+// direct session (WebRtc 6.9): "directPort" (0 = off), "directTls" (0/1), "directVideo" (id in the library)
+static int  g_direct_port = 5440, g_direct_tls = 0;
+// "publicAccess" (default true): everything answers without login. false: the API and the videos
+// ask for a user (the pages stay public so the login screen loads).
+static int  g_public_access = 1;
+static char g_users_file[MAX_PATH + 40];   // <executable folder>/appservertester-users.json
+static char g_direct_video[64];
 
-static int caminho_absoluto(const char* p)
+static int is_absolute(const char* p)
 {
     return p[0] == '/' || p[0] == '\\' || (p[0] && p[1] == ':');
 }
 
-// Caminho do executavel e caminho absoluto: cada sistema tem a sua chamada.
+// Executable path and absolute path: each system has its own call.
 #ifdef _WIN32
   #define CFG_SEP "\\"
-  static void exe_caminho(char* out, size_t n) { out[0] = '\0'; GetModuleFileNameA(NULL, out, (DWORD)n); }
-  static void caminho_completo(char* out, size_t n, const char* p)
+  static void exe_path(char* out, size_t n) { out[0] = '\0'; GetModuleFileNameA(NULL, out, (DWORD)n); }
+  static void full_path(char* out, size_t n, const char* p)
   {
       if (!_fullpath(out, p, n)) snprintf(out, n, "%s", p);
   }
@@ -86,123 +95,138 @@ static int caminho_absoluto(const char* p)
   #include <unistd.h>
   #include <limits.h>
   #define CFG_SEP "/"
-  static void exe_caminho(char* out, size_t n)
+  static void exe_path(char* out, size_t n)
   {
       ssize_t k = readlink("/proc/self/exe", out, n - 1);
       out[k > 0 ? k : 0] = '\0';
   }
-  static void caminho_completo(char* out, size_t n, const char* p)
+  static void full_path(char* out, size_t n, const char* p)
   {
       char real[PATH_MAX];
       snprintf(out, n, "%s", realpath(p, real) ? real : p);
   }
 #endif
 
-static void config_carregar(void)
+static void load_config(void)
 {
     char exe[MAX_PATH] = { 0 };
-    exe_caminho(exe, sizeof(exe));
-    char* corte = strrchr(exe, '\\');
-    char* corte2 = strrchr(exe, '/');
-    if (corte2 > corte) corte = corte2;
-    if (corte) *corte = '\0';   // pasta do executavel
+    exe_path(exe, sizeof(exe));
+    char* cut = strrchr(exe, '\\');
+    char* cut2 = strrchr(exe, '/');
+    if (cut2 > cut) cut = cut2;
+    if (cut) *cut = '\0';   // executable folder
 
-    char arq[MAX_PATH + 32];   // a pasta do executavel ja pode ter MAX_PATH: folga para o nome do arquivo
-    snprintf(arq, sizeof(arq), "%s" CFG_SEP "appservertester.json", exe);
+    char file[MAX_PATH + 32];   // the executable folder may already be MAX_PATH: room for the file name
+    snprintf(file, sizeof(file), "%s" CFG_SEP "appservertester.json", exe);
     char web[MAX_PATH] = { 0 };
-    int achou = 0;
+    int found = 0;
 
-    char* texto = 0; int len = 0;
-    if (file_read_text(arq, &texto, &len) && texto)
+    char* text = 0; int len = 0;
+    if (file_read_text(file, &text, &len) && text)
     {
-        achou = 1;
-        Element* raiz = yason_parse(texto, len, TREE_TYPE_JSON);
-        if (raiz)
+        found = 1;
+        Element* root = yason_parse(text, len, TREE_TYPE_JSON);
+        if (root)
         {
-            Element* w = yason_find_element(raiz, "web");
+            Element* w = yason_find_element(root, "web");
             if (w && w->Value.Length > 0) snprintf(web, sizeof(web), "%s", w->Value.Content);
-            Element* p = yason_find_element(raiz, "port");
-            if (p && p->Value.Length > 0 && atoi(p->Value.Content) > 0) g_porta = atoi(p->Value.Content);
-            Element* c = yason_find_element(raiz, "cutFiles");
-            if (c && c->Value.Length > 0 && !frag_set_default_cut_mode(c->Value.Content))
-                printf("AVISO: cutFiles=\"%s\" desconhecido (use recode, smart ou copy); fica recode\n", c->Value.Content);
-            yb_free(raiz);
+            Element* p = yason_find_element(root, "port");
+            if (p && p->Value.Length > 0 && atoi(p->Value.Content) > 0) g_port = atoi(p->Value.Content);
+            Element* dp = yason_find_element(root, "directPort");
+            if (dp && dp->Value.Length > 0) g_direct_port = atoi(dp->Value.Content);
+            Element* dt = yason_find_element(root, "directTls");
+            if (dt && dt->Value.Length > 0) g_direct_tls = atoi(dt->Value.Content) != 0 || !strcmp(dt->Value.Content, "true");
+            Element* pa = yason_find_element(root, "publicAccess");
+            if (pa && pa->Value.Length > 0) g_public_access = !strcmp(pa->Value.Content, "true") || !strcmp(pa->Value.Content, "1");
+            Element* dv = yason_find_element(root, "directVideo");
+            if (dv && dv->Value.Length > 0) snprintf(g_direct_video, sizeof(g_direct_video), "%s", dv->Value.Content);
+            Element* c = yason_find_element(root, "cutFiles");
+            if (c && c->Value.Length > 0) snprintf(g_cut_mode, sizeof(g_cut_mode), "%s", c->Value.Content);
+            Element* mf = yason_find_element(root, "minFreeMB");
+            if (mf && mf->Value.Length > 0) g_min_free_mb = atoll(mf->Value.Content);
+            Element* lm = yason_find_element(root, "libraryMaxMB");
+            if (lm && lm->Value.Length > 0) g_library_max_mb = atoll(lm->Value.Content);
+            Element* mp = yason_find_element(root, "mediaProcess");
+            if (mp && mp->Value.Length > 0) g_media_process = !strcmp(mp->Value.Content, "true") || !strcmp(mp->Value.Content, "1");
+            Element* ms = yason_find_element(root, "mediaStallMs");
+            if (ms && ms->Value.Length > 0) g_media_stall_ms = atoi(ms->Value.Content);
+            free_tree(root);
         }
-        else printf("AVISO: %s nao e um JSON valido; usando os padroes\n", arq);
-        memop_free_raw(texto);
+        else printf("WARNING: %s is not valid JSON; using the defaults\n", file);
+        memop_free_raw(text);
     }
 
-    char junto[MAX_PATH * 2];
-    if (!web[0])                         snprintf(junto, sizeof(junto), "%s", exe);
-    else if (caminho_absoluto(web))      snprintf(junto, sizeof(junto), "%s", web);
-    else                                 snprintf(junto, sizeof(junto), "%s" CFG_SEP "%s", exe, web);
-    caminho_completo(g_web, sizeof(g_web), junto);
+    /* APPSERVERTESTER_WEB replaces the web folder (the screen tests use their own, with sessions
+     * they generate -- the user's library is not touched; like REALTIME_VIDEO_LIBRARY) */
+    const char* web_env = getenv("APPSERVERTESTER_WEB");
+    if (web_env && web_env[0]) snprintf(web, sizeof(web), "%s", web_env);
+
+    char joined[MAX_PATH * 2];
+    if (!web[0])                         snprintf(joined, sizeof(joined), "%s", exe);
+    else if (is_absolute(web))           snprintf(joined, sizeof(joined), "%s", web);
+    else                                 snprintf(joined, sizeof(joined), "%s" CFG_SEP "%s", exe, web);
+    full_path(g_web, sizeof(g_web), joined);
     size_t n = strlen(g_web);
     while (n > 3 && (g_web[n - 1] == '\\' || g_web[n - 1] == '/')) g_web[--n] = '\0';
 
-    printf("Configuracao: %s (%s)\n", arq, achou ? "lida" : "ausente: padroes");
-    printf("Conteudo web: %s | porta %d\n", g_web, g_porta);
-    fflush(stdout);   // saida redirecionada (servico/journal): sem isto a linha ficava presa no buffer
+    printf("Configuration: %s (%s)\n", file, found ? "read" : "missing: defaults");
+    // Users file next to the executable, NOT in the web folder (it would be served).
+    snprintf(g_users_file, sizeof(g_users_file), "%s" CFG_SEP "appservertester-users.json", exe);
+    printf("Web content: %s | port %d\n", g_web, g_port);
+    printf("Access: %s | users: %s\n", g_public_access ? "public (no login needed)" : "login required", g_users_file);
+    fflush(stdout);   // redirected output (service/journal): without this the line stayed in the buffer
 }
 
-// ---- encerramento (RELEASE.html, item 2.1.9) -------------------------------------------------
-// Ctrl+C, fechar a janela, desligar a maquina (Windows) ou SIGINT/SIGTERM (Linux, servico): o
-// servidor para o ao vivo, cancela os preparos em andamento e espera eles sairem -- cada sessao
-// fica "cancelled", sem saida publicada -- e so entao sai. Antes o processo morria na hora: a
-// sessao ficava "running" e a pasta com a saida pela metade.
-static volatile int g_parar = 0, g_encerrado = 0;
+// ---- shutdown (RELEASE.html, item 2.1.9) --------------------------------------------------------
+// Ctrl+C, closing the window, shutting the machine down (Windows) or SIGINT/SIGTERM (Linux, service):
+// the server stops the live part, cancels the preparations in progress and waits for them to leave
+// -- each session becomes "cancelled", with no published output -- and only then exits. The process
+// used to die at once: the session stayed "running" and the folder with half the output.
+static volatile int g_stop = 0, g_finished = 0;
 #ifdef _WIN32
-static BOOL WINAPI ao_parar(DWORD tipo)
+static BOOL WINAPI on_stop(DWORD type)
 {
-    g_parar = 1;
-    // Fechar a janela, logoff e desligamento matam o processo assim que este handler volta:
-    // segura ate o main terminar o encerramento (o Windows da alguns segundos).
-    if (tipo == CTRL_CLOSE_EVENT || tipo == CTRL_LOGOFF_EVENT || tipo == CTRL_SHUTDOWN_EVENT)
-        for (int i = 0; i < 100 && !g_encerrado; i++) Sleep(100);
+    g_stop = 1;
+    // Closing the window, logoff and shutdown kill the process as soon as this handler returns:
+    // hold until main finishes the shutdown (Windows gives a few seconds).
+    if (type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT || type == CTRL_SHUTDOWN_EVENT)
+        for (int i = 0; i < 100 && !g_finished; i++) Sleep(100);
     return TRUE;
 }
-static void prepara_parada(void) { SetConsoleCtrlHandler(ao_parar, TRUE); }
+static void prepare_stop(void) { SetConsoleCtrlHandler(on_stop, TRUE); }
 #else
 #include <signal.h>
-static void ao_sinal(int s) { (void)s; g_parar = 1; }
-static void prepara_parada(void)
+static void on_signal(int s) { (void)s; g_stop = 1; }
+static void prepare_stop(void)
 {
-    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = ao_sinal; sigemptyset(&sa.sa_mask);
+    struct sigaction sa; memset(&sa, 0, sizeof(sa)); sa.sa_handler = on_signal; sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, 0); sigaction(SIGTERM, &sa, 0);
 }
 #endif
 
-//int main(int argc, char* argv[])
 int main()
 {
-    platform_init();   // inicializa memory_pool + thread hooks do xplatbase (auto-init foi suprimido)
-    config_carregar();
-    {
-        char hls[MAX_PATH + 8];
-        snprintf(hls, sizeof(hls), "%s\\hls", g_web);
-        frag_session_init(hls);          // raiz das sessoes de fragmentacao (uma subpasta por sessao)
-        frag_set_public_prefix("/hls");  // como essa raiz aparece nas URLs: <web>/hls e servida em /hls
-    }
+    platform_init();   // initializes memory_pool + the xplatbase thread hooks (auto-init was suppressed)
+    load_config();
 
-    // Monitor de vazamento da xplatbase. ATENCAO: o platform_init() acima JA chama
-    // mem_leak_watch_start(NULL) -- chamar de novo aqui seria no-op ("ja rodando").
-    // O que falta e disparar a varredura, porque os limiares padrao (70%/90% da RAM
-    // fisica) fazem o scan automatico praticamente nunca acontecer. Com
+    char library[MAX_PATH + 8];
+    snprintf(library, sizeof(library), "%s" CFG_SEP "hls", g_web);   // <web>/hls is served at /hls
+
+    // The xplatbase leak monitor. NOTE: platform_init() above ALREADY calls mem_leak_watch_start(NULL).
+    // What is missing is to trigger the scan, because the default thresholds (70%/90% of physical RAM)
+    // make the automatic scan practically never happen. With
     //   set MEDIA_LEAK_WATCH=1
-    // o scan roda ao FIM DE CADA sessao, que e a fronteira que interessa.
-    //
-    // Como ler o mem_leak_watch.log (limitacoes documentadas em mem_leak_watch.h):
-    //   - so varre spans de size-class (<=16KB); os buffers de FRAME sao blocos LARGE
-    //     e NAO entram na varredura -- para eles o sinal e o campo "memory" do
-    //     session.json (balanco de memop_get_stats por sessao);
-    //   - nao usa .data/.bss como raiz, entao qualquer ponteiro cuja unica referencia
-    //     viva seja uma variavel estatica aparece como falso positivo.
+    // the scan runs at the END OF EACH session, which is the boundary that matters. How to read
+    // mem_leak_watch.log: see mem_leak_watch.h (only size-class spans; frame buffers are LARGE blocks
+    // -- for them the signal is the "memory" field of session.json; static variables show up as false
+    // positives).
+    int leak_scan = 0;
     {
         char* on = 0; size_t on_len = 0;
         if (_dupenv_s(&on, &on_len, "MEDIA_LEAK_WATCH") == 0 && on && on[0] == '1')
         {
-            frag_session_set_leak_scan(1);
-            printf("[mem] varredura de alcancabilidade ao fim de cada sessao (mem_leak_watch.log)\n");
+            leak_scan = 1;
+            printf("[mem] reachability scan at the end of each session (mem_leak_watch.log)\n");
         }
         if (on) free(on);
     }
@@ -212,50 +236,60 @@ int main()
 
 
     FunctionBindList* bind = bind_list_create();
-    app_add_receiver(bind, "service/login", app_login, true);
-    // Longas: rodam na pista longa, fora dos workers que atendem as rotas curtas.
-    //   video/prepare  : grava o upload e analisa o MP4 antes de responder
-    //   media/devices  : enumera hardware (pode levar segundos no Windows)
-    // Os fluxos (prepare-stream, prepare-dash, convert) sao CURTOS: iniciam um job e assinam
-    // o topico dele; o trabalho de minutos roda no job, nao no handler.
-    app_add_receiver_longa(bind, "video/prepare", hls_prepare_video);
-    app_add_receiver(bind, "video/prepare-stream", hls_stream_video, true);
-    app_add_receiver(bind, "video/prepare-dash", dash_stream_video, true);
-    app_add_receiver(bind, "video/convert", convert_file, true);
-    app_add_receiver(bind, "session", session_route, true);
-    app_add_receiver_longa(bind, "media/devices", device_route);
-    app_add_receiver(bind, "live", live_route, true);
-
+    // One attach (appserver_start.h): media library (sessions under <web>/hls), preparation,
+    // devices, live HLS; real-time video (rooms, WebRTC sessions, direct session); and the
+    // first-use routes /api/start. Only what differs from the defaults is filled in.
+    AppStartConfig start = appstart_config_default();
+    start.Users.StorePath    = g_users_file;
+    start.Users.PublicAccess = g_public_access;
+    test_camera_install(getenv("APPSERVERTESTER_CAMERA"));
+    start.Media.LibraryPath    = library;
+    start.Media.PublicPrefix   = "/hls";
+    start.Media.DefaultCutMode = g_cut_mode[0] ? g_cut_mode : NULL;
+    start.Media.LeakScan       = leak_scan;
+    if (g_min_free_mb >= 0) start.Media.MinFreeMB = g_min_free_mb;
+    start.Media.LibraryMaxMB   = g_library_max_mb;
+    if (g_media_process >= 0) start.Media.MediaProcess = g_media_process;
+    if (g_media_stall_ms > 0) start.Media.MediaStallMs = g_media_stall_ms;
+    const char* rt_library = getenv("REALTIME_VIDEO_LIBRARY");
+    start.Realtime.LibraryPath  = rt_library && rt_library[0] ? rt_library : NULL;   // NULL = the media library
+    start.Realtime.Acceleration = getenv("REALTIME_VIDEO_ACCELERATION");
+    start.Realtime.DirectPort   = g_direct_port;
+    start.Realtime.DirectTls    = g_direct_tls;
+    start.Realtime.DirectVideo  = g_direct_video[0] ? g_direct_video : NULL;
+    {   // live video settings, for the tests: REALTIME_VIDEO_SIZE=1280x720, _FPS, _BITRATE, _FORWARD=1
+        const char* z = getenv("REALTIME_VIDEO_SIZE"), * f = getenv("REALTIME_VIDEO_FPS"), * r = getenv("REALTIME_VIDEO_BITRATE"), * w = getenv("REALTIME_VIDEO_FORWARD");
+        if (z) sscanf(z, "%dx%d", &start.Realtime.Video.Width, &start.Realtime.Video.Height);
+        if (f) start.Realtime.Video.Fps = atoi(f);
+        if (r) start.Realtime.Video.BitrateMax = (unsigned)atoi(r);
+        if (w) start.Realtime.Video.ForwardH264 = atoi(w);
+    }
 
     Notification = app_add_emitter(bind, "service/notification");
 
-    AppServerConfig cfg = appserver_config_default();
+    AppServerConfig cfg = start.Server;
     cfg.AgentName           = "video-service";
-    cfg.Port                = g_porta;
+    cfg.Port                = g_port;
     cfg.Prefix              = "api";
     cfg.WebContentPath      = g_web;
-    cfg.EnableHealthMonitor = true;   // com painel de saude: a pagina web tem o health-box
-    // Aparelho com bateria: pool em economia; os jobs de video pedem performance enquanto rodam.
-    cfg.PerfilPool          = POOL_PERFIL_ECONOMIA;
-    AppServerInfo* server = appserver_create(&cfg, bind);
-    (void)server;
-    prepara_parada();
+    cfg.EnableHealthMonitor = true;   // with the health panel: the web page has the health-box
+    // Battery device: pool in economy mode; the video jobs ask for performance while they run.
+    cfg.PoolProfile          = POOL_PERFIL_ECONOMIA;
+    start.Server = cfg;
+    AppServerInfo* server = appstart_server_create(&start, bind);
+    if (!server) printf("ERROR: the server did not start (see the log)\n");
+    prepare_stop();
 
-    //int data = 12344;
-
-    //Notification(&data, Notification_Result);
-
-    while (!g_parar)
+    while (!g_stop)
         Sleep(200);
 
-    printf("[servidor] encerrando: parando o ao vivo e cancelando os preparos em andamento...\n"); fflush(stdout);
-    live_shutdown_all();
+    printf("[server] shutting down: stopping the live part and cancelling the preparations in progress...\n"); fflush(stdout);
     {
-        int restam = frag_session_cancel_all(30000);   // cada sessao em preparo fica "cancelled"
-        if (restam) printf("[servidor] %d preparo(s) nao sairam em 30 s\n", restam);
+        int left = appstart_server_stop(server, 30000);   // live part first; each session being prepared becomes "cancelled"
+        if (left) printf("[server] %d preparation(s) did not leave in 30 s\n", left);
     }
     appserver_shutdown();
-    printf("[servidor] encerrado\n"); fflush(stdout);
-    g_encerrado = 1;
+    printf("[server] finished\n"); fflush(stdout);
+    g_finished = 1;
     return 0;
-}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           
+}

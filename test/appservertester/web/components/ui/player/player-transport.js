@@ -17,7 +17,7 @@
 //  para instanciar: o video-player.js instala estes metodos no prototipo do VideoPlayer, e
 //  'this' e o proprio player. O corpo e o mesmo de antes da divisao.
 
-export class PlayerTransporte
+export class PlayerTransport
 {
     // ---- Transporte ----------------------------------------------------------------
     // Os cinco handlers estavam VAZIOS: os botoes existiam e nao faziam nada.
@@ -28,10 +28,10 @@ export class PlayerTransporte
     {
         const v = this.video;
         if (!v || !isFinite(t)) return;
-        let fim = v.duration;
-        if (!isFinite(fim) && v.seekable && v.seekable.length) fim = v.seekable.end(v.seekable.length - 1);
-        if (!isFinite(fim)) fim = t;
-        v.currentTime = Math.max(0, Math.min(t, Math.max(0, fim - 0.05)));
+        let end = v.duration;
+        if (!isFinite(end) && v.seekable && v.seekable.length) end = v.seekable.end(v.seekable.length - 1);
+        if (!isFinite(end)) end = t;
+        v.currentTime = Math.max(0, Math.min(t, Math.max(0, end - 0.05)));
     }
 
     // Quadros por segundo da fonte, para o passo de um quadro. Sem o dado, 30 -- errar por
@@ -45,7 +45,7 @@ export class PlayerTransporte
     on_stop()
     {
         if (!this.video) return;
-        this._quer_tocar = false;
+        this._wants_play = false;
         this.video.pause();
         this.seek_to(0);
     }
@@ -88,10 +88,13 @@ export class PlayerTransporte
         const dev = this.current_device();
         const is_file = !!dev && dev.kind === 'file';
         this.source_button.disabled = !is_file || !this.session_id() || !!this._uploading;
-        if (!this.frag_start_btn) return;
+        // WebRTC: basta a sessao (envio de camera ou recepcao pura do servidor).
         // Camera: basta a sessao (nao ha upload). Arquivo: precisa do plano ja lido.
-        this.frag_start_btn.disabled = this.is_camera()
+        const is_webrtc = this.protocol_select && this.protocol_select.value === 'webrtc';
+        this.frag_start_btn.disabled = is_webrtc
             ? (!this.session_id() || !!this._uploading)
-            : (!this._plan || !this.session_id() || !!this._uploading);
+            : this.is_camera()
+                ? (!this.session_id() || !!this._uploading)
+                : (!this._plan || !this.session_id() || !!this._uploading);
     }
 }

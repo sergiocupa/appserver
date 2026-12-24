@@ -1,0 +1,118 @@
+//  Simulated camera. See test_camera.h.
+//
+//  It announces modes on purpose: a 4K one at 5 fps (that must NOT be chosen), a small one and the
+//  one of the test -- 1280x720 at 30 fps, raw or already encoded in H.264 (a key frame every 2 s).
+
+#include "test_camera.h"
+#include "camera_select.h"
+#include "media_codec.h"
+#include "gw_decode.h"
+#include "../unittests/synthetic_source.h"
+#include "base/wrtc_time.h"
+#include <stdio.h>
+#include <string.h>
+
+static int g_h264;
+
+static void add(DevInfo* d, const char* label, int raw, int w, int h, double fps)
+{
+    DevStream* s = &d->Streams[d->StreamCount++];
+    snprintf(s->Label, sizeof(s->Label), "%s", label);
+    s->Raw = raw; s->Codec = raw ? MEDIA_CODEC_NONE : MEDIA_CODEC_H264; s->PixFmt = raw ? GW_PIX_NV12 : GW_PIX_NONE; s->Supported = 1;
+    s->Res[0].Width = w; s->Res[0].Height = h; s->Res[0].Fps[0] = fps; s->Res[0].FpsCount = 1; s->ResCount = 1;
+}
+
+static void describe(DevInfo* d)
+{
+    memset(d, 0, sizeof(*d));
+    snprintf(d->Id, sizeof(d->Id), "test-camera"); snprintf(d->Name, sizeof(d->Name), "Simulated camera"); snprintf(d->Kind, sizeof(d->Kind), "camera");
+    add(d, "YUY2", 1, 3840, 2160, 5);
+    add(d, "NV12", 1, 640, 480, 30);
+    if (g_h264) add(d, "H264", 0, 1280, 720, 30); else add(d, "I420", 1, 1280, 720, 30);
+}
+
+static int enumerate(DevList* out, void* user) { (void)user; memset(out, 0, sizeof(*out)); describe(&out->Items[0]); return out->Count = 1; }
+
+typedef struct { MediaSource* raw; MediaEncoder* enc; int w, h, fps; long long n; uint64_t t0; uint8_t* pk; int cap; } Cam;
+
+static int cam_info(MediaSource* s, MediaStreamInfo* out, int max, int* count)
+{
+    Cam* c = (Cam*)s->Ctx;
+    if (max < 1) return 0;
+    memset(out, 0, sizeof(*out));
+    out->Type = MSTREAM_VIDEO; out->Width = c->w; out->Height = c->h; out->Fps = c->fps;
+    out->Raw = !c->enc; out->PixFmt = c->enc ? GW_PIX_NONE : GW_PIX_I420; out->Codec = c->enc ? MEDIA_CODEC_H264 : MEDIA_CODEC_NONE;
+    if (count) *count = 1;
+    return 1;
+}
+
+static int cam_read(MediaSource* s, GwPacket* pkt)
+{
+    Cam* c = (Cam*)s->Ctx;
+    for (;;)
+    {
+        int r = c->raw->Read(c->raw, pkt);
+        if (r != 1) return r;
+        uint64_t when = c->t0 + (uint64_t)(c->n * 1000000 / c->fps), now = wrtc_now_us();
+        if (now < when) wrtc_sleep_ms((uint32_t)((when - now) / 1000 + 1));
+        else if (now > when + 500000) c->t0 = now - (uint64_t)(c->n * 1000000 / c->fps);   // nobody was reading: no burst
+        if (!c->enc) { c->n++; return 1; }
+
+        MediaFrame f; MediaPacket p;
+        size_t ny = (size_t)c->w * c->h;
+        memset(&f, 0, sizeof(f));
+        f.Kind = MEDIA_KIND_VIDEO; f.Width = c->w; f.Height = c->h; f.Pts = c->n++;
+        f.Y = pkt->Data; f.StrideY = c->w; f.U = f.Y + ny; f.StrideU = c->w / 2; f.V = f.U + ny / 4; f.StrideV = c->w / 2;
+        if (c->enc->SendFrame(c->enc, &f) < 0) return -1;
+        if (c->enc->ReceivePacket(c->enc, &p) != 1) continue;
+        pkt->Data = p.Data; pkt->Size = p.Size; pkt->KeyFrame = p.KeyFrame;
+        return 1;
+    }
+}
+
+static int cam_live(MediaSource* s) { (void)s; return 1; }
+
+static void cam_close(MediaSource* s)
+{
+    Cam* c = (Cam*)s->Ctx;
+    if (c->enc) c->enc->Close(c->enc);
+    if (c->raw) c->raw->Close(c->raw);
+    GW_FREE(c); GW_FREE(s);
+}
+
+static MediaSource* open_cam(const CameraParams* p, void* user)
+{
+    (void)user;
+    DevInfo* d = (DevInfo*)GW_CALLOC(1, sizeof(DevInfo));
+    CamMode m[8]; int n, i;
+    if (!d) return 0;
+    describe(d); n = camera_modes_of(d, m, 8); i = camera_select(m, n, p);
+    GW_FREE(d);
+    if (i < 0) return 0;
+
+    MediaSource* s = (MediaSource*)GW_CALLOC(1, sizeof(MediaSource));
+    Cam* c = (Cam*)GW_CALLOC(1, sizeof(Cam));
+    if (!s || !c) { GW_FREE(s); GW_FREE(c); return 0; }
+    s->Ctx = c; s->Info = cam_info; s->Read = cam_read; s->IsLive = cam_live; s->Close = cam_close;
+    c->w = m[i].Width; c->h = m[i].Height; c->fps = (int)m[i].Fps; c->t0 = wrtc_now_us();
+    c->raw = source_synthetic(c->w, c->h, c->fps, 1 << 30);
+    if (!m[i].Raw)
+    {
+        MediaEncoderParams e; memset(&e, 0, sizeof(e));
+        e.Codec = MEDIA_CODEC_H264; e.Width = c->w; e.Height = c->h; e.Fps = c->fps; e.BitrateBps = 3000000;
+        e.GopFrames = c->fps * 2; e.Threads = 1; e.Accel = MEDIA_ACCEL_SOFTWARE;
+        c->enc = media_encoder_open(&e);
+    }
+    if (!c->raw || (!m[i].Raw && !c->enc)) { cam_close(s); return 0; }
+    return s;
+}
+
+int test_camera_install(const char* kind)
+{
+    if (!kind || !kind[0]) return 0;
+    g_h264 = !strcmp(kind, "h264");
+    device_enum_set_test(enumerate, 0);
+    source_camera_set_test(open_cam, 0);
+    printf("[test] simulated camera: %s 1280x720 at 30 fps\n", g_h264 ? "H.264" : "raw"); fflush(stdout);
+    return 1;
+}

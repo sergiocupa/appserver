@@ -17,7 +17,7 @@
 //  para instanciar: o video-player.js instala estes metodos no prototipo do VideoPlayer, e
 //  'this' e o proprio player. O corpo e o mesmo de antes da divisao.
 
-export class PlayerBarra
+export class PlayerBar
 {
     // ---- Barra do player (seek de reproducao) ----------------------------
 
@@ -62,7 +62,7 @@ export class PlayerBarra
         set('stat-fps',        this.format_fps(source.fps));
         set('stat-vbitrate',   this.format_bitrate(source.vbitrate));
         set('stat-pixfmt',     source.pixfmt || '—');
-        set('stat-acodec',     source.acodec ? source.acodec.toUpperCase() : 'sem áudio');
+        set('stat-acodec',     source.acodec ? source.acodec.toUpperCase() : 'no audio');
         set('stat-achannels',  source.achannels ? this.format_channels(source.achannels) : '—');
         set('stat-asample',    source.asamplerate ? this.format_samplerate(source.asamplerate) : '—');
         set('stat-duration',   plan?.duration ? this.format_time(plan.duration) : '—');
@@ -84,6 +84,17 @@ export class PlayerBarra
         if (width && height) set('stat-resolution', `${width}×${height}`);
         const formatted = this.format_bitrate(bitrate);
         if (formatted !== '—') set('stat-vbitrate', formatted);
+    }
+
+    // Rotulo dos codecs a partir do CODECS do manifesto (RFC 6381: "avc1.64001f", "hvc1.1.6.L93.B0",
+    // "mp4a.40.2"...). Item 6.1: o HLS mostrava "H264/AAC" fixo, mesmo num HLS em H.265.
+    codecs_label(video, audio)
+    {
+        const v = String(video || '').toLowerCase(), a = String(audio || '').toLowerCase();
+        const rv = /^(avc1|avc3)/.test(v) ? 'H264' : /^(hvc1|hev1)/.test(v) ? 'H265' : /^av01/.test(v) ? 'AV1'
+                 : /^vp0?9/.test(v) ? 'VP9' : /^vp0?8/.test(v) ? 'VP8' : (v ? v.split('.')[0].toUpperCase() : '—');
+        const ra = /^mp4a/.test(a) ? 'AAC' : /^opus/.test(a) ? 'Opus' : /^(ac-3|ec-3)/.test(a) ? a.toUpperCase() : (a ? a.split('.')[0].toUpperCase() : 'no audio');
+        return [rv, ra];
     }
 
     // Atualiza o codec exibido no painel para o que esta REALMENTE em reproducao (saida),

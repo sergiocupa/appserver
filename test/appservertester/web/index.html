@@ -13,6 +13,8 @@
             onerror="var s=document.createElement('script');s.src='https://cdn.dashjs.org/v4.7.4/dash.all.min.js';document.head.appendChild(s);"></script>
     <script type="module" src="components/ui/authentication/login-box.js"></script>
     <script type="module" src="components/ui/player/video-player.js"></script>
+    <script type="module" src="components/ui/start/start-box.js"></script>
+    <script type="module" src="components/ui/users/users-admin.js"></script>
     <!-- Painel de saude do servidor (canto superior direito). Le /api/health.
 
          NOTA sobre um defeito do servidor que NAO e deste painel: servindo esta pagina
@@ -35,7 +37,14 @@
     </header>
     <main>
         <login-box></login-box>
-        <video-player></video-player>
+        <users-admin></users-admin>
+        <!-- Primeiro uso: quatro acoes com os padroes do servidor (/api/start). A tela completa
+             fica em "Advanced options". -->
+        <start-box></start-box>
+        <details class="advanced">
+            <summary>Advanced options</summary>
+            <video-player></video-player>
+        </details>
     </main>
     <footer>
     </footer>

@@ -31,48 +31,48 @@ export class PlayerVolume
     //  anonima, com dados do site bloqueados, o proprio LEITOR lanca excecao -- nao basta
     //  tratar o valor ausente.
 
-    volume_aplicar(v, tambem_desmudar)
+    volume_apply(v, also_unmute)
     {
         const vol = Math.min(1, Math.max(0, v));
         this.video.volume = vol;
         // Mexer na barra e um pedido de som: sair do mudo junto e o que se espera.
-        if (tambem_desmudar !== false && vol > 0) this.video.muted = false;
+        if (also_unmute !== false && vol > 0) this.video.muted = false;
         if (vol === 0) this.video.muted = true;
-        this.volume_guardar();
+        this.volume_save();
         // Sincroniza AQUI, e nao so pelo volumechange: o evento e assincrono e, se o
         // elemento de video for recriado, o ouvinte fica preso no antigo. Chamar direto
         // garante que a barra e o icone acompanham sempre.
-        this.volume_sincronizar();
+        this.volume_sync();
     }
 
-    volume_passo(d)
+    volume_step(d)
     {
         const base = this.video.muted ? 0 : this.video.volume;
-        this.volume_aplicar(base + d);
+        this.volume_apply(base + d);
     }
 
-    mudo_alternar()
+    mute_toggle()
     {
         // Sair do mudo com o volume em zero nao devolveria som nenhum: restaura o ultimo
         // valor audivel, ou meio volume se nunca houve um.
         if (this.video.muted)
         {
             this.video.muted = false;
-            if (this.video.volume === 0) this.video.volume = this._vol_anterior || 0.5;
+            if (this.video.volume === 0) this.video.volume = this._vol_previous || 0.5;
         }
         else
         {
-            if (this.video.volume > 0) this._vol_anterior = this.video.volume;
+            if (this.video.volume > 0) this._vol_previous = this.video.volume;
             this.video.muted = true;
         }
-        this.volume_guardar();
-        this.volume_sincronizar();
+        this.volume_save();
+        this.volume_sync();
     }
 
-    volume_sincronizar()
+    volume_sync()
     {
-        const mudo = this.video.muted || this.video.volume === 0;
-        const vol  = mudo ? 0 : this.video.volume;
+        const muted = this.video.muted || this.video.volume === 0;
+        const vol  = muted ? 0 : this.video.volume;
 
         if (this.volume_slider)
         {
@@ -81,15 +81,15 @@ export class PlayerVolume
         }
         if (this.mute_btn)
         {
-            const nivel = mudo ? 'mudo' : (vol < 0.5 ? 'baixo' : 'alto');
-            this.mute_btn.dataset.nivel = nivel;
-            this.mute_btn.setAttribute('aria-pressed', mudo ? 'true' : 'false');
-            this.mute_btn.setAttribute('aria-label', mudo ? 'Tirar do mudo' : 'Mudo');
-            this.mute_btn.title = mudo ? 'Tirar do mudo (M)' : 'Mudo (M)';
+            const level = muted ? 'muted' : (vol < 0.5 ? 'low' : 'high');
+            this.mute_btn.dataset.level = level;
+            this.mute_btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+            this.mute_btn.setAttribute('aria-label', muted ? 'Unmute' : 'Muted');
+            this.mute_btn.title = muted ? 'Unmute (M)' : 'Mute (M)';
         }
     }
 
-    volume_guardar()
+    volume_save()
     {
         try
         {
@@ -99,21 +99,21 @@ export class PlayerVolume
         catch { /* sem armazenamento: o volume vale so para esta visita */ }
     }
 
-    volume_restaurar()
+    volume_restore()
     {
-        let vol = 1, mudo = false;
+        let vol = 1, muted = false;
         try
         {
             const v = localStorage.getItem('vp.volume');
             const m = localStorage.getItem('vp.muted');
             if (v !== null && isFinite(parseFloat(v))) vol = Math.min(1, Math.max(0, parseFloat(v)));
-            if (m !== null) mudo = (m === '1');
+            if (m !== null) muted = (m === '1');
         }
         catch { /* idem */ }
 
         this.video.volume = vol;
-        this.video.muted  = mudo;
-        this._vol_anterior = vol > 0 ? vol : 0.5;
-        this.volume_sincronizar();
+        this.video.muted  = muted;
+        this._vol_previous = vol > 0 ? vol : 0.5;
+        this.volume_sync();
     }
 }

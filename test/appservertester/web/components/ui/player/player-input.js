@@ -17,7 +17,7 @@
 //  para instanciar: o video-player.js instala estes metodos no prototipo do VideoPlayer, e
 //  'this' e o proprio player. O corpo e o mesmo de antes da divisao.
 
-export class PlayerEntrada
+export class PlayerInput
 {
     // ---- Entrada / Saida ----------------------------------------------------
     // A arvore da entrada vem inteira de /api/media/devices (device -> stream ->
@@ -38,14 +38,14 @@ export class PlayerEntrada
         catch (error)
         {
             this._devices = [];
-            this.in_note.textContent = 'Falha ao listar dispositivos: ' + error.message;
+            this.in_note.textContent = 'Failed to list devices: ' + error.message;
             return;
         }
 
         // "Arquivo" existe SEMPRE: o servidor so lista o arquivo depois do envio (source.mp4
         // da sessao); antes disso a opcao e local, e serve para liberar o botao de abrir.
         if (!this._devices.some(d => d.kind === 'file'))
-            this._devices.unshift({ id: '', name: 'selecionar arquivo...', kind: 'file', streams: [] });
+            this._devices.unshift({ id: '', name: 'select file...', kind: 'file', streams: [] });
 
         const previous = this.in_device.value;
         this.in_device.innerHTML = '';
@@ -54,7 +54,7 @@ export class PlayerEntrada
         {
             const opt = document.createElement('option');
             opt.value = String(i);
-            opt.textContent = (d.kind === 'file' ? 'Arquivo: ' : 'Camera: ') + d.name;
+            opt.textContent = (d.kind === 'file' ? 'File: ' : 'Camera: ') + d.name;
             this.in_device.appendChild(opt);
         });
         if (!this._devices.some(d => d.kind !== 'file'))
@@ -62,7 +62,7 @@ export class PlayerEntrada
             const opt = document.createElement('option');
             opt.value = '';
             opt.disabled = true;
-            opt.textContent = this._captureAvailable ? 'Nenhuma camera encontrada' : 'Captura indisponivel neste sistema';
+            opt.textContent = this._captureAvailable ? 'No camera found' : 'Capture unavailable on this system';
             this.in_device.appendChild(opt);
         }
         this.in_device.value = [...this.in_device.options].some(o => o.value === previous && !o.disabled) ? previous : '0';
@@ -86,7 +86,7 @@ export class PlayerEntrada
         {
             const opt = document.createElement('option');
             opt.value = String(i);
-            opt.textContent = st.label + (st.supported ? '' : ' (nao suportado)');
+            opt.textContent = st.label + (st.supported ? '' : ' (not supported)');
             opt.disabled = !st.supported;
             this.in_codec.appendChild(opt);
         });
@@ -99,10 +99,10 @@ export class PlayerEntrada
         // escolhe e' a SAIDA (codec/fps/bitrate) e a resolucao na barra do player.
         const is_file = dev && dev.kind === 'file';
         this.in_codec.disabled = is_file || streams.length <= 1;
-        const file_name = this._file_name ? ` Selecionado: ${this._file_name}.` : '';
+        const file_name = this._file_name ? ` Selected: ${this._file_name}.` : '';
         this.in_note.textContent = !dev ? ''
-            : is_file ? 'Arquivo: clique no botao ao lado da fonte para abrir. Resolucao, FPS e codec vem do proprio video.' + file_name
-                      : 'Camera: formato de captura definido pelo servidor. A resolucao de SAIDA fica na barra do player.';
+            : is_file ? 'File: click the button next to the source to open. Resolution, FPS and codec come from the video itself.' + file_name
+                      : 'Camera: capture format set by the server. The OUTPUT resolution is in the player bar.';
         this.update_source_button();
 
         this.populate_input_resolutions();
@@ -159,21 +159,47 @@ export class PlayerEntrada
     {
         if (!this.out_note) return;
         this.update_output_labels();
-        const nada = !this.out_codec.value && !this.out_resolution.value &&
+        const nothing = !this.out_codec.value && !this.out_resolution.value &&
                      !this.out_fps.value && !this.out_bitrate.value;
         const auto = this.protocol_select && this.protocol_select.value === 'auto';
         const hevc = this._plan && /^(hevc|h265)$/i.test((this._plan.source || {}).vcodec || '');
-        // Camera: ao vivo em HLS, pista unica, resolucao pela barra do player. Sobra para a
-        // SAIDA o que faz sentido em tempo real: codec, FPS e bitrate.
-        if (this.is_camera())
+        const is_webrtc = this.protocol_select && this.protocol_select.value === 'webrtc';
+        if (this.webrtc_group) this.webrtc_group.hidden = !is_webrtc && !this.is_camera();
+
+        // Camera ou WebRTC Continuo
+        if (this.is_camera() || is_webrtc)
         {
             this.out_resolution.disabled = true;
             this.out_codec.disabled = false; this.out_fps.disabled = false; this.out_bitrate.disabled = false;
-            if (this.protocol_select) this.protocol_select.disabled = true;
-            if (this.frag_start_btn) this.frag_start_btn.textContent = this._live_on ? 'Parar' : 'Transmitir';
+            if (this.protocol_select) this.protocol_select.disabled = false;
+            
+            const btn_label = is_webrtc 
+                ? (this._webrtc_active ? 'End Session' : 'Start WebRTC')
+                : (this._live_on ? 'Stop' : 'Stream');
+            if (this.frag_start_btn) this.frag_start_btn.textContent = btn_label;
 
             const st = this.current_input_stream();
             const encoded = !!(st && st.codec);
+            const rx_mode = this.webrtc_rx_mode ? this.webrtc_rx_mode.value : 'server-source';
+
+            if (is_webrtc)
+            {
+                const texts = {
+                    'server-source':      'The server sends the session file over the WebRTC connection, without reencoding (H.264; the AAC audio becomes Opus).',
+                    'server-live':        'The server decodes the session file and reencodes it live in H.264, honoring keyframe requests and the connection rate.',
+                    'server-composition': 'The server composes the session file twice, side by side, and sends the screen reencoded in H.264.',
+                    'camera':             'This browser’s camera goes to the server, which records without reencoding (MP4, MP4 in parts or HLS) in the session folder.'
+                };
+                this.out_note.textContent = texts[rx_mode] || '';
+
+                if (this.frag_hint)
+                {
+                    this.frag_hint.textContent = this._webrtc_active
+                        ? 'WebRTC session active. DataChannel and continuous media.'
+                        : 'Ready to start continuous WebRTC streaming.';
+                }
+                return;
+            }
 
             // Modo COMPRIMIDO: o codec de saida e' o da camera e ponto -- trocar obrigaria a
             // decodificar e recodificar justamente o que ja vem pronto. Modo CRU e' o unico
@@ -181,18 +207,18 @@ export class PlayerEntrada
             this.out_codec.disabled = encoded;
             if (encoded) this.out_codec.value = '';
 
-            const mexeu = !!this.out_fps.value || !!this.out_bitrate.value;
-            const escala = !!this.resolution_select.value &&
+            const touched = !!this.out_fps.value || !!this.out_bitrate.value;
+            const scale = !!this.resolution_select.value &&
                            this.resolution_select.value !== this.input_resolution_value();
             this.out_note.textContent = !encoded
-                ? `Modo cru da camera (${(st && st.label) || '?'}): sera codificado em ${this.out_codec.value ? this.out_codec.options[this.out_codec.selectedIndex].textContent : 'H.264'}. HLS em memoria, nada e gravado.`
-                : mexeu || escala
-                    ? `Conversao ativa (${escala ? 'resolucao menor que a da camera' : 'FPS/bitrate alterados'}): o gateway decodifica e recodifica em ${this.codec_name(st.codec)}.`
-                    : `Modo comprimido (${this.codec_name(st.codec)}): o bitstream da camera vai direto, sem passar pelo gateway.`;
+                ? `Raw camera mode (${(st && st.label) || '?'}): will be encoded in ${this.out_codec.value ? this.out_codec.options[this.out_codec.selectedIndex].textContent : 'H.264'}. HLS in memory, nothing is recorded.`
+                : touched || scale
+                    ? `Conversion active (${scale ? 'resolution smaller than the camera' : 'FPS/bitrate changed'}): the gateway decodes and reencodes in ${this.codec_name(st.codec)}.`
+                    : `Compressed mode (${this.codec_name(st.codec)}): the camera bitstream goes straight, without passing through the gateway.`;
             if (this.frag_hint)
                 this.frag_hint.textContent = this._live_on
-                    ? 'Transmitindo. "Parar" encerra e libera a memoria.'
-                    : `Pronto para transmitir em ${this.resolution_select.value || '...'}.`;
+                    ? 'Streaming. "Stop" ends it and frees the memory.'
+                    : `Ready to stream in ${this.resolution_select.value || '...'}.`;
             return;
         }
         if (this.protocol_select) this.protocol_select.disabled = false;
@@ -201,26 +227,26 @@ export class PlayerEntrada
         // (o servidor transcodifica o video inteiro no codec escolhido, ou so remuxa).
         const to_file = this.protocol_select && this.protocol_select.value === 'file';
         [this.out_resolution, this.out_fps, this.out_bitrate].forEach(el => { el.disabled = to_file; });
-        if (this.frag_start_btn) this.frag_start_btn.textContent = to_file ? 'Converter' : 'Fragmentar';
+        if (this.frag_start_btn) this.frag_start_btn.textContent = to_file ? 'Converter' : 'Fragment';
 
         const one_track = !!this.out_resolution.value;
         if (to_file)
             this.out_note.textContent = this.out_codec.value
-                ? `Arquivo unico no codec ${this.out_codec.options[this.out_codec.selectedIndex].textContent}: o video inteiro e reencodado, sem HLS/DASH.`
-                : 'Arquivo unico no codec do proprio arquivo: so remuxa, sem reencode.';
+                ? `Single file in codec ${this.out_codec.options[this.out_codec.selectedIndex].textContent}: the whole video is reencoded, no HLS/DASH.`
+                : 'Single file in the file’s own codec: only remuxes, no reencode.';
         else if (auto)
             this.out_note.textContent = hevc
-                ? 'Do arquivo: H.265 nao tem saida HLS (so avc1); sera convertido para H.264.'
+                ? 'From the file: H.265 has no HLS output (only avc1); it will be converted to H.264.'
                 : one_track
-                    ? 'Resolucao fixa = pista unica. Igual a do arquivo e sem outras mudancas: sem conversao (bypass), o caminho mais rapido.'
-                    : 'Do arquivo: mantem o codec do arquivo (sem conversao de codec) e gera a escada de resolucoes.';
+                    ? 'Fixed resolution = single track. Same as the file and no other changes: no conversion (bypass), the fastest path.'
+                    : 'From the file: keeps the file’s codec (no codec conversion) and generates the resolution ladder.';
         else
-            this.out_note.textContent = nada
-                ? 'Formato fixo: escada adaptativa de resolucoes no codec do formato.'
-                : 'Conversao ativa. Campos em branco herdam a entrada.';
+            this.out_note.textContent = nothing
+                ? 'Fixed format: adaptive resolution ladder in the format’s codec.'
+                : 'Conversion active. Blank fields inherit from the input.';
         if (this.frag_hint)
-            this.frag_hint.textContent = !this._plan ? 'Selecione um arquivo na ENTRADA.'
-                : `Pronto: ${this._file_name || 'arquivo'} (${to_file ? 'arquivo unico' : this.effective_protocol().startsWith('dash') ? 'DASH' : 'HLS'}).`;
+            this.frag_hint.textContent = !this._plan ? 'Select a file in the INPUT.'
+                : `Ready: ${this._file_name || 'file'} (${to_file ? 'file single' : this.effective_protocol().startsWith('dash') ? 'DASH' : 'HLS'}).`;
     }
 
     // Grava Entrada/Saida na sessao. A fragmentacao le dali -- assim a escolha sobrevive

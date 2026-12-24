@@ -13,17 +13,17 @@
 //  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
 
 
-import { PlayerControlOptions } from './player-opcoes.js';
-import { PlayerTransporte } from './player-transporte.js';
-import { PlayerAoVivo } from './player-ao-vivo.js';
-import { PlayerEntrada } from './player-entrada.js';
-import { PlayerSessoes } from './player-sessoes.js';
-import { PlayerBiblioteca } from './player-biblioteca.js';
-import { PlayerBarra } from './player-barra.js';
+import { PlayerControlOptions } from './player-options.js';
+import { PlayerTransport } from './player-transport.js';
+import { PlayerLive } from './player-live.js';
+import { PlayerInput } from './player-input.js';
+import { PlayerSessions } from './player-sessions.js';
+import { PlayerLibrary } from './player-library.js';
+import { PlayerBar } from './player-bar.js';
 import { PlayerVolume } from './player-volume.js';
-import { PlayerTelaCheia } from './player-tela-cheia.js';
-import { PlayerFaixas } from './player-faixas.js';
-import { PlayerRecuperacao } from './player-recuperacao.js';
+import { PlayerFullscreen } from './player-fullscreen.js';
+import { PlayerTracks } from './player-tracks.js';
+import { PlayerRecovery } from './player-recovery.js';
 
 export { PlayerControlOptions };   // continua exportado daqui, como antes da divisao
 
@@ -75,7 +75,7 @@ export class VideoPlayer extends HTMLElement
         this.frag_head              = this.shadowRoot.querySelector('#frag-head');
         this.frag_head_pct          = this.shadowRoot.querySelector('#frag-head-pct');
         this.frag_head_fill         = this.shadowRoot.querySelector('#frag-head-fill');
-        this.frag_head_decorrido    = this.shadowRoot.querySelector('#frag-head-decorrido');
+        this.frag_head_elapsed    = this.shadowRoot.querySelector('#frag-head-elapsed');
         this.frag_head_total        = this.shadowRoot.querySelector('#frag-head-total');
         this.session_select         = this.shadowRoot.querySelector('#session-select');
         this.session_new_btn        = this.shadowRoot.querySelector('#session-new');
@@ -116,6 +116,12 @@ export class VideoPlayer extends HTMLElement
         this.track_progress         = this.shadowRoot.querySelector('#track-progress');
         this.protocol_select        = this.shadowRoot.querySelector('#protocol');
         this.convert_link           = this.shadowRoot.querySelector('#convert-link');
+        this.webrtc_group           = this.shadowRoot.querySelector('#webrtc-group');
+        this.webrtc_rx_mode         = this.shadowRoot.querySelector('#webrtc-rx-mode');
+        this.webrtc_rx_codec        = this.shadowRoot.querySelector('#webrtc-rx-codec');
+        this.webrtc_datachannel     = this.shadowRoot.querySelector('#webrtc-datachannel');
+        this.webrtc_status_badge    = this.shadowRoot.querySelector('#webrtc-status-badge');
+        this.webrtc_note            = this.shadowRoot.querySelector('#webrtc-note');
         this.stop                  = this.shadowRoot.querySelector('#stop');
         this.back                  = this.shadowRoot.querySelector('#back');
         this.back_step             = this.shadowRoot.querySelector('#back-step');
@@ -198,7 +204,7 @@ export class VideoPlayer extends HTMLElement
         {
             // Nao sequestra a tecla enquanto o foco esta num campo: o 'f' de um nome de
             // arquivo digitado no formulario nao pode jogar a pagina em tela cheia.
-            if (this.digitando(e)) return;
+            if (this.isTyping(e)) return;
 
             if (e.code === 'Space')
             {
@@ -208,12 +214,12 @@ export class VideoPlayer extends HTMLElement
             else if (e.key === 'f' || e.key === 'F')
             {
                 e.preventDefault();
-                this.tela_cheia_alternar();
+                this.fullscreen_toggle();
             }
             else if (e.key === 'm' || e.key === 'M')
             {
                 e.preventDefault();
-                this.mudo_alternar();
+                this.mute_toggle();
             }
             else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
             {
@@ -228,34 +234,34 @@ export class VideoPlayer extends HTMLElement
             else if (e.key === 'ArrowUp' || e.key === 'ArrowDown')
             {
                 e.preventDefault();
-                this.volume_passo(e.key === 'ArrowUp' ? 0.05 : -0.05);
+                this.volume_step(e.key === 'ArrowUp' ? 0.05 : -0.05);
             }
         });
 
-        if (this.mute_btn)      this.mute_btn.addEventListener('click', () => this.mudo_alternar());
+        if (this.mute_btn)      this.mute_btn.addEventListener('click', () => this.mute_toggle());
         if (this.volume_slider) this.volume_slider.addEventListener('input',
-                                    () => this.volume_aplicar(this.volume_slider.value / 100, false));
+                                    () => this.volume_apply(this.volume_slider.value / 100, false));
 
         // O estado vem do ELEMENTO, nao do controle: volume mudado por outro caminho
         // (teclado do sistema, script, restauracao) tem de chegar na barra do mesmo jeito.
-        this.video.addEventListener('volumechange', () => this.volume_sincronizar());
+        this.video.addEventListener('volumechange', () => this.volume_sync());
 
-        this.volume_restaurar();
+        this.volume_restore();
 
         // Duplo clique no video: o gesto que todo player tem.
-        this.video.addEventListener('dblclick', (e) => { e.preventDefault(); this.tela_cheia_alternar(); });
-        if (this.fullscreen_btn) this.fullscreen_btn.addEventListener('click', () => this.tela_cheia_alternar());
+        this.video.addEventListener('dblclick', (e) => { e.preventDefault(); this.fullscreen_toggle(); });
+        if (this.fullscreen_btn) this.fullscreen_btn.addEventListener('click', () => this.fullscreen_toggle());
         this.buffering_init();
 
         // O estado tem de vir do EVENTO, e nao do clique: o Esc e o botao do proprio
         // navegador saem de tela cheia sem passar por aqui, e o icone ficaria mentindo.
-        this._on_fs_change = () => this.tela_cheia_sincronizar();
+        this._on_fs_change = () => this.fullscreen_sync();
         document.addEventListener('fullscreenchange', this._on_fs_change);
         document.addEventListener('webkitfullscreenchange', this._on_fs_change);
 
         this.video.addEventListener('play',  () => this.update_player_control(PlayerControlOptions.PLAY));
         // Pausa NOSSA (espera de buffer minimo): o botao continua em "tocando" -- e a intencao.
-        this.video.addEventListener('pause', () => { if (!this._esperando) this.update_player_control(PlayerControlOptions.PAUSE); });
+        this.video.addEventListener('pause', () => { if (!this._waiting) this.update_player_control(PlayerControlOptions.PAUSE); });
         this.video.addEventListener('ended', () => this.update_player_control(PlayerControlOptions.STOP));
 
         // FLUXO DO VIDEO: clique fora fecha o painel; clique no video alterna (reabre).
@@ -289,7 +295,7 @@ export class VideoPlayer extends HTMLElement
     on_play()
     {
         // Em espera de buffer o video esta pausado por nos: o play do usuario toca ja.
-        if (this._esperando) { this._esperando = false; this.buffering_esconder(); }
+        if (this._waiting) { this._waiting = false; this.buffering_hide(); }
         if (this.video.paused)
         {
             if (!this.video.src)
@@ -300,12 +306,12 @@ export class VideoPlayer extends HTMLElement
 
             this.video.play().then(() => this.update_player_control(PlayerControlOptions.PLAY)).catch(err =>
             {
-                console.warn('Falha ao reproduzir:', err);
+                console.warn('Failed to play:', err);
             });
         }
         else
         {
-            this._quer_tocar = false;   // pausa do usuario: a recuperacao nao retoma sozinha
+            this._wants_play = false;   // pausa do usuario: a recuperacao nao retoma sozinha
             this.video.pause();
             this.update_player_control(PlayerControlOptions.PAUSE);
         }
@@ -315,14 +321,14 @@ export class VideoPlayer extends HTMLElement
 
 // Os metodos de cada assunto vao para o prototipo do VideoPlayer. Nome repetido entre dois
 // modulos (ou com o nucleo) e erro: um apagaria o outro em silencio.
-for (const assunto of [PlayerTransporte, PlayerAoVivo, PlayerEntrada, PlayerSessoes, PlayerBiblioteca, PlayerBarra, PlayerVolume, PlayerTelaCheia, PlayerFaixas, PlayerRecuperacao])
+for (const mixin of [PlayerTransport, PlayerLive, PlayerInput, PlayerSessions, PlayerLibrary, PlayerBar, PlayerVolume, PlayerFullscreen, PlayerTracks, PlayerRecovery])
 {
-    for (const nome of Object.getOwnPropertyNames(assunto.prototype))
+    for (const name of Object.getOwnPropertyNames(mixin.prototype))
     {
-        if (nome === 'constructor') continue;
-        if (Object.prototype.hasOwnProperty.call(VideoPlayer.prototype, nome))
-            throw new Error('video-player: metodo repetido entre modulos: ' + nome);
-        Object.defineProperty(VideoPlayer.prototype, nome, Object.getOwnPropertyDescriptor(assunto.prototype, nome));
+        if (name === 'constructor') continue;
+        if (Object.prototype.hasOwnProperty.call(VideoPlayer.prototype, name))
+            throw new Error('video-player: method repeated across modules: ' + name);
+        Object.defineProperty(VideoPlayer.prototype, name, Object.getOwnPropertyDescriptor(mixin.prototype, name));
     }
 }
 

@@ -66,37 +66,37 @@
     <None Include="web\components\ui\player\video-player.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-opcoes.js">
+    <None Include="web\components\ui\player\player-options.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-transporte.js">
+    <None Include="web\components\ui\player\player-transport.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-ao-vivo.js">
+    <None Include="web\components\ui\player\player-live.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-entrada.js">
+    <None Include="web\components\ui\player\player-input.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-sessoes.js">
+    <None Include="web\components\ui\player\player-sessions.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-biblioteca.js">
+    <None Include="web\components\ui\player\player-library.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-barra.js">
+    <None Include="web\components\ui\player\player-bar.js">
       <Filter>web\components\ui\player</Filter>
     </None>
     <None Include="web\components\ui\player\player-volume.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-tela-cheia.js">
+    <None Include="web\components\ui\player\player-fullscreen.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-faixas.js">
+    <None Include="web\components\ui\player\player-tracks.js">
       <Filter>web\components\ui\player</Filter>
     </None>
-    <None Include="web\components\ui\player\player-recuperacao.js">
+    <None Include="web\components\ui\player\player-recovery.js">
       <Filter>web\components\ui\player</Filter>
     </None>
     <None Include="web\components\ui\player\resources\images\back-step.svg">

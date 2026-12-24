@@ -1,9 +1,9 @@
-<div class="card" role="application" aria-label="Player de vídeo personalizado">
+<div class="card" role="application" aria-label="Custom video player">
     <div class="header">
-        <h1>Player de Vídeo — Dark</h1>
-        <div class="badge" title="Carrega o vídeo ao clicar em Play">
+        <h1>Video Player — Dark</h1>
+        <div class="badge" title="Loads the video when Play is clicked">
             <span class="dot" aria-hidden="true"></span>
-            Fonte fixa de teste
+            Fixed test source
         </div>
     </div>
 
@@ -11,36 +11,36 @@
          de .controls, senao em tela cheia o video aparece sem botao nenhum. -->
     <div class="player-shell" id="player-shell">
     <div class="stage">
-        <div id="video-stats" class="video-stats" hidden aria-label="Estatisticas do fluxo de video">
-            <div class="video-stats-title">Fluxo do vídeo</div>
+        <div id="video-stats" class="video-stats" hidden aria-label="Video stream statistics">
+            <div class="video-stats-title">Video stream</div>
             <dl class="video-stats-grid">
-                <dt>Vídeo</dt><dd id="stat-vcodec">—</dd>
-                <dt>Resolução</dt><dd id="stat-resolution">—</dd>
+                <dt>Video</dt><dd id="stat-vcodec">—</dd>
+                <dt>Resolution</dt><dd id="stat-resolution">—</dd>
                 <dt>FPS</dt><dd id="stat-fps">—</dd>
                 <dt>Bitrate</dt><dd id="stat-vbitrate">—</dd>
                 <dt>Pixel</dt><dd id="stat-pixfmt">—</dd>
-                <dt>Áudio</dt><dd id="stat-acodec">—</dd>
-                <dt>Canais</dt><dd id="stat-achannels">—</dd>
-                <dt>Amostragem</dt><dd id="stat-asample">—</dd>
-                <dt>Duração</dt><dd id="stat-duration">—</dd>
+                <dt>Audio</dt><dd id="stat-acodec">—</dd>
+                <dt>Channels</dt><dd id="stat-achannels">—</dd>
+                <dt>Sample rate</dt><dd id="stat-asample">—</dd>
+                <dt>Duration</dt><dd id="stat-duration">—</dd>
             </dl>
         </div>
         <video id="player"
                preload="metadata" 
-               playsinline poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1280' height='720'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%230a1420'/%3E%3Cstop offset='1' stop-color='%23132131'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' font-family='Segoe UI, Roboto, Arial' font-size='44' fill='%23a5b4c3' opacity='0.75'%3ESeu vídeo aparecerá aqui%3C/text%3E%3C/svg%3E">
+               playsinline poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1280' height='720'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%230a1420'/%3E%3Cstop offset='1' stop-color='%23132131'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100%25' height='100%25' fill='url(%23g)'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' font-family='Segoe UI, Roboto, Arial' font-size='44' fill='%23a5b4c3' opacity='0.75'%3ESeu vídeo aparecerá here%3C/text%3E%3C/svg%3E">
         </video>
 
         <!-- Carregando / sem rede / falha: sobre o video. Sem isso, o usuario nao distingue
              "carregando" de "travou". O botao so aparece quando as tentativas se esgotam. -->
         <div id="buffering" class="buffering" hidden role="status" aria-live="polite">
             <div class="buffering-spinner" aria-hidden="true"></div>
-            <span id="buffering-text">Carregando…</span>
-            <button class="btn" id="buffering-retry" type="button" hidden>Tentar de novo</button>
+            <span id="buffering-text">Loading…</span>
+            <button class="btn" id="buffering-retry" type="button" hidden>Try again</button>
         </div>
 
-        <div id="player-seek" class="player-seek" hidden aria-label="Barra do player">
+        <div id="player-seek" class="player-seek" hidden aria-label="Player bar">
             <span id="seek-current" class="seek-time">0:00</span>
-            <div id="seek-bar" class="seek-bar" title="Barra do player — clique ou arraste para navegar">
+            <div id="seek-bar" class="seek-bar" title="Player bar — click or drag to navigate">
                 <div id="seek-fill" class="seek-fill"></div>
                 <div id="seek-handle" class="seek-handle"></div>
             </div>
@@ -48,30 +48,30 @@
         </div>
     </div>
 
-    <div class="controls" aria-label="Controles do player">
-        <button class="btn" id="stop" type="button" aria-label="Parar" title="Parar e voltar ao início">
+    <div class="controls" aria-label="Player controls">
+        <button class="btn" id="stop" type="button" aria-label="Stop" title="Stop and go back to the start">
             <img id="stop-img" alt="" class="icon" width="18" height="18">
         </button>
 
-        <button class="btn" id="back" type="button" aria-label="Voltar 10 segundos" title="Voltar 10 s (←)">
+        <button class="btn" id="back" type="button" aria-label="Back 10 seconds" title="Back 10 s (←)">
             <img id="back-img" alt="" class="icon" width="18" height="18">
         </button>
 
-        <button class="btn" id="back-step" type="button" aria-label="Quadro anterior" title="Quadro anterior (pausa; tecla ,)">
+        <button class="btn" id="back-step" type="button" aria-label="Previous frame" title="Previous frame (pause; key ,)">
             <img id="back-step-img" alt="" class="icon" width="18" height="18">
         </button>
 
-        <button class="btn primary" id="play" type="button" aria-pressed="false" aria-label="Reproduzir/Pausar">
+        <button class="btn primary" id="play" type="button" aria-pressed="false" aria-label="Play/Pause">
             <span class="icon" aria-hidden="true">
                 <img id="play-img" alt="Play" class="icon" width="18" height="18" />
             </span>
         </button>
 
-        <button class="btn" id="forward-step" type="button" aria-label="Próximo quadro" title="Próximo quadro (pausa; tecla .)">
+        <button class="btn" id="forward-step" type="button" aria-label="Next frame" title="Next frame (pause; key .)">
             <img id="forward-step-img" alt="" class="icon" width="18" height="18">
         </button>
 
-        <button class="btn" id="forward" type="button" aria-label="Avançar 10 segundos" title="Avançar 10 s (→)">
+        <button class="btn" id="forward" type="button" aria-label="Forward 10 seconds" title="Forward 10 s (→)">
             <img id="forward-img" alt="" class="icon" width="18" height="18">
         </button>
 
@@ -79,14 +79,14 @@
              sem isto nao havia como mexer no som. -->
         <div class="volume-wrap">
             <button class="btn" id="mute" type="button" aria-pressed="false"
-                    aria-label="Mudo" title="Mudo (M)">
+                    aria-label="Muted" title="Mute (M)">
                 <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none"
                      stroke="currentColor" stroke-width="2" stroke-linecap="round"
                      stroke-linejoin="round" aria-hidden="true">
                     <polygon points="4 9 8 9 13 5 13 19 8 15 4 15"></polygon>
-                    <path class="vol-onda-1" d="M16 9.5a3.5 3.5 0 0 1 0 5"></path>
-                    <path class="vol-onda-2" d="M18.5 7a7 7 0 0 1 0 10"></path>
-                    <g class="vol-mudo">
+                    <path class="vol-wave-1" d="M16 9.5a3.5 3.5 0 0 1 0 5"></path>
+                    <path class="vol-wave-2" d="M18.5 7a7 7 0 0 1 0 10"></path>
+                    <g class="vol-muted">
                         <line x1="16.5" y1="9.5" x2="21.5" y2="14.5"></line>
                         <line x1="21.5" y1="9.5" x2="16.5" y2="14.5"></line>
                     </g>
@@ -95,58 +95,58 @@
 
             <input type="range" id="volume" class="volume-slider"
                    min="0" max="100" step="1" value="100"
-                   aria-label="Volume" title="Volume (setas para cima/baixo)">
+                   aria-label="Volume" title="Volume (up/down arrows)">
         </div>
 
         <!-- Qualidade em reproducao: pertence ao player, entao fica na barra dele. -->
         <select id="hls-resolution" class="input_default player-quality" disabled
-                aria-label="Resolucao do player" title="Resolucao em reproducao (Auto = adaptativa)">
-            <option value="">Envie um video...</option>
+                aria-label="Player resolution" title="Playback resolution (Auto = adaptive)">
+            <option value="">Upload a video...</option>
         </select>
 
         <button class="btn" id="fullscreen" type="button"
-                aria-label="Tela cheia" aria-pressed="false"
-                title="Tela cheia (F, ou duplo clique no video). Esc sai.">
+                aria-label="Fullscreen" aria-pressed="false"
+                title="Fullscreen (F, or double click on the video). Esc exits.">
             <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none"
                  stroke="currentColor" stroke-width="2" stroke-linecap="round"
                  stroke-linejoin="round" aria-hidden="true">
-                <polyline class="fs-abrir" points="4 9 4 4 9 4"></polyline>
-                <polyline class="fs-abrir" points="15 4 20 4 20 9"></polyline>
-                <polyline class="fs-abrir" points="20 15 20 20 15 20"></polyline>
-                <polyline class="fs-abrir" points="9 20 4 20 4 15"></polyline>
-                <polyline class="fs-sair" points="9 4 9 9 4 9"></polyline>
-                <polyline class="fs-sair" points="20 9 15 9 15 4"></polyline>
-                <polyline class="fs-sair" points="15 20 15 15 20 15"></polyline>
-                <polyline class="fs-sair" points="4 15 9 15 9 20"></polyline>
+                <polyline class="fs-doOpen" points="4 9 4 4 9 4"></polyline>
+                <polyline class="fs-doOpen" points="15 4 20 4 20 9"></polyline>
+                <polyline class="fs-doOpen" points="20 15 20 20 15 20"></polyline>
+                <polyline class="fs-doOpen" points="9 20 4 20 4 15"></polyline>
+                <polyline class="fs-exit" points="9 4 9 9 4 9"></polyline>
+                <polyline class="fs-exit" points="20 9 15 9 15 4"></polyline>
+                <polyline class="fs-exit" points="15 20 15 15 20 15"></polyline>
+                <polyline class="fs-exit" points="4 15 9 15 9 20"></polyline>
             </svg>
         </button>
     </div>
     </div>
 
     <div id="hls-progress" class="hls-progress" hidden>
-        <div id="progress-bar" class="progress-bar" title="Barra de progresso com marcacoes de fragmento">
+        <div id="progress-bar" class="progress-bar" title="Progress bar with fragment marks">
             <div id="progress-fill" class="progress-fill"></div>
             <div id="progress-ticks" class="progress-ticks"></div>
             <div id="progress-tooltip" class="progress-tooltip" hidden></div>
         </div>
-        <div id="fragment-counter" class="fragment-counter">0 fragmentos</div>
+        <div id="fragment-counter" class="fragment-counter">0 fragments</div>
     </div>
 
-    <div class="hls-config" aria-label="Configuracao de fragmentacao HLS">
+    <div class="hls-config" aria-label="HLS fragmentation settings">
         <label class="hls-field">
-            <span>Sessao de fragmentacao</span>
+            <span>Fragmentation session</span>
             <select id="session-select" class="input_default"
-                    title="Cada sessao e uma pasta propria com os videos e o arquivo de controle">
-                <option value="">Carregando...</option>
+                    title="Each session is its own folder with the videos and the control file">
+                <option value="">Loading...</option>
             </select>
         </label>
         <div class="hls-field session-actions">
             <span>&nbsp;</span>
             <div class="session-buttons">
                 <input type="text" id="session-name" class="input_default session-name"
-                       placeholder="nome (opcional)" title="Rotulo da nova sessao; em branco usa o proprio id">
-                <button class="btn" id="session-new" type="button" title="Cria uma sessao nova e vazia">Nova sessao</button>
-                <button class="btn" id="session-delete" type="button" title="Remove a sessao e todos os arquivos dela">Excluir</button>
+                       placeholder="name (optional)" title="Label of the new session; blank uses its own id">
+                <button class="btn" id="session-new" type="button" title="Creates a new, empty session">New session</button>
+                <button class="btn" id="session-delete" type="button" title="Removes the session and all its files">Delete</button>
             </div>
         </div>
     </div>
@@ -154,29 +154,29 @@
     <!-- BIBLIOTECA: videos ja preparados. Cada um mora na pasta do proprio hash (metadados
          descritivos do arquivo ou, sem eles, o conteudo); o titulo vem dos metadados ou,
          na falta deles, do nome do arquivo enviado. -->
-    <section class="library" aria-label="Videos preparados">
+    <section class="library" aria-label="Prepared videos">
         <div class="library-head">
-            <span>Vídeos preparados</span>
-            <button class="btn" id="library-refresh" type="button" title="Recarrega a lista">Atualizar</button>
+            <span>Prepared videos</span>
+            <button class="btn" id="library-refresh" type="button" title="Reloads the list">Refresh</button>
         </div>
         <ul id="library-list" class="library-list"></ul>
-        <div id="library-empty" class="library-empty">Nenhum vídeo preparado ainda.</div>
+        <div id="library-empty" class="library-empty">No video prepared yet.</div>
     </section>
 
     <!-- ENTRADA: tudo vem de /api/media/devices. Para arquivo os campos ficam
          desabilitados (a resolucao/fps/codec sao os do proprio video). -->
-    <fieldset class="io-group" aria-label="Entrada">
-        <legend>Entrada</legend>
+    <fieldset class="io-group" aria-label="Input">
+        <legend>Input</legend>
         <div class="io-row">
             <div class="hls-field source-field">
-                <span>Fonte</span>
+                <span>Source</span>
                 <div class="source-pick">
-                    <select id="in-device" class="input_default" title="Arquivo ou camera de captura">
-                        <option value="">Carregando...</option>
+                    <select id="in-device" class="input_default" title="File or capture camera">
+                        <option value="">Loading...</option>
                     </select>
                     <input type="file" id="player-file" accept="video/*" hidden>
                     <button class="btn btn-icon" id="player-open-file" type="button" disabled
-                            aria-label="Abrir arquivo" title="Abrir arquivo (selecione Fonte: Arquivo)">
+                            aria-label="Open file" title="Open file (select Source: File)">
                         <img id="player-source-img" alt="" class="icon" width="18" height="18">
                     </button>
                 </div>
@@ -186,7 +186,7 @@
                 <select id="in-codec" class="input_default" disabled></select>
             </label>
             <label class="hls-field">
-                <span>Resolucao</span>
+                <span>Resolution</span>
                 <select id="in-resolution" class="input_default" disabled></select>
             </label>
             <label class="hls-field">
@@ -202,19 +202,20 @@
         <legend>Saida</legend>
         <div class="io-row">
             <label class="hls-field">
-                <span>Formato</span>
-                <select id="protocol" class="input_default" title="Do arquivo: pista unica, sem conversao se nada mudar. DASH/HLS: escada adaptativa">
-                    <option value="auto">(do arquivo)</option>
-                    <option value="file">Arquivo unico (.mp4)</option>
+                <span>Format</span>
+                <select id="protocol" class="input_default" title="From the file: single track, no conversion if nothing changes. DASH/HLS: adaptive ladder">
+                    <option value="auto">(from the file)</option>
+                    <option value="file">Single file (.mp4)</option>
                     <option value="dash">DASH · VP9</option>
                     <option value="dash-av1">DASH · AV1</option>
                     <option value="hls">HLS · H.264</option>
+                    <option value="webrtc">WebRTC · live server</option>
                 </select>
             </label>
             <label class="hls-field">
                 <span>Codec</span>
-                <select id="out-codec" class="input_default" title="Em branco: mantem o codec do formato escolhido">
-                    <option value="">(do formato)</option>
+                <select id="out-codec" class="input_default" title="Blank: keeps the codec of the chosen format">
+                    <option value="">(from the format)</option>
                     <option value="h264">H.264</option>
                     <option value="h265">H.265</option>
                     <option value="vp9">VP9</option>
@@ -222,9 +223,9 @@
                 </select>
             </label>
             <label class="hls-field">
-                <span>Resolucao</span>
-                <select id="out-resolution" class="input_default" title="Em branco: escada adaptativa; escolher uma fixa gera pista unica">
-                    <option value="">(adaptativa)</option>
+                <span>Resolution</span>
+                <select id="out-resolution" class="input_default" title="Blank: adaptive ladder; choosing a fixed one makes a single track">
+                    <option value="">(adaptive)</option>
                     <option value="1920x1080">1920x1080</option>
                     <option value="1280x720">1280x720</option>
                     <option value="854x480">854x480</option>
@@ -234,8 +235,8 @@
             </label>
             <label class="hls-field">
                 <span>FPS</span>
-                <select id="out-fps" class="input_default" title="Em branco: mantem a taxa da entrada">
-                    <option value="">(da entrada)</option>
+                <select id="out-fps" class="input_default" title="Blank: keeps the input rate">
+                    <option value="">(from the input)</option>
                     <option value="60">60</option>
                     <option value="30">30</option>
                     <option value="25">25</option>
@@ -246,8 +247,8 @@
             </label>
             <label class="hls-field">
                 <span>Bitrate</span>
-                <select id="out-bitrate" class="input_default" title="Em branco: estimado pela resolucao">
-                    <option value="">(automatico)</option>
+                <select id="out-bitrate" class="input_default" title="Blank: estimated from the resolution">
+                    <option value="">(automatic)</option>
                     <option value="8000000">8 Mb/s</option>
                     <option value="5000000">5 Mb/s</option>
                     <option value="3000000">3 Mb/s</option>
@@ -257,31 +258,77 @@
                 </select>
             </label>
             <label class="hls-field">
-                <span>Arquivo cortado</span>
-                <select id="out-cut" class="input_default" title="Video recortado sem recodificar, quando a saida pede a mesma resolucao e o mesmo codec (HLS)">
-                    <option value="">(padrao do servidor)</option>
-                    <option value="recode">Recodificar tudo</option>
-                    <option value="smart">So o primeiro grupo</option>
+                <span>Cut file</span>
+                <select id="out-cut" class="input_default" title="Video trimmed without reencoding, when the output asks for the same resolution and the same codec (HLS)">
+                    <option value="">(server default)</option>
+                    <option value="recode">Reencode everything</option>
+                    <option value="smart">Only the first group</option>
                     <option value="copy">Copiar</option>
-                    <option value="showall">Linha do tempo toda (ignorar o corte)</option>
+                    <option value="showall">Whole timeline (ignore the cut)</option>
                 </select>
             </label>
         </div>
-        <div id="out-note" class="io-note">Tudo em branco: sem conversao (bypass).</div>
+        <div id="out-note" class="io-note">All blank: no conversion (bypass).</div>
+    </fieldset>
+
+    <!-- WEBRTC: streaming continuo bidirecional e DataChannel (Etapas 01 e 04) -->
+    <fieldset class="io-group" id="webrtc-group" aria-label="Live WebRTC" hidden>
+        <legend>WebRTC · live server</legend>
+        <div class="io-row">
+            <label class="hls-field">
+                <span>Mode</span>
+                <select id="webrtc-rx-mode" class="input_default" title="What goes over the WebRTC connection with the server (/api/realtime)">
+                    <option value="server-source" selected>Session file (no reencoding)</option>
+                    <option value="server-live">File reencoded live</option>
+                    <option value="server-composition">Composition: the file side by side</option>
+                    <option value="camera">This browser's camera → recording on the server</option>
+                </select>
+            </label>
+            <label class="hls-field">
+                <span>Codec</span>
+                <select id="webrtc-rx-codec" class="input_default" title="The server negotiates H.264 (Opus goes along when the file has AAC)">
+                    <option value="h264" selected>H.264</option>
+                </select>
+            </label>
+            <label class="hls-field">
+                <span>DataChannel</span>
+                <select id="webrtc-datachannel" class="input_default" title="Objects per frame and subtitles/metadata from the file">
+                    <option value="enabled" selected>Active (objects and subtitles)</option>
+                    <option value="disabled">Desativado</option>
+                </select>
+            </label>
+            <label class="hls-field">
+                <span>Recording (camera)</span>
+                <select id="webrtc-record-mode" class="input_default" title="How the server records the camera (camera mode)">
+                    <option value="mp4" selected>MP4 (single file)</option>
+                    <option value="parts-2s">MP4 in 2 s parts</option>
+                    <option value="hls-2s">HLS, 2 s segments</option>
+                </select>
+            </label>
+            <label class="hls-field">
+                <span>Session Status</span>
+                <span id="webrtc-status-badge" class="badge" style="display:inline-block; margin-top:8px;">Ready</span>
+            </label>
+        </div>
+        <div id="webrtc-metrics-hud" class="io-note" style="margin-top:8px; font-weight:600; color:#0b6b58;">
+            WebRTC metrics: <span id="webrtc-metrics-text">—</span>
+        </div>
+        <div id="webrtc-server-text" class="io-note">—</div>
+        <div id="webrtc-note" class="io-note">One WebRTC connection with this appservertester's server. The metrics are the connection's (getStats) and the server's (/api/realtime/state).</div>
     </fieldset>
 
     <!-- Selecionar o arquivo so envia e le os metadados; a fragmentacao comeca aqui. -->
     <div class="io-actions">
         <button class="btn primary" id="frag-start" type="button" disabled
-                title="Fragmenta o arquivo enviado com a configuracao de SAIDA">Fragmentar</button>
-        <a id="convert-link" class="convert-link" hidden download rel="noopener">Baixar resultado</a>
-        <span id="frag-hint" class="io-note">Selecione um arquivo na ENTRADA.</span>
+                title="Fragments the uploaded file with the OUTPUT settings">Fragment</button>
+        <a id="convert-link" class="convert-link" hidden download rel="noopener">Download result</a>
+        <span id="frag-hint" class="io-note">Select a file in the INPUT.</span>
     </div>
 
     <div class="session-bar">
-        <div id="session-info" class="session-info">Nenhuma sessao selecionada.</div>
+        <div id="session-info" class="session-info">No session selected.</div>
         <button class="btn" id="session-cancel" type="button" hidden
-                title="Interrompe a fragmentacao em andamento (a saida nao e publicada)">Cancelar</button>
+                title="Interrupts the fragmentation in progress (the output is not published)">Cancel</button>
     </div>
 
     <div id="processing-status" class="processing-status" hidden></div>
@@ -290,34 +337,34 @@
          Fica FORA do #track-progress porque aquele div e limpo a cada sessao
          (replaceChildren no reset_track_progress). -->
     <div id="frag-head" class="frag-head" hidden>
-        <div class="frag-head-linha">
-            <span class="frag-head-rotulo">Fragmentacao</span>
+        <div class="frag-head-line">
+            <span class="frag-head-label">Fragmentation</span>
             <span class="frag-head-pct" id="frag-head-pct">0%</span>
-            <span class="frag-head-tempo">
-                <b id="frag-head-decorrido">0:00</b>
+            <span class="frag-head-time">
+                <b id="frag-head-elapsed">0:00</b>
                 <span class="frag-head-sep">/</span>
-                <span id="frag-head-total">estimando...</span>
+                <span id="frag-head-total">estimating...</span>
             </span>
         </div>
-        <div class="frag-head-barra"><i id="frag-head-fill"></i></div>
+        <div class="frag-head-bar"><i id="frag-head-fill"></i></div>
     </div>
 
-    <div id="track-progress" class="virtual-tracks" aria-label="Progresso da fragmentacao por pista"></div>
+    <div id="track-progress" class="virtual-tracks" aria-label="Fragmentation progress per track"></div>
 
     <!-- Aparece ao fragmentar um arquivo recortado sem recodificar: o arquivo guarda mais video
          do que exibe, e quem escolhe o que vai para a saida e a pessoa. -->
     <div id="cut-dialog" class="cut-dialog" hidden>
         <div class="cut-box" role="dialog" aria-modal="true" aria-labelledby="cut-title">
-            <h2 id="cut-title">Este vídeo foi recortado</h2>
+            <h2 id="cut-title">This video was trimmed</h2>
             <p id="cut-text" class="cut-text"></p>
 
             <div class="cut-row">
-                <span class="cut-label">Gravado no arquivo</span>
+                <span class="cut-label">Recorded in the file</span>
                 <div class="cut-bar"><div class="cut-seg cut-recorded" style="width:100%"></div></div>
                 <span id="cut-recorded-value" class="cut-value"></span>
             </div>
             <div class="cut-row">
-                <span class="cut-label">Exibido pelo arquivo</span>
+                <span class="cut-label">Shown by the file</span>
                 <div class="cut-bar">
                     <div id="cut-hidden-seg" class="cut-seg cut-hidden"></div>
                     <div id="cut-shown-seg" class="cut-seg cut-shown"></div>
@@ -326,13 +373,13 @@
             </div>
             <div class="cut-legend">
                 <span><i class="cut-dot cut-hidden"></i><span id="cut-hidden-value"></span></span>
-                <span><i class="cut-dot cut-shown"></i>exibido</span>
+                <span><i class="cut-dot cut-shown"></i>shownLen</span>
             </div>
 
             <div class="cut-actions">
-                <button id="cut-obey" class="btn primary" type="button">Obedecer o corte do arquivo</button>
-                <button id="cut-all" class="btn" type="button">Ignorar o corte e usar a linha do tempo toda</button>
-                <button id="cut-cancel" class="btn" type="button">Cancelar</button>
+                <button id="cut-obey" class="btn primary" type="button">Obey the file's cut</button>
+                <button id="cut-all" class="btn" type="button">Ignore the cut and use the whole timeline</button>
+                <button id="cut-cancel" class="btn" type="button">Cancel</button>
             </div>
             <p id="cut-note" class="cut-note"></p>
         </div>
@@ -342,7 +389,7 @@
 
     <div class="header" style="border-top: 1px solid rgba(255,255,255,0.06); border-bottom: none;">
         <small>
-            Dica: pressione <span class="kbd">Espaço</span> para reproduzir/pausar após carregar.
+            Tip: press <span class="kbd">Space</span> to play/pause after loading.
         </small>
     </div>
 </div>

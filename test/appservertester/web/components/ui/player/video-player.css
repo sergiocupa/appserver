@@ -791,7 +791,7 @@ video {
 
 .frag-head[hidden] { display: none; }
 
-.frag-head-linha {
+.frag-head-line {
     display: flex;
     align-items: baseline;
     gap: 10px;
@@ -799,7 +799,7 @@ video {
     color: var(--muted, #a3b0c2);
 }
 
-.frag-head-rotulo { font-weight: 600; color: #e8eef6; }
+.frag-head-label { font-weight: 600; color: #e8eef6; }
 
 .frag-head-pct {
     font-variant-numeric: tabular-nums;
@@ -807,15 +807,15 @@ video {
     color: #7ae2ff;
 }
 
-.frag-head-tempo {
+.frag-head-time {
     margin-left: auto;
     font-variant-numeric: tabular-nums;
 }
 
-.frag-head-tempo b { color: #e8eef6; font-weight: 600; }
+.frag-head-time b { color: #e8eef6; font-weight: 600; }
 .frag-head-sep     { opacity: .5; margin: 0 2px; }
 
-.frag-head-barra {
+.frag-head-bar {
     margin-top: 6px;
     height: 4px;
     border-radius: 2px;
@@ -823,7 +823,7 @@ video {
     overflow: hidden;
 }
 
-.frag-head-barra > i {
+.frag-head-bar > i {
     display: block;
     height: 100%;
     width: 0;
@@ -833,8 +833,8 @@ video {
 }
 
 /* Concluido: o cabecalho para de estimar e passa a mostrar o total medido. */
-.frag-head.concluido .frag-head-pct    { color: #7ee0a2; }
-.frag-head.concluido .frag-head-barra > i { background: #7ee0a2; }
+.frag-head.finished .frag-head-pct    { color: #7ee0a2; }
+.frag-head.finished .frag-head-bar > i { background: #7ee0a2; }
 
 
 /*  ---- Tela cheia ----------------------------------------------------------------
@@ -871,9 +871,9 @@ video {
 }
 
 /* O icone alterna entre "abrir" e "sair" conforme o estado. */
-#fullscreen .fs-sair  { display: none; }
-#fullscreen[aria-pressed="true"] .fs-abrir { display: none; }
-#fullscreen[aria-pressed="true"] .fs-sair  { display: inline; }
+#fullscreen .fs-exit  { display: none; }
+#fullscreen[aria-pressed="true"] .fs-doOpen { display: none; }
+#fullscreen[aria-pressed="true"] .fs-exit  { display: inline; }
 
 
 /*  ---- Volume -------------------------------------------------------------------
@@ -885,13 +885,13 @@ video {
     gap: 6px;
 }
 
-#mute .vol-mudo { display: none; }
+#mute .vol-muted { display: none; }
 
-#mute[data-nivel="mudo"] .vol-onda-1,
-#mute[data-nivel="mudo"] .vol-onda-2 { display: none; }
-#mute[data-nivel="mudo"] .vol-mudo   { display: inline; }
+#mute[data-level="muted"] .vol-wave-1,
+#mute[data-level="muted"] .vol-wave-2 { display: none; }
+#mute[data-level="muted"] .vol-muted   { display: inline; }
 
-#mute[data-nivel="baixo"] .vol-onda-2 { display: none; }
+#mute[data-level="low"] .vol-wave-2 { display: none; }
 
 .volume-slider {
     width: 84px;

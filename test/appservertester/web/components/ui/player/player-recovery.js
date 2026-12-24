@@ -17,9 +17,9 @@
 //  para instanciar: o video-player.js instala estes metodos no prototipo do VideoPlayer, e
 //  'this' e o proprio player. O corpo e o mesmo de antes da divisao.
 
-import { PlayerControlOptions } from './player-opcoes.js';
+import { PlayerControlOptions } from './player-options.js';
 
-export class PlayerRecuperacao
+export class PlayerRecovery
 {
     // ---- carregando / sem rede / recuperacao de erro ---------------------------
     // O player travava em silencio: sem listener de erro no hls.js/dash.js e sem indicador
@@ -39,43 +39,43 @@ export class PlayerRecuperacao
     // resposta. hls.js 1.x nao tem evento de progresso: le o contador do segmento em carga; o
     // dash.js avisa por evento. Pedir a carga de novo com a rede lenta reiniciava um download
     // que estava andando (medido a 100 KB/s: 27 s ate o primeiro dado).
-    rede_viva()
+    network_alive()
     {
-        const f = this._frag_carga;
+        const f = this._frag_load;
         if (f && f.stats && f.stats.loaded > (this._frag_bytes || 0))
         {
             this._frag_bytes = f.stats.loaded;
-            this._rede_viva = Date.now();
+            this._network_alive = Date.now();
         }
-        return Date.now() - (this._rede_viva || 0) < 4000;
+        return Date.now() - (this._network_alive || 0) < 4000;
     }
 
     // Rede lenta com um segmento de qualidade alta em carga. O hls.js so abandona um download
     // lento DURANTE a reproducao; parado e sem dado nenhum, ele espera o segmento inteiro
     // (medido: 30 s a 100 KB/s para um segmento de 1080p). Aqui a taxa do proprio download
     // escolhe a qualidade que cabe nela e a carga recomeca dali. Uma vez por espera.
-    rebaixar_qualidade()
+    downgrade_quality()
     {
-        const f = this._frag_carga, st = f && f.stats;
+        const f = this._frag_load, st = f && f.stats;
         if (!this.hls || !st || !st.loading || !(st.loaded > 0)) return;
         const dt = (performance.now() - st.loading.start) / 1000;
         if (!(dt >= 1)) return;
         const bps = st.loaded * 8 / dt;
-        const niveis = this.hls.levels || [];
-        let alvo = 0;
-        for (let i = 0; i < niveis.length; i++) if (niveis[i].bitrate <= bps * 0.7) alvo = i;   // niveis em ordem crescente
-        const atual = (typeof f.level === 'number') ? f.level : this.hls.loadLevel;
-        this._rebaixou = true;
-        if (alvo >= atual) return;   // a qualidade em carga ja cabe: e so esperar
-        console.warn(`[player] rede lenta (${Math.round(bps / 1000)} kbps): qualidade ${niveis[atual] ? niveis[atual].height : '?'}p -> ${niveis[alvo].height}p`);
+        const levels = this.hls.levels || [];
+        let target = 0;
+        for (let i = 0; i < levels.length; i++) if (levels[i].bitrate <= bps * 0.7) target = i;   // niveis em ordem crescente
+        const current = (typeof f.level === 'number') ? f.level : this.hls.loadLevel;
+        this._downgraded = true;
+        if (target >= current) return;   // a qualidade em carga ja cabe: e so esperar
+        console.warn(`[player] slow network (${Math.round(bps / 1000)} kbps): quality ${levels[current] ? levels[current].height : '?'}p -> ${levels[target].height}p`);
         try { this.hls.bandwidthEstimate = bps; } catch {}
         this.hls.stopLoad();
-        this.hls.nextLoadLevel = alvo;
+        this.hls.nextLoadLevel = target;
         this.hls.startLoad(this.video.currentTime);
     }
 
     // Segundos ja baixados a partir da posicao atual (0 se a posicao esta num buraco).
-    buffer_a_frente()
+    buffer_ahead()
     {
         // DASH com o audio em faixa propria: enquanto o video nao recebeu dados, o 'buffered' do
         // elemento lista so o audio (medido a 100 KB/s: 4,9 s "prontos" e o aviso sumia 3,5 s
@@ -84,9 +84,9 @@ export class PlayerRecuperacao
         {
             try
             {
-                const frente = ['video', 'audio'].filter(tipo => !!this._dash.getCurrentTrackFor(tipo))
-                                                 .map(tipo => this._dash.getBufferLength(tipo) || 0);
-                if (frente.length) return Math.min(...frente);
+                const ahead = ['video', 'audio'].filter(type => !!this._dash.getCurrentTrackFor(type))
+                                                 .map(type => this._dash.getBufferLength(type) || 0);
+                if (ahead.length) return Math.min(...ahead);
             }
             catch {}
         }
@@ -98,223 +98,223 @@ export class PlayerRecuperacao
 
     buffering_init()
     {
-        this._tentativas = 0;
-        this._quer_tocar = false;
-        this._esperando  = false;   // em espera de buffer minimo: o video esta pausado POR NOS
+        this._attempts = 0;
+        this._wants_play = false;
+        this._waiting  = false;   // em espera de buffer minimo: o video esta pausado POR NOS
         // Intencao de tocar: liga quando o video toca de fato; so a pausa/parada do usuario e
         // o FIM real desligam. Um erro fatal de rede encerra o fluxo de midia e o navegador
         // dispara 'ended' no meio do video (medido: pausado em 180 s de 230 s) -- sem isto a
         // recuperacao baixava o trecho e o video ficava parado esperando o play.
         this.video.addEventListener('playing', () =>
         {
-            this._quer_tocar = true;
-            if (!this._tentativas) { this._pos_retomar = 0; this._kbps_retomar = 0; }   // voltou a tocar: o guardado ja serviu
+            this._wants_play = true;
+            if (!this._attempts) { this._pos_resume = 0; this._kbps_resume = 0; }   // voltou a tocar: o guardado ja serviu
         });
         this.video.addEventListener('ended', () =>
         {
             // Fim REAL pela duracao do manifesto: a do elemento de video pode ter sido truncada
             // no ponto em que o fluxo foi encerrado pelo erro.
-            const d = this.duracao_total();
-            if (!(d > 0) || this.video.currentTime >= d - 1) this._quer_tocar = false;
+            const d = this.total_duration();
+            if (!(d > 0) || this.video.currentTime >= d - 1) this._wants_play = false;
         });
         // Vigia: o 'waiting' nem sempre chega (salto para trecho nao baixado com o servidor
         // fora: 20 s parado sem aviso, medido). Querendo tocar, sem dado e o tempo parado por
         // mais de 1,5 s: entra na espera de buffer.
-        let ultimo_t = -1, parado_desde = 0;
-        this._buf_vigia = setInterval(() =>
+        let last_t = -1, stopped_since = 0;
+        this._buf_watch = setInterval(() =>
         {
             const v = this.video;
-            const t = v.currentTime, andou = t !== ultimo_t;
-            ultimo_t = t;
-            if (this._esperando) { parado_desde = 0; return; }   // a espera tem o proprio relogio
+            const t = v.currentTime, moved = t !== last_t;
+            last_t = t;
+            if (this._waiting) { stopped_since = 0; return; }   // a espera tem o proprio relogio
             // Logo depois de retomar o primeiro play() pode se perder na reacomodacao do
             // player no ponto do salto: insiste por alguns segundos enquanto houver dado.
-            if (this._retomar_ate > Date.now() && this._quer_tocar && v.paused && v.readyState >= 3) v.play().catch(() => {});
+            if (this._resume_until > Date.now() && this._wants_play && v.paused && v.readyState >= 3) v.play().catch(() => {});
             // Tocando de novo (a rede voltou com o video ja em reproducao: nenhum 'playing'
             // chega para esconder o aviso).
-            if (andou && !v.paused && this.buffering_box && !this.buffering_box.hidden
-                && !this.buffering_box.classList.contains('is-failed')) this.buffering_esconder();
-            const travado = this._fonte && this._quer_tocar && !andou && v.readyState < 3;
-            if (!travado) { parado_desde = 0; return; }
-            if (!parado_desde) parado_desde = Date.now();
-            else if (Date.now() - parado_desde > 1500 && this.buffering_box && this.buffering_box.hidden) this.esperar_buffer();
+            if (moved && !v.paused && this.buffering_box && !this.buffering_box.hidden
+                && !this.buffering_box.classList.contains('is-failed')) this.buffering_hide();
+            const stuck = this._source && this._wants_play && !moved && v.readyState < 3;
+            if (!stuck) { stopped_since = 0; return; }
+            if (!stopped_since) stopped_since = Date.now();
+            else if (Date.now() - stopped_since > 1500 && this.buffering_box && this.buffering_box.hidden) this.wait_buffer();
         }, 1000);
-        const travou = () =>
+        const hung = () =>
         {
             if (this.video.paused || this.video.ended) return;
-            clearTimeout(this._buf_atraso);
+            clearTimeout(this._buf_delay);
             // atraso curto: um 'waiting' de 100 ms (troca de segmento) nao pisca a tela nem pausa
-            this._buf_atraso = setTimeout(() => { if (this.video.readyState < 3) this.esperar_buffer(); }, 400);
+            this._buf_delay = setTimeout(() => { if (this.video.readyState < 3) this.wait_buffer(); }, 400);
         };
         // Durante a espera o video esta pausado por nos: 'pause'/'seeked' nao escondem o aviso.
         // Nem durante a recuperacao: reabrir a fonte desmonta a midia ('pause', 'emptied') e o
         // aviso sumia por ~4 s no meio do "Reconectando" (medido). Ali so esconde quem toca.
-        const esconder = (ev) =>
+        const hide = (ev) =>
         {
-            if (this._esperando) return;
-            if (this._tentativas > 0 && ev && ev.type !== 'playing' && ev.type !== 'canplaythrough') return;
-            this.buffering_esconder();
+            if (this._waiting) return;
+            if (this._attempts > 0 && ev && ev.type !== 'playing' && ev.type !== 'canplaythrough') return;
+            this.buffering_hide();
         };
-        this.video.addEventListener('waiting', travou);
-        this.video.addEventListener('stalled', travou);
-        ['playing', 'pause', 'seeked', 'ended', 'emptied', 'canplaythrough'].forEach(ev => this.video.addEventListener(ev, esconder));
+        this.video.addEventListener('waiting', hung);
+        this.video.addEventListener('stalled', hung);
+        ['playing', 'pause', 'seeked', 'ended', 'emptied', 'canplaythrough'].forEach(ev => this.video.addEventListener(ev, hide));
 
         this._on_offline = () =>
         {
-            if (this._fonte) this.buffering_mostrar('Sem conexão com a rede. A reprodução continua assim que ela voltar…');
+            if (this._source) this.buffering_show('No network connection. Playback resumes as soon as it comes back…');
         };
         this._on_online = () =>
         {
-            if (!this._fonte) return;
-            this.buffering_mostrar('Conexão restabelecida. Retomando…');
-            this._tentativas = 0;
-            this.retomar_carga();
+            if (!this._source) return;
+            this.buffering_show('Connection restored. Resuming…');
+            this._attempts = 0;
+            this.resume_load();
         };
         window.addEventListener('offline', this._on_offline);
         window.addEventListener('online', this._on_online);
-        if (this.buffering_retry) this.buffering_retry.addEventListener('click', () => { this._tentativas = 0; this.reabrir_fonte('pedido do usuario'); });
+        if (this.buffering_retry) this.buffering_retry.addEventListener('click', () => { this._attempts = 0; this.reopen_source('user request'); });
     }
 
     // Abertura de um video: o aviso entra logo, sem esperar o vigia notar a tela parada (ele
     // leva ~2 s -- medido: 2 s de tela preta sem aviso). 400 ms de folga para a rede rapida
     // nao piscar o aviso; some sozinho quando a imagem aparece ('playing').
-    aviso_de_abertura()
+    opening_notice()
     {
-        clearTimeout(this._buf_atraso);
-        this._buf_atraso = setTimeout(() =>
+        clearTimeout(this._buf_delay);
+        this._buf_delay = setTimeout(() =>
         {
-            if (this._fonte && this._quer_tocar && this.video.readyState < 3) this.buffering_mostrar();
+            if (this._source && this._wants_play && this.video.readyState < 3) this.buffering_show();
         }, 400);
     }
 
     // Travou ou acabou de se recuperar com a intencao de tocar: pausa e espera o buffer minimo.
     // Sem a intencao (video parado pelo usuario), so mostra o aviso.
-    esperar_buffer(texto)
+    wait_buffer(text)
     {
-        if (this._fonte && this._quer_tocar && !this._esperando)
+        if (this._source && this._wants_play && !this._waiting)
         {
-            this._esperando = true;
-            this._rebaixou = false;
-            this._espera_inicio = Date.now();
+            this._waiting = true;
+            this._downgraded = false;
+            this._wait_start = Date.now();
             if (!this.video.paused) this.video.pause();
         }
-        this.buffering_mostrar(texto);
+        this.buffering_show(text);
     }
 
     // Buffer suficiente: volta a tocar.
-    concluir_espera()
+    finish_wait()
     {
-        this._esperando = false;
-        this._retomar_ate = Date.now() + 8000;
+        this._waiting = false;
+        this._resume_until = Date.now() + 8000;
         this.video.play().catch(() => {});
-        this.buffering_esconder();
+        this.buffering_hide();
     }
 
     // Mostra o aviso. 'texto' e a mensagem do momento (falha, nova tentativa, rede de volta);
     // sem ele, o relogio abaixo escolhe: progresso do buffer, ha quanto tempo sem resposta.
-    buffering_mostrar(texto)
+    buffering_show(text)
     {
         if (!this.buffering_box) return;
         this.buffering_box.classList.remove('is-failed');
         if (this.buffering_retry) this.buffering_retry.hidden = true;
-        this._buf_msg = texto || null;
-        if (this.buffering_box.hidden) this._buf_desde = Date.now();   // "ha N s" conta do primeiro aviso
+        this._buf_msg = text || null;
+        if (this.buffering_box.hidden) this._buf_since = Date.now();   // "ha N s" conta do primeiro aviso
         this.buffering_box.hidden = false;
 
-        const tique = () =>
+        const tick = () =>
         {
             if (this.buffering_box.classList.contains('is-failed')) return;
-            const s = Math.round((Date.now() - this._buf_desde) / 1000);
-            const frente = this.buffer_a_frente(), minimo = this.buffer_minimo();
-            const viva = this.rede_viva();
-            if (this._esperando)
+            const s = Math.round((Date.now() - this._buf_since) / 1000);
+            const ahead = this.buffer_ahead(), minimo = this.buffer_minimo();
+            const alive_ = this.network_alive();
+            if (this._waiting)
             {
-                if (!this._quer_tocar) { this._esperando = false; this.buffering_esconder(); return; }   // o usuario parou
-                const d = this.duracao_total();
-                const ate_o_fim = d > 0 && this.video.currentTime + frente >= d - 0.5;
+                if (!this._wants_play) { this._waiting = false; this.buffering_hide(); return; }   // o usuario parou
+                const d = this.total_duration();
+                const to_the_end = d > 0 && this.video.currentTime + ahead >= d - 0.5;
                 // 30 s de espera com pelo menos 1 s: rede lenta demais para o minimo -- toca o que tem
-                const cansou = Date.now() - this._espera_inicio > 30000 && frente >= 1;
+                const gaveUp = Date.now() - this._wait_start > 30000 && ahead >= 1;
                 // folga de 50 ms: um segmento "de 4 s" tem 3,999 s (arredondamento dos quadros), e
                 // sem ela a tela mostrava "4,0 s de 4 s" e esperava o segmento seguinte (medido: +6 s)
-                if (frente >= minimo - 0.05 || ate_o_fim || cansou) { this.concluir_espera(); return; }
+                if (ahead >= minimo - 0.05 || to_the_end || gaveUp) { this.finish_wait(); return; }
                 // (vale tambem com um resto de buffer: depois de uma queda sobraram 3,1 s e o hls.js
                 // foi buscar o segmento seguinte em 1080p -- 25 s parado a 100 KB/s, medido)
-                if (!this._rebaixou && frente < minimo - 0.05 && viva && Date.now() - this._espera_inicio > 4000) this.rebaixar_qualidade();
+                if (!this._downgraded && ahead < minimo - 0.05 && alive_ && Date.now() - this._wait_start > 4000) this.downgrade_quality();
             }
             // PRIMEIRA carga (o video ainda nao tocou, entao nao ha "espera" em curso). Se o
             // hls.js comeca por uma qualidade pesada demais para a rede -- estimativa de banda
             // otimista, ou o primeiro pedaco veio do cache -- ele baixa o segmento inteiro antes
             // de mostrar qualquer coisa (medido: 20,7 s ate a primeira imagem a 100 KB/s com o
             // primeiro segmento em 1080p). Mesma saida da espera: a taxa do download escolhe.
-            else if (this.hls && !this._rebaixou && frente < 0.05 && viva && s >= 4) this.rebaixar_qualidade();
+            else if (this.hls && !this._downgraded && ahead < 0.05 && alive_ && s >= 4) this.downgrade_quality();
             let txt;
             if (navigator.onLine === false)
-                txt = s >= 3 ? `Sem conexão com a rede há ${s} s. Aguardando a rede voltar…` : 'Sem conexão com a rede…';
-            else if (this._esperando && frente > 0.05)
-                txt = `Carregando… ${frente.toFixed(1).replace('.', ',')} s de ${minimo} s`;
+                txt = s >= 3 ? `No network connection for ${s} s. Waiting for the network to come back…` : 'No network connection…';
+            else if (this._waiting && ahead > 0.05)
+                txt = `Loading… ${ahead.toFixed(1).replace('.', ',')} s de ${minimo} s`;
             else if (this._buf_msg)
                 txt = this._buf_msg;
-            else if (s >= 6 && viva)
-                txt = `Rede lenta. Carregando há ${s} s…`;
+            else if (s >= 6 && alive_)
+                txt = `Slow network. Loading for ${s} s…`;
             else if (s >= 6)
-                txt = `Sem resposta da rede há ${s} s. Tentando reconectar…`;
+                txt = `No network response for ${s} s. Trying to reconnect…`;
             else
-                txt = 'Carregando…';
+                txt = 'Loading…';
             this.buffering_text.textContent = txt;
             // Sem dado nenhum E sem bytes chegando: pede a carga de novo a cada 5 s.
-            if (s >= 6 && frente < 0.05 && !viva && navigator.onLine !== false && Date.now() - (this._buf_pediu || 0) > 5000)
+            if (s >= 6 && ahead < 0.05 && !alive_ && navigator.onLine !== false && Date.now() - (this._buf_asked || 0) > 5000)
             {
-                this._buf_pediu = Date.now();
-                this.retomar_carga();
+                this._buf_asked = Date.now();
+                this.resume_load();
             }
         };
-        tique();
-        clearInterval(this._buf_relogio);
-        this._buf_relogio = setInterval(tique, 500);
+        tick();
+        clearInterval(this._buf_clock);
+        this._buf_clock = setInterval(tick, 500);
     }
 
-    buffering_esconder()
+    buffering_hide()
     {
-        clearTimeout(this._buf_atraso);
-        clearInterval(this._buf_relogio);
+        clearTimeout(this._buf_delay);
+        clearInterval(this._buf_clock);
         this._buf_msg = null;
         if (this.buffering_box && !this.buffering_box.classList.contains('is-failed')) this.buffering_box.hidden = true;
     }
 
-    buffering_falhou(texto)
+    buffering_failed(text)
     {
-        clearTimeout(this._buf_atraso);
-        clearInterval(this._buf_relogio);
-        this._esperando = false;
+        clearTimeout(this._buf_delay);
+        clearInterval(this._buf_clock);
+        this._waiting = false;
         if (!this.buffering_box) return;
         this.buffering_box.classList.add('is-failed');
-        this.buffering_text.textContent = texto;
+        this.buffering_text.textContent = text;
         if (this.buffering_retry) this.buffering_retry.hidden = false;
         this.buffering_box.hidden = false;
     }
 
     // Chegou segmento: se estava se recuperando, zera as tentativas e passa a esperar o buffer
     // minimo (que retoma a reproducao quando era para estar tocando).
-    segmento_chegou()
+    segment_arrived()
     {
-        const recuperando = this._tentativas > 0 || (this.buffering_box && !this.buffering_box.hidden);
-        this._tentativas = 0;
-        this._rede_viva = Date.now();
-        if (!recuperando) return;
+        const recovering = this._attempts > 0 || (this.buffering_box && !this.buffering_box.hidden);
+        this._attempts = 0;
+        this._network_alive = Date.now();
+        if (!recovering) return;
         if (this.buffering_box) this.buffering_box.classList.remove('is-failed');
-        if (this._quer_tocar) this.esperar_buffer();
-        else this.buffering_esconder();
+        if (this._wants_play) this.wait_buffer();
+        else this.buffering_hide();
     }
 
     // Duracao do conteudo pelo manifesto (HLS: a playlist da variante; DASH: o MPD).
-    duracao_total()
+    total_duration()
     {
         try
         {
             if (this.hls && this.hls.levels && this.hls.levels.length)
             {
-                const nivel = this.hls.levels[this.hls.currentLevel >= 0 ? this.hls.currentLevel : 0];
-                if (nivel && nivel.details && nivel.details.totalduration > 0) return nivel.details.totalduration;
+                const level = this.hls.levels[this.hls.currentLevel >= 0 ? this.hls.currentLevel : 0];
+                if (level && level.details && level.details.totalduration > 0) return level.details.totalduration;
             }
             if (this._dash) { const d = this._dash.duration(); if (d > 0) return d; }
         }
@@ -323,7 +323,7 @@ export class PlayerRecuperacao
     }
 
     // Pede ao player que volte a baixar a partir da posicao atual (depois de rede caida).
-    retomar_carga()
+    resume_load()
     {
         try
         {
@@ -334,77 +334,77 @@ export class PlayerRecuperacao
     }
 
     // Espera crescente: 1, 2, 4, 8, 10, 10 s... ate RECUPERACAO_MAX tentativas.
-    agendar_recuperacao(motivo, acao)
+    schedule_recovery(reason, action)
     {
         const MAX = 8;
-        this._tentativas = (this._tentativas || 0) + 1;
-        if (this._tentativas > MAX)
+        this._attempts = (this._attempts || 0) + 1;
+        if (this._attempts > MAX)
         {
-            this.buffering_falhou(`Não foi possível continuar a reprodução (${motivo}).`);
+            this.buffering_failed(`Could not continue playback (${reason}).`);
             return;
         }
-        const espera = Math.min(1000 * Math.pow(2, this._tentativas - 1), 10000);
-        this.buffering_mostrar(`${motivo}. Nova tentativa em ${Math.round(espera / 1000)} s (${this._tentativas}/${MAX})…`);
+        const wait = Math.min(1000 * Math.pow(2, this._attempts - 1), 10000);
+        this.buffering_show(`${reason}. New attempt in ${Math.round(wait / 1000)} s (${this._attempts}/${MAX})…`);
         clearTimeout(this._rec_timer);
         this._rec_timer = setTimeout(() =>
         {
             // Sem rede, nao adianta tentar: o 'online' retoma sozinho.
-            if (navigator.onLine === false) { this.buffering_mostrar(); return; }
-            this.buffering_mostrar(`Reconectando (${this._tentativas}/${MAX})…`);
-            acao();
-        }, espera);
+            if (navigator.onLine === false) { this.buffering_show(); return; }
+            this.buffering_show(`Reconnecting (${this._attempts}/${MAX})…`);
+            action();
+        }, wait);
     }
 
     // Reabre a fonte atual na mesma posicao (erro que o proprio player nao recupera).
-    reabrir_fonte(motivo)
+    reopen_source(reason)
     {
-        if (!this._fonte) return;
-        console.warn('[player] reabrindo a fonte:', motivo);
-        const { protocol, url } = this._fonte;
+        if (!this._source) return;
+        console.warn('[player] reopening the source:', reason);
+        const { protocol, url } = this._source;
         // A posicao e guardada ANTES: o open_* destroi o player antigo e, com a midia
         // desanexada, o currentTime ja e 0 quando ele tenta preservar.
         // E vale ate a reproducao voltar: se a reabertura tambem falha (rede ainda fora), a
         // midia ja esta zerada na tentativa seguinte (medido no DASH: depois de 28 s sem rede
         // o video recomecava do zero em vez de voltar aos 47 s).
-        const pos = Math.max(this.video.currentTime || 0, this._pos_retomar || 0);
-        this._pos_retomar = pos;
+        const pos = Math.max(this.video.currentTime || 0, this._pos_resume || 0);
+        this._pos_resume = pos;
         if (protocol === 'dash')
         {
             // Taxa medida ate a queda (fica guardada entre as tentativas, como a posicao).
             let kbps = 0;
             try { kbps = this._dash ? (this._dash.getAverageThroughput('video') || 0) : 0; } catch {}
-            if (kbps > 0) this._kbps_retomar = kbps;
-            this.open_dash(url, pos, this._tentativas > 0 ? { kbps: this._kbps_retomar || 0 } : null);
+            if (kbps > 0) this._kbps_resume = kbps;
+            this.open_dash(url, pos, this._attempts > 0 ? { kbps: this._kbps_resume || 0 } : null);
         }
         else this.open_hls(url, pos);
     }
 
-    hls_erro(data)
+    hls_error(data)
     {
         if (!data) return;
         if (!data.fatal)
         {
             // Nao fatal: o hls.js tenta sozinho. So o buffer parado merece aviso na tela.
-            if (data.details === window.Hls.ErrorDetails.BUFFER_STALLED_ERROR && !this.video.paused) this.buffering_mostrar();
+            if (data.details === window.Hls.ErrorDetails.BUFFER_STALLED_ERROR && !this.video.paused) this.buffering_show();
             return;
         }
-        console.warn('[player] erro fatal no HLS:', data.type, data.details);
+        console.warn('[player] fatal HLS error:', data.type, data.details);
         const T = window.Hls.ErrorTypes;
         if (data.type === T.NETWORK_ERROR)
         {
-            this.agendar_recuperacao('Falha de rede', () => { if (this.hls) this.hls.startLoad(this.video.currentTime || -1); });
+            this.schedule_recovery('Network failure', () => { if (this.hls) this.hls.startLoad(this.video.currentTime || -1); });
         }
         else if (data.type === T.MEDIA_ERROR)
         {
             // Erro de decodificacao: recover; repetido em seguida, troca o codec de audio e tenta de novo.
-            const agora = Date.now();
-            if (this._ultimo_media_erro && agora - this._ultimo_media_erro < 3000) { try { this.hls.swapAudioCodec(); } catch {} }
-            this._ultimo_media_erro = agora;
-            this.agendar_recuperacao('Erro ao decodificar', () => { if (this.hls) this.hls.recoverMediaError(); });
+            const now = Date.now();
+            if (this._last_media_error && now - this._last_media_error < 3000) { try { this.hls.swapAudioCodec(); } catch {} }
+            this._last_media_error = now;
+            this.schedule_recovery('Decoding error', () => { if (this.hls) this.hls.recoverMediaError(); });
         }
         else
         {
-            this.agendar_recuperacao('Erro no player', () => this.reabrir_fonte(data.details));
+            this.schedule_recovery('Player error', () => this.reopen_source(data.details));
         }
     }
 
@@ -413,19 +413,19 @@ export class PlayerRecuperacao
     // para o seguinte, e a reproducao comeca ate um segmento adiante (medido: salto para 205 s
     // comecou em 208 s; o pedido foi segmento 51 em 1080p, abandono, segmento 52 em 480p).
     // Aqui o mesmo ponto e pedido outra vez: a qualidade ja foi rebaixada pelo abandono.
-    dash_abandonou(e)
+    dash_abandoned(e)
     {
         const r = e && e.request;
         if (!this._dash || !r || r.mediaType !== 'video' || r.type !== 'MediaSegment') return;
         const t = this.video.currentTime;
         if (!(t >= r.startTime - 0.05 && t < r.startTime + r.duration)) return;   // nao e o da posicao atual
-        let frente = 0;
-        try { frente = this._dash.getBufferLength('video') || 0; } catch {}
-        if (frente > 0.1) return;                                                 // ja ha imagem ali
+        let ahead = 0;
+        try { ahead = this._dash.getBufferLength('video') || 0; } catch {}
+        if (ahead > 0.1) return;                                                 // ja ha imagem ali
         // No maximo uma vez por qualidade: na menor o dash.js nao abandona mais.
         if (this._reseek_seg !== r.index) { this._reseek_seg = r.index; this._reseek_n = 0; }
         if (++this._reseek_n > 6) return;
-        console.warn(`[player] segmento ${r.index} abandonado na posicao do salto: pedindo de novo em ${t.toFixed(2)} s`);
+        console.warn(`[player] segment ${r.index} abandoned at the seek position: asking again in ${t.toFixed(2)} s`);
         clearTimeout(this._dash_reseek);
         this._dash_reseek = setTimeout(() =>
         {
@@ -434,28 +434,28 @@ export class PlayerRecuperacao
         }, 0);
     }
 
-    dash_erro(e)
+    dash_error(e)
     {
-        const erro = (e && e.error) || e || {};
-        console.warn('[player] erro no DASH:', erro.code, erro.message);
+        const error = (e && e.error) || e || {};
+        console.warn('[player] DASH error:', error.code, error.message);
         // O dash.js desistiu de baixar, mas o que ja esta no buffer continua tocando. Reabrir
         // agora jogaria esse trecho fora (medido: a imagem sumia com 16 s ainda prontos), entao
         // a reabertura espera o buffer acabar.
-        clearTimeout(this._dash_adia);
-        const tenta = () =>
+        clearTimeout(this._dash_defer);
+        const tries = () =>
         {
             if (!this._dash) return;
-            if (!this.video.paused && this.buffer_a_frente() > 1.5) { this._dash_adia = setTimeout(tenta, 500); return; }
-            this.agendar_recuperacao(navigator.onLine === false ? 'Sem conexão' : 'Falha ao carregar o vídeo', () => this.reabrir_fonte(`dash ${erro.code}`));
+            if (!this.video.paused && this.buffer_ahead() > 1.5) { this._dash_defer = setTimeout(tries, 500); return; }
+            this.schedule_recovery(navigator.onLine === false ? 'No connection' : 'Failed to load the video', () => this.reopen_source(`dash ${error.code}`));
         };
-        tenta();
+        tries();
     }
 
     disconnectedCallback()
     {
         if (this._on_offline) window.removeEventListener('offline', this._on_offline);
         if (this._on_online)  window.removeEventListener('online', this._on_online);
-        clearTimeout(this._rec_timer); clearTimeout(this._dash_adia); clearInterval(this._buf_relogio); clearTimeout(this._buf_atraso); clearInterval(this._buf_vigia);
+        clearTimeout(this._rec_timer); clearTimeout(this._dash_defer); clearInterval(this._buf_clock); clearTimeout(this._buf_delay); clearInterval(this._buf_watch);
         if (this._on_fs_change)
         {
             document.removeEventListener('fullscreenchange', this._on_fs_change);

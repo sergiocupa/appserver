@@ -17,7 +17,7 @@
 //  para instanciar: o video-player.js instala estes metodos no prototipo do VideoPlayer, e
 //  'this' e o proprio player. O corpo e o mesmo de antes da divisao.
 
-export class PlayerFaixas
+export class PlayerTracks
 {
     // ================================================================
     //  Cabecalho das faixas: progresso geral, decorrido e estimativa
@@ -46,31 +46,31 @@ export class PlayerFaixas
         return `${m}:${String(s).padStart(2, '0')}`;
     }
 
-    frag_head_iniciar()
+    frag_head_start()
     {
         if (!this.frag_head) return;
-        this.frag_head_parar();
+        this.frag_head_stop();
 
         this._frag_t0       = performance.now();
         this._frag_pct      = 0;
-        this._frag_prontas  = 0;
+        this._frag_ready  = 0;
 
         this.frag_head.hidden = false;
-        this.frag_head.classList.remove('concluido');
+        this.frag_head.classList.remove('finished');
         this.frag_head_pct.textContent       = '0%';
         this.frag_head_fill.style.width      = '0%';
-        this.frag_head_decorrido.textContent = '0:00';
-        this.frag_head_total.textContent     = 'estimando...';
+        this.frag_head_elapsed.textContent = '0:00';
+        this.frag_head_total.textContent     = 'estimating...';
 
         this._frag_timer = setInterval(() => this.frag_head_tick(), 500);
     }
 
-    frag_head_parar()
+    frag_head_stop()
     {
         if (this._frag_timer) { clearInterval(this._frag_timer); this._frag_timer = null; }
     }
 
-    frag_head_decorrido_seg()
+    frag_head_elapsed_sec()
     {
         return this._frag_t0 ? (performance.now() - this._frag_t0) / 1000 : 0;
     }
@@ -78,8 +78,8 @@ export class PlayerFaixas
     frag_head_tick()
     {
         if (!this.frag_head || this.frag_head.hidden) return;
-        const dec = this.frag_head_decorrido_seg();
-        this.frag_head_decorrido.textContent = this.frag_head_mmss(dec);
+        const dec = this.frag_head_elapsed_sec();
+        this.frag_head_elapsed.textContent = this.frag_head_mmss(dec);
 
         if (this._frag_pct >= 5 && dec >= 3)
         {
@@ -89,7 +89,7 @@ export class PlayerFaixas
     }
 
     // pct: 0..100 geral. Chamado pelos eventos de progresso e de pista concluida.
-    frag_head_progresso(pct)
+    frag_head_progress(pct)
     {
         if (!this.frag_head || this.frag_head.hidden) return;
         // Nunca anda para tras: com progresso por pista o percentual da pista reinicia a
@@ -101,43 +101,43 @@ export class PlayerFaixas
     }
 
     // Progresso geral a partir do progresso de UMA pista, quando o servidor manda por pista.
-    frag_head_progresso_pista(pctPista)
+    frag_head_track_progress(pctTrack)
     {
         const total = this._readyTotal || 1;
-        const feito = (this._frag_prontas || 0) + Math.min(1, Math.max(0, pctPista / 100));
-        this.frag_head_progresso((feito / total) * 100);
+        const feito = (this._frag_ready || 0) + Math.min(1, Math.max(0, pctTrack / 100));
+        this.frag_head_progress((feito / total) * 100);
     }
 
-    frag_head_pista_pronta()
+    frag_head_track_ready()
     {
-        this._frag_prontas = (this._frag_prontas || 0) + 1;
+        this._frag_ready = (this._frag_ready || 0) + 1;
         const total = this._readyTotal || 1;
-        this.frag_head_progresso((this._frag_prontas / total) * 100);
+        this.frag_head_progress((this._frag_ready / total) * 100);
     }
 
     // segServidor: o 'elapsed' medido pelo servidor. Sem ele, cai no relogio local.
-    frag_head_concluir(segServidor)
+    frag_head_finish(segServer)
     {
         if (!this.frag_head) return;
-        this.frag_head_parar();
+        this.frag_head_stop();
 
-        const seg = (typeof segServidor === 'number' && segServidor > 0)
-                  ? segServidor : this.frag_head_decorrido_seg();
+        const seg = (typeof segServer === 'number' && segServer > 0)
+                  ? segServer : this.frag_head_elapsed_sec();
 
-        this.frag_head.classList.add('concluido');
+        this.frag_head.classList.add('finished');
         this.frag_head.hidden = false;
         this.frag_head_pct.textContent       = '100%';
         this.frag_head_fill.style.width      = '100%';
-        this.frag_head_decorrido.textContent = this.frag_head_mmss(seg);
+        this.frag_head_elapsed.textContent = this.frag_head_mmss(seg);
         this.frag_head_total.textContent     = 'total';
         this._frag_pct = 100;
     }
 
-    frag_head_interromper(rotulo)
+    frag_head_interrupt(label)
     {
         if (!this.frag_head) return;
-        this.frag_head_parar();
-        this.frag_head_total.textContent = rotulo || 'interrompido';
+        this.frag_head_stop();
+        this.frag_head_total.textContent = label || 'interrupted';
     }
 
     reset_track_progress(total)
@@ -159,7 +159,7 @@ export class PlayerFaixas
         row.innerHTML =
             `<span class="track-name">${label}</span>` +
             `<span class="track-limit"><i></i></span>` +
-            `<span class="track-meta">aguardando</span>` +
+            `<span class="track-meta">waiting</span>` +
             `<span class="track-encoder" hidden></span>`;
         this.track_progress.append(row);
         this._track_rows[name] = row;
@@ -171,9 +171,9 @@ export class PlayerFaixas
         if (!row) return;
         row.classList.remove('is-pending', 'is-active', 'is-done');
         const meta = row.querySelector('.track-meta');
-        if (status === 'active')     { row.classList.add('is-active'); if (meta) meta.textContent = 'fragmentando…'; }
-        else if (status === 'done')  { row.classList.add('is-done');   if (meta) meta.textContent = 'pronto ✓'; }
-        else                         { row.classList.add('is-pending');if (meta) meta.textContent = 'aguardando'; }
+        if (status === 'active')     { row.classList.add('is-active'); if (meta) meta.textContent = 'fragmenting…'; }
+        else if (status === 'done')  { row.classList.add('is-done');   if (meta) meta.textContent = 'ready ✓'; }
+        else                         { row.classList.add('is-pending');if (meta) meta.textContent = 'waiting'; }
         this._readyCount = Object.values(this._track_rows).filter(r => r.classList.contains('is-done')).length;
     }
 
@@ -215,8 +215,8 @@ export class PlayerFaixas
     {
         const n = Number(count) || 0;
         if (n === 1) return 'Mono';
-        if (n === 2) return 'Estéreo';
-        return `${n} canais`;
+        if (n === 2) return 'Stereo';
+        return `${n} channels`;
     }
 
     format_samplerate(hz)

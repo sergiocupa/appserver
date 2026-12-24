@@ -17,7 +17,7 @@
 //  para instanciar: o video-player.js instala estes metodos no prototipo do VideoPlayer, e
 //  'this' e o proprio player. O corpo e o mesmo de antes da divisao.
 
-export class PlayerBiblioteca
+export class PlayerLibrary
 {
     // ---- biblioteca: videos ja preparados -----------------------------------
 
@@ -32,23 +32,23 @@ export class PlayerBiblioteca
     // Sessao antiga, sem a lista: so o ultimo formato preparado.
     library_formats(item)
     {
-        const ROTULOS = { 'hls': ['HLS', 'hls'], 'dash': ['DASH', 'dash'], 'dash-vp9': ['DASH VP9', 'dash'],
+        const LABELS = { 'hls': ['HLS', 'hls'], 'dash': ['DASH', 'dash'], 'dash-vp9': ['DASH VP9', 'dash'],
                           'dash-av1': ['DASH AV1', 'dash'], 'mp4': ['MP4', 'mp4'] };
         const f = (item && item.formats && Object.keys(item.formats).length) ? item.formats
                 : (item && item.playlist ? { [item.protocol || 'hls']: item.playlist } : {});
-        return Object.keys(ROTULOS).filter(k => f[k])
-                     .map(k => ({ key: k, label: ROTULOS[k][0], protocol: ROTULOS[k][1], url: f[k] }));
+        return Object.keys(LABELS).filter(k => f[k])
+                     .map(k => ({ key: k, label: LABELS[k][0], protocol: LABELS[k][1], url: f[k] }));
     }
 
     render_library(list)
     {
         if (!this.library_list) return;
-        const prontos = (list || []).filter(i => i.state === 'done' && i.playlist);
-        prontos.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+        const readyItems = (list || []).filter(i => i.state === 'done' && i.playlist);
+        readyItems.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
         this.library_list.replaceChildren();
-        if (this.library_empty) this.library_empty.hidden = prontos.length > 0;
+        if (this.library_empty) this.library_empty.hidden = readyItems.length > 0;
 
-        for (const item of prontos)
+        for (const item of readyItems)
         {
             const m = item.media || {};
             const li = document.createElement('li');
@@ -57,47 +57,47 @@ export class PlayerBiblioteca
 
             const info = document.createElement('div');
             info.className = 'library-info';
-            const titulo = document.createElement('div');
-            titulo.className = 'library-title';
-            titulo.textContent = this.media_title(item) || item.id;
-            titulo.title = `${titulo.textContent}\npasta: ${item.id} (hash por ${m.hashFrom === 'metadata' ? 'metadados' : 'conteúdo'})`;
+            const title = document.createElement('div');
+            title.className = 'library-title';
+            title.textContent = this.media_title(item) || item.id;
+            title.title = `${title.textContent}\nfolder: ${item.id} (hash by ${m.hashFrom === 'metadata' ? 'metadata' : 'conteúdo'})`;
             const sub = document.createElement('div');
             sub.className = 'library-sub';
-            const partes = [];
-            if (m.author) partes.push(m.author);
-            if (Number(m.duration) > 0) partes.push(this.format_time(Number(m.duration)));
-            if (Number(m.height) > 0) partes.push(`${m.height}p`);
-            if (m.date) partes.push(m.date);
-            sub.textContent = partes.join(' · ');
-            info.append(titulo, sub);
+            const parts = [];
+            if (m.author) parts.push(m.author);
+            if (Number(m.duration) > 0) parts.push(this.format_time(Number(m.duration)));
+            if (Number(m.height) > 0) parts.push(`${m.height}p`);
+            if (m.date) parts.push(m.date);
+            sub.textContent = parts.join(' · ');
+            info.append(title, sub);
 
             // Um botao por formato pronto: o mesmo video abre em HLS ou em DASH.
-            const acoes = document.createElement('div');
-            acoes.className = 'library-actions';
+            const actionList = document.createElement('div');
+            actionList.className = 'library-actions';
             for (const fmt of this.library_formats(item))
             {
                 const btn = document.createElement('button');
-                const atual = item.id === this._library_playing && fmt.key === this._library_format;
-                btn.className = 'btn' + (atual ? ' is-current' : '');
+                const current = item.id === this._library_playing && fmt.key === this._library_format;
+                btn.className = 'btn' + (current ? ' is-current' : '');
                 btn.type = 'button';
                 btn.disabled = this._session_deleting === item.id;
                 btn.textContent = fmt.label;
-                btn.title = `Assistir em ${fmt.label}`;
+                btn.title = `Watch at ${fmt.label}`;
                 btn.addEventListener('click', () => this.play_from_library(item, fmt));
-                acoes.append(btn);
+                actionList.append(btn);
             }
 
-            const excluir = document.createElement('button');
-            excluir.className = 'btn library-delete';
-            excluir.type = 'button';
-            excluir.textContent = this._session_deleting === item.id ? 'Excluindo…' : 'Excluir';
-            excluir.disabled = !!this._session_deleting;
-            excluir.title = 'Excluir o vídeo e todos os arquivos da pasta';
-            excluir.setAttribute('aria-label', `Excluir vídeo ${titulo.textContent}`);
-            excluir.addEventListener('click', () => this.on_session_delete(item.id, excluir));
-            acoes.append(excluir);
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'btn library-delete';
+            deleteBtn.type = 'button';
+            deleteBtn.textContent = this._session_deleting === item.id ? 'Deleting…' : 'Delete';
+            deleteBtn.disabled = !!this._session_deleting;
+            deleteBtn.title = 'Delete the video and all files in the folder';
+            deleteBtn.setAttribute('aria-label', `Delete video ${title.textContent}`);
+            deleteBtn.addEventListener('click', () => this.on_session_delete(item.id, deleteBtn));
+            actionList.append(deleteBtn);
 
-            li.append(info, acoes);
+            li.append(info, actionList);
             this.library_list.append(li);
         }
     }
@@ -117,7 +117,7 @@ export class PlayerBiblioteca
         this._library_playing = item.id;
         this._library_format  = fmt.key;
         this.render_library(this._sessions);
-        const titulo = this.media_title(item) || item.id;
+        const title = this.media_title(item) || item.id;
         this.status_field.hidden = false;
         this.video.pause();
         try { this.video.currentTime = 0; } catch {}
@@ -128,14 +128,14 @@ export class PlayerBiblioteca
             if (this._dash) { try { this._dash.destroy(); } catch {} this._dash = null; this._dashActive = false; }
             this.video.src = `${fmt.url}?v=${Date.now()}`;
             this.video.play().catch(() => {});
-            this.status_field.textContent = `Reproduzindo "${titulo}" (MP4).`;
+            this.status_field.textContent = `Playing "${title}" (MP4).`;
             return;
         }
 
         this._allReady = true;
-        const pistas = (lista) =>
+        const lanes = (list) =>
         {
-            const tracks = lista.map(l => ({ name: `${l.height}p`, width: l.width, height: l.height, ready: true }))
+            const tracks = list.map(l => ({ name: `${l.height}p`, width: l.width, height: l.height, ready: true }))
                                 .sort((a, b) => b.height - a.height);
             this.manifest = { protocol: fmt.protocol, playlist: fmt.url, tracks };
             this.populate_resolutions(tracks);
@@ -145,20 +145,20 @@ export class PlayerBiblioteca
         {
             if (!this.open_dash(fmt.url, 0)) return;
             this._dash.on(window.dashjs.MediaPlayer.events.STREAM_INITIALIZED, () =>
-                pistas(this._dash.getBitrateInfoListFor('video') || []));
+                lanes(this._dash.getBitrateInfoListFor('video') || []));
         }
         else
         {
             if (!this.open_hls(fmt.url, 0)) return;
-            if (this.hls) this.hls.on(window.Hls.Events.MANIFEST_PARSED, (_e, data) => pistas(data.levels || []));
+            if (this.hls) this.hls.on(window.Hls.Events.MANIFEST_PARSED, (_e, data) => lanes(data.levels || []));
         }
         // Quem clicou em assistir QUER tocar, mesmo antes do primeiro quadro. Sem isto a primeira
         // carga ficava de fora de tudo o que depende da intencao: nem aviso de carregamento,
         // nem espera de buffer, nem o rebaixamento de qualidade em rede lenta (medido: pagina
         // recem-aberta, 20 s de tela parada sem aviso nenhum).
-        this._quer_tocar = true;
-        this.aviso_de_abertura();
-        this.status_field.textContent = `Reproduzindo "${titulo}" (${fmt.label}).`;
+        this._wants_play = true;
+        this.opening_notice();
+        this.status_field.textContent = `Playing "${title}" (${fmt.label}).`;
     }
 
     // Recarrega a lista SO depois que o job realmente encerrou no servidor.
@@ -209,13 +209,13 @@ export class PlayerBiblioteca
 
         if (!item)
         {
-            this.set_session_info(has ? 'Sessao selecionada.' : 'Nenhuma sessao. Crie uma para comecar.');
+            this.set_session_info(has ? 'Session selected.' : 'No session. Create one to start.');
             return;
         }
 
         const running = item.running === true || item.running === 'true';
         this.session_cancel_btn.hidden = !running;
-        const created = item.created ? ` - criada em ${item.created}` : '';
+        const created = item.created ? ` - created at ${item.created}` : '';
         this.set_session_info(`${item.id}${created}`, item.state || 'idle');
         if (this._devices_for !== item.id) { this._devices_for = item.id; this.refresh_devices(); }
         // So ao TROCAR de sessao: esta funcao tambem roda a cada atualizacao da lista, e repor
@@ -231,23 +231,23 @@ export class PlayerBiblioteca
         {
             const response = await fetch(`/api/session/get/${encodeURIComponent(id)}`, { cache: 'no-store' });
             if (!response.ok) return;
-            const sessao = await response.json();
+            const session = await response.json();
             if (this.session_id() !== id) return;   // trocou de sessao enquanto a resposta vinha
 
-            const saida = sessao.output || {};
+            const output = session.output || {};
             // so muda o campo se o valor gravado e uma das opcoes dele
-            const poe = (campo, valor) =>
+            const put = (field, value) =>
             {
-                if (!campo) return;
-                const alvo = valor === undefined || valor === null ? '' : String(valor);
-                if ([...campo.options].some(opcao => opcao.value === alvo)) campo.value = alvo;
+                if (!field) return;
+                const target = value === undefined || value === null ? '' : String(value);
+                if ([...field.options].some(option => option.value === target)) field.value = target;
             };
-            const largura = Number(saida.width) || 0, altura = Number(saida.height) || 0;
-            poe(this.out_codec,      saida.codec || '');
-            poe(this.out_resolution, largura > 0 && altura > 0 ? `${largura}x${altura}` : '');
-            poe(this.out_fps,        Number(saida.fps) > 0 ? String(Number(saida.fps)) : '');
-            poe(this.out_bitrate,    Number(saida.bitrate) > 0 ? String(Number(saida.bitrate)) : '');
-            poe(this.out_cut,        sessao.cutFiles || '');
+            const width = Number(output.width) || 0, height = Number(output.height) || 0;
+            put(this.out_codec,      output.codec || '');
+            put(this.out_resolution, width > 0 && height > 0 ? `${width}x${height}` : '');
+            put(this.out_fps,        Number(output.fps) > 0 ? String(Number(output.fps)) : '');
+            put(this.out_bitrate,    Number(output.bitrate) > 0 ? String(Number(output.bitrate)) : '');
+            put(this.out_cut,        session.cutFiles || '');
             this.update_output_note();
         }
         catch (error) { /* os campos ficam como estao */ }
@@ -267,14 +267,14 @@ export class PlayerBiblioteca
                 body: JSON.stringify({ name: name })
             });
             const data = await response.json();
-            if (!data.id) throw new Error(data.error || 'resposta sem id');
+            if (!data.id) throw new Error(data.error || 'response without id');
             if (this.session_name_field) this.session_name_field.value = '';
             await this.refresh_sessions(data.id);
             this.reset_for_new_session();
         }
         catch (error)
         {
-            this.set_session_info('Falha ao criar sessao: ' + error.message);
+            this.set_session_info('Failed to create session: ' + error.message);
         }
         finally
         {
@@ -282,35 +282,35 @@ export class PlayerBiblioteca
         }
     }
 
-    async on_session_delete(id = this.session_id(), botao = this.session_delete_btn)
+    async on_session_delete(id = this.session_id(), button = this.session_delete_btn)
     {
         if (!id || this._session_deleting) return;
 
         // O id vem da LINHA clicada, sem trocar a sessao selecionada. A confirmacao vale
         // so para o mesmo botao: armar uma linha nao autoriza excluir outra sessao.
-        if (this._delete_armed !== id || this._delete_button !== botao)
+        if (this._delete_armed !== id || this._delete_button !== button)
         {
             if (this._delete_button)
             {
-                this._delete_button.textContent = 'Excluir';
+                this._delete_button.textContent = 'Delete';
                 this._delete_button.classList.remove('is-armed');
                 if (this._delete_label) this._delete_button.setAttribute('aria-label', this._delete_label);
             }
             clearTimeout(this._delete_timer);
             this._delete_armed = id;
-            this._delete_button = botao;
-            const rotulo = botao.getAttribute('aria-label');
-            this._delete_label = rotulo;
-            if (rotulo) botao.setAttribute('aria-label', `Confirmar exclusão: ${rotulo}`);
-            botao.textContent = 'Confirmar?';
-            botao.classList.add('is-armed');
+            this._delete_button = button;
+            const label = button.getAttribute('aria-label');
+            this._delete_label = label;
+            if (label) button.setAttribute('aria-label', `Confirm deletion: ${label}`);
+            button.textContent = 'Confirm?';
+            button.classList.add('is-armed');
             this._delete_timer = setTimeout(() =>
             {
                 this._delete_armed = null;
                 this._delete_button = null;
-                botao.textContent = 'Excluir';
-                botao.classList.remove('is-armed');
-                if (rotulo) botao.setAttribute('aria-label', rotulo);
+                button.textContent = 'Delete';
+                button.classList.remove('is-armed');
+                if (label) button.setAttribute('aria-label', label);
                 this._delete_label = null;
             }, 4000);
             return;
@@ -319,9 +319,9 @@ export class PlayerBiblioteca
         clearTimeout(this._delete_timer);
         this._delete_armed = null;
         this._delete_button = null;
-        if (this._delete_label) botao.setAttribute('aria-label', this._delete_label);
+        if (this._delete_label) button.setAttribute('aria-label', this._delete_label);
         this._delete_label = null;
-        botao.classList.remove('is-armed');
+        button.classList.remove('is-armed');
         this._session_deleting = id;
         this.session_delete_btn.disabled = true;
         this.render_library(this._sessions);
@@ -329,11 +329,11 @@ export class PlayerBiblioteca
         {
             // Solta a midia ANTES de apagar os segmentos e impede a recuperacao de
             // buscar arquivos ja removidos. Excluir outra linha preserva o que toca.
-            const em_reproducao = this._library_playing || this.session_id();
-            if (em_reproducao === id)
+            const now_playing = this._library_playing || this.session_id();
+            if (now_playing === id)
             {
-                this._quer_tocar = false;
-                this._retomar_ate = 0;
+                this._wants_play = false;
+                this._resume_until = 0;
                 this.reset_for_new_session();
                 this.video.pause();
                 if (this.hls) { this.hls.destroy(); this.hls = null; }
@@ -347,18 +347,18 @@ export class PlayerBiblioteca
             const response = await fetch(`/api/session/delete/${encodeURIComponent(id)}`,
                                          { method: 'POST', cache: 'no-store' });
             const data = await response.json();
-            if (!response.ok || !data.ok) throw new Error(data.error || 'falha ao remover');
+            if (!response.ok || !data.ok) throw new Error(data.error || 'failed to remove');
             await this.refresh_sessions();
         }
         catch (error)
         {
-            this.set_session_info('Falha ao excluir: ' + error.message);
+            this.set_session_info('Failed to delete: ' + error.message);
         }
         finally
         {
             this._session_deleting = null;
             this.session_delete_btn.disabled = !this.session_id();
-            this.session_delete_btn.textContent = 'Excluir';
+            this.session_delete_btn.textContent = 'Delete';
             this.render_library(this._sessions);
         }
     }
@@ -370,14 +370,14 @@ export class PlayerBiblioteca
 
         this.session_cancel_btn.disabled = true;
         this.status_field.hidden = false;
-        this.status_field.textContent = 'Cancelando... (a saida nao sera publicada)';
+        this.status_field.textContent = 'Cancelling... (the output will not be published)';
         try
         {
             await fetch(`/api/session/cancel/${encodeURIComponent(id)}`, { cache: 'no-store' });
         }
         catch (error)
         {
-            this.status_field.textContent = 'Falha ao cancelar: ' + error.message;
+            this.status_field.textContent = 'Failed to cancel: ' + error.message;
         }
         finally
         {
@@ -390,13 +390,13 @@ export class PlayerBiblioteca
     reset_for_new_session()
     {
         clearTimeout(this._rec_timer);
-        this._tentativas = 0;
-        this._pos_retomar = 0; this._kbps_retomar = 0;
-        clearTimeout(this._dash_adia);
-        this._fonte = null;
-        this._esperando = false;
+        this._attempts = 0;
+        this._pos_resume = 0; this._kbps_resume = 0;
+        clearTimeout(this._dash_defer);
+        this._source = null;
+        this._waiting = false;
         if (this.buffering_box) { this.buffering_box.classList.remove('is-failed'); }
-        this.buffering_esconder();
+        this.buffering_hide();
         if (this._live_on) this.live_stop();   // a transmissao pertence a sessao que saiu
         if (this.event_source) { this.event_source.close(); this.event_source = null; }
         this.manifest      = null;
@@ -408,7 +408,7 @@ export class PlayerBiblioteca
         this.status_field.hidden = true;
         this.status_field.textContent = '';
         if (this.frag_time)     this.frag_time.hidden = true;
-        this.frag_head_parar();
+        this.frag_head_stop();
         if (this.frag_head)     this.frag_head.hidden = true;
         if (this.progress_wrap) this.progress_wrap.hidden = true;
         if (this.track_progress) this.track_progress.innerHTML = '';
@@ -416,7 +416,7 @@ export class PlayerBiblioteca
         if (this.session_cancel_btn) this.session_cancel_btn.hidden = true;
         if (this.resolution_select)
         {
-            this.resolution_select.innerHTML = '<option value="">Envie um video...</option>';
+            this.resolution_select.innerHTML = '<option value="">Upload a video...</option>';
             this.resolution_select.disabled = true;
         }
         this.update_output_note();
@@ -441,12 +441,12 @@ export class PlayerBiblioteca
         if (!folder)
         {
             this.status_field.hidden = false;
-            this.status_field.textContent = 'Crie ou selecione uma sessao antes de enviar o video.';
+            this.status_field.textContent = 'Create or select a session before uploading the video.';
             return;
         }
 
         this.status_field.hidden = false;
-        this.status_field.textContent = 'Enviando o arquivo e lendo os metadados...';
+        this.status_field.textContent = 'Uploading the file and reading the metadata...';
         this._plan = null;   // plano do arquivo anterior nao vale mais
         this.set_uploading(true);
         await this.save_io_config();   // a fragmentacao le a config da sessao
@@ -486,11 +486,11 @@ export class PlayerBiblioteca
             await this.refresh_devices();
             this.set_uploading(false);
             this.update_output_note();
-            this.status_field.textContent = 'Arquivo enviado e metadados lidos. Ajuste a SAIDA, se quiser, e clique em Fragmentar.';
+            this.status_field.textContent = 'File uploaded and metadata read. Adjust the OUTPUT if you want, and click Fragment.';
         }
         catch (error)
         {
-            this.status_field.textContent = `Falha ao preparar HLS: ${error.message}`;
+            this.status_field.textContent = `Failed to prepare HLS: ${error.message}`;
             this.set_uploading(false);
             console.error(error);
         }
@@ -521,7 +521,7 @@ export class PlayerBiblioteca
             if (ev.type === 'start')
             {
                 this.reset_track_progress(ev.total || 0);
-                this.frag_head_iniciar();
+                this.frag_head_start();
                 if (this.frag_time) { this.frag_time.hidden = true; this.frag_time.textContent = ''; }
                 if (this.session_cancel_btn) this.session_cancel_btn.hidden = false;
                 this.refresh_sessions();   // o chip sai de "idle" para "running"
@@ -532,7 +532,7 @@ export class PlayerBiblioteca
                 this.set_track_status(ev.name, 'active');
                 // Quem codifica esta pista (hardware/GPU/SIMD/threads): vem do seletor do servidor.
                 if (ev.encoder) this.set_track_encoder(ev.name, ev.encoder);
-                this.status_field.textContent = `Fragmentando ${ev.height}p (${ev.width}x${ev.height})...`;
+                this.status_field.textContent = `Fragmenting ${ev.height}p (${ev.width}x${ev.height})...`;
                 // FLUXO DO VIDEO acompanha a resolucao que esta sendo fragmentada agora.
                 this.update_track_stats(ev.width, ev.height, ev.bandwidth);
             }
@@ -544,7 +544,7 @@ export class PlayerBiblioteca
                 // enche a barra da pista concluida em 100% e marca "pronto"
                 if (this._track_rows && this._track_rows[ev.name])
                 {
-                    this.frag_head_pista_pronta();
+                    this.frag_head_track_ready();
                     const row = this._track_rows[ev.name];
                     const bar = row.querySelector('.track-limit i'); if (bar) bar.style.width = '100%';
                 }
@@ -573,16 +573,16 @@ export class PlayerBiblioteca
                 if (ev.name)
                 {
                     // Progresso POR PISTA (faseado): aplica so na linha da rendition.
-                    this.status_field.textContent = `Fragmentando (${proto})… ${ev.name} ${ev.percent}%`;
+                    this.status_field.textContent = `Fragmenting (${proto})… ${ev.name} ${ev.percent}%`;
                     if (this._track_rows) applyRow(this._track_rows[ev.name]);
-                    this.frag_head_progresso_pista(ev.percent);
+                    this.frag_head_track_progress(ev.percent);
                 }
                 else
                 {
                     // Progresso GLOBAL (per-frame): aplica em todas as linhas ativas.
-                    this.status_field.textContent = `Fragmentando (${proto})… ${ev.percent}%`;
+                    this.status_field.textContent = `Fragmenting (${proto})… ${ev.percent}%`;
                     if (this._track_rows) for (const name in this._track_rows) applyRow(this._track_rows[name]);
-                    this.frag_head_progresso(ev.percent);
+                    this.frag_head_progress(ev.percent);
                 }
             }
             else if (ev.type === 'done')
@@ -590,7 +590,7 @@ export class PlayerBiblioteca
                 // Terminou de verdade: some o botao de cancelar e a lista recarrega para
                 // refletir o novo estado ("done") gravado no session.json.
                 if (this.session_cancel_btn) this.session_cancel_btn.hidden = true;
-                this.frag_head_concluir(ev.elapsed);
+                this.frag_head_finish(ev.elapsed);
                 this.refresh_sessions_settled(this.session_id());
                 this.manifest = ev;
                 // ev.tracks sao objetos novos; remarca ready/playlist (o master vira o caminho normal,
@@ -599,11 +599,11 @@ export class PlayerBiblioteca
                 this._allReady = true;                 // agora, e so agora, libera a selecao de qualidade
                 const started = (ev.protocol === 'dash') ? this.open_dash(ev.playlist)
                                                           : this.open_hls(ev.playlist);
-                if (started) { this._quer_tocar = true; this.aviso_de_abertura(); }   // acabou de preparar para assistir (ver play_from_library)
+                if (started) { this._wants_play = true; this.opening_notice(); }   // acabou de preparar para assistir (ver play_from_library)
                 this.populate_resolutions(ev.tracks);  // habilita o combo (Auto + resolucoes)
                 const proto = ev.protocol === 'dash' ? 'DASH/VP9' : 'HLS/H.264';
                 // Tempo total da fragmentacao (do servidor): "2m 03s" ou "45.2s".
-                const tempo = (typeof ev.elapsed === 'number')
+                const time = (typeof ev.elapsed === 'number')
                     ? (ev.elapsed >= 60
                         ? `${Math.floor(ev.elapsed / 60)}m ${String(Math.round(ev.elapsed % 60)).padStart(2, '0')}s`
                         : `${ev.elapsed.toFixed(1)}s`)
@@ -612,12 +612,12 @@ export class PlayerBiblioteca
                 // erro que open_dash/open_hls escreveu (ex.: dash.js/hls.js nao carregou).
                 if (started)
                     this.status_field.textContent =
-                        `Pronto (${proto}) — ${ev.tracks.length} pistas fragmentadas${tempo ? ` em ${tempo}` : ''}. Qualidade liberada (Auto/adaptativo).`;
+                        `Ready (${proto}) — ${ev.tracks.length} fragmented tracks${time ? ` em ${time}` : ''}. Quality released (Auto/adaptive).`;
                 // Tempo total num elemento PROPRIO (persiste; nao e sobrescrito por
                 // troca de resolucao/variante como o status_field).
-                if (tempo && this.frag_time)
+                if (time && this.frag_time)
                 {
-                    this.frag_time.textContent = `Fragmentacao concluida em ${tempo} (${ev.tracks.length} pistas).`;
+                    this.frag_time.textContent = `Fragmentation finished in ${time} (${ev.tracks.length} tracks).`;
                     this.frag_time.hidden = false;
                 }
                 this.set_uploading(false);
@@ -626,8 +626,8 @@ export class PlayerBiblioteca
             }
             else if (ev.type === 'cancelled')
             {
-                this.status_field.textContent = 'Fragmentacao interrompida. A saida NAO foi publicada.';
-                this.frag_head_interromper('cancelado');
+                this.status_field.textContent = 'Fragmentation interrupted. The output was NOT published.';
+                this.frag_head_interrupt('cancelled');
                 this.set_uploading(false);
                 if (this.session_cancel_btn) this.session_cancel_btn.hidden = true;
                 source.close();
@@ -636,8 +636,8 @@ export class PlayerBiblioteca
             }
             else if (ev.type === 'error')
             {
-                this.status_field.textContent = `Falha na fragmentacao: ${ev.message}`;
-                this.frag_head_interromper('falhou');
+                this.status_field.textContent = `Fragmentation failure: ${ev.message}`;
+                this.frag_head_interrupt('failed');
                 this.set_uploading(false);
                 if (this.session_cancel_btn) this.session_cancel_btn.hidden = true;
                 source.close();
@@ -651,7 +651,7 @@ export class PlayerBiblioteca
             // EventSource tenta reconectar sozinho; se ainda nao terminou, avisa.
             if (this.event_source)
             {
-                this.status_field.textContent = 'Conexao SSE perdida durante a fragmentacao.';
+                this.status_field.textContent = 'SSE connection lost during fragmentation.';
                 this.set_uploading(false);
                 source.close();
                 this.event_source = null;
@@ -661,13 +661,13 @@ export class PlayerBiblioteca
 
     // 'inicio' (s): posicao de partida. Sem ele, mantem a posicao atual -- lida ANTES de
     // destruir o player anterior (com a midia desanexada o currentTime ja e 0).
-    open_hls(playlist, inicio)
+    open_hls(playlist, begin)
     {
-        const preserve = (typeof inicio === 'number') ? inicio : (this.video.currentTime || 0);
+        const preserve = (typeof begin === 'number') ? begin : (this.video.currentTime || 0);
         if (this.hls) { this.hls.destroy(); this.hls = null; }
         // O dash.js de um video anterior tambem sai: preso ao mesmo <video>, ele disputava a
         // posicao com o hls.js (medido: abrir HLS depois de DASH partia da duracao do DASH).
-        clearTimeout(this._dash_adia);
+        clearTimeout(this._dash_defer);
         if (this._dash) { try { this._dash.destroy(); } catch {} this._dash = null; }
         this._dashActive = false;
         const url = `${playlist}?v=${Date.now()}`;
@@ -697,14 +697,14 @@ export class PlayerBiblioteca
                 {
                     if (Math.abs(this.video.currentTime - preserve) > 1) { try { this.video.currentTime = preserve; } catch {} }
                 });
-            this._fonte = { protocol: 'hls', url: playlist };
-            this._rebaixou = false;   // fonte nova: o rebaixamento da primeira carga pode agir uma vez
-            this.hls.on(window.Hls.Events.ERROR, (_e, data) => this.hls_erro(data));
-            this.hls.on(window.Hls.Events.FRAG_LOADED, () => this.segmento_chegou());
+            this._source = { protocol: 'hls', url: playlist };
+            this._downgraded = false;   // fonte nova: o rebaixamento da primeira carga pode agir uma vez
+            this.hls.on(window.Hls.Events.ERROR, (_e, data) => this.hls_error(data));
+            this.hls.on(window.Hls.Events.FRAG_LOADED, () => this.segment_arrived());
             // Segmento em carga: o contador de bytes dele diz se a rede esta viva (ver rede_viva).
             // So o video: o audio e uma faixa a parte e o 'level' dele e o indice da faixa de audio
             // (0), o que fazia o rebaixar_qualidade achar que a carga ja estava na menor qualidade.
-            this.hls.on(window.Hls.Events.FRAG_LOADING, (_e, d) => { if (d.frag.type !== 'main') return; this._frag_carga = d.frag; this._frag_bytes = 0; });
+            this.hls.on(window.Hls.Events.FRAG_LOADING, (_e, d) => { if (d.frag.type !== 'main') return; this._frag_load = d.frag; this._frag_bytes = 0; });
             this.hls.loadSource(url);
             this.hls.attachMedia(this.video);
             // Confirma na tela qual variante HLS esta de fato tocando.
@@ -714,9 +714,15 @@ export class PlayerBiblioteca
                 if (level)
                 {
                     this.status_field.textContent =
-                        `Reproduzindo variante ${level.height}p (${level.width}x${level.height}, nivel HLS ${data.level}).`;
+                        `Playing variant ${level.height}p (${level.width}x${level.height}, HLS level ${data.level}).`;
                     this.update_track_stats(level.width, level.height, level.bitrate);
-                    this.set_codec_stats('H264', 'AAC');   // saida do HLS (ffmpeg): H.264/AAC
+                    // os codecs do CODECS da variante (o hls.js os separa); o audio numa faixa a parte
+                    // vem da faixa corrente
+                    let ac = level.audioCodec;
+                    try { const t = this.hls.audioTracks && this.hls.audioTracks[this.hls.audioTrack]; if (!ac && t) ac = t.audioCodec || (t.attrs && t.attrs.CODECS); } catch {}
+                    const [vr, ar] = this.codecs_label(level.videoCodec, ac);
+                    this.set_codec_stats(vr, ar);
+                    this._codecs_playing = [vr, ar];
                 }
             });
             this.video.play().catch(() => {});
@@ -738,18 +744,18 @@ export class PlayerBiblioteca
         this._hlsMaster = false;
         this.status_field.hidden = false;
         this.status_field.textContent =
-            'HLS indisponivel: o hls.js nao carregou (offline/CDN bloqueado?). As pistas foram geradas no servidor, mas a troca de resolucao precisa do hls.js — coloque web/lib/hls.min.js.';
+            'HLS unavailable: hls.js did not load (offline/CDN blocked?). The tracks were generated on the server, but switching resolution needs hls.js — put web/lib/hls.min.js.';
         return false;
     }
 
     // DASH/VP9 via dash.js. Mantem a posicao e reflete a variante no painel.
     // 'retomada' (so na recuperacao de erro): { kbps } com a taxa medida antes da queda.
-    open_dash(url, inicio, retomada)
+    open_dash(url, begin, resume)
     {
-        const preserve = (typeof inicio === 'number') ? inicio : (this.video.currentTime || 0);
+        const preserve = (typeof begin === 'number') ? begin : (this.video.currentTime || 0);
         if (this.hls) { this.hls.destroy(); this.hls = null; }
         this._hlsMaster = false;
-        clearTimeout(this._dash_adia);   // reabertura adiada do player anterior
+        clearTimeout(this._dash_defer);   // reabertura adiada do player anterior
         clearTimeout(this._dash_reseek);
         if (this._dash) { try { this._dash.destroy(); } catch {} this._dash = null; }
 
@@ -758,14 +764,14 @@ export class PlayerBiblioteca
             this._dashActive = false;
             this.status_field.hidden = false;
             this.status_field.textContent =
-                'DASH indisponivel: o dash.js nao carregou (offline/CDN bloqueado?). Coloque web/lib/dash.all.min.js.';
+                'DASH unavailable: dash.js did not load (offline/CDN blocked?). Put web/lib/dash.all.min.js.';
             return false;
         }
 
         const events = window.dashjs.MediaPlayer.events;
         this._dash = window.dashjs.MediaPlayer().create();
         this._dashActive = true;
-        this._fonte = { protocol: 'dash', url };
+        this._source = { protocol: 'dash', url };
         // Rede instavel: mais tentativas por segmento antes de o dash.js desistir (o padrao
         // desiste rapido e para em silencio).
         try
@@ -779,27 +785,27 @@ export class PlayerBiblioteca
         // A 100 KB/s isso custou 11 s ate a primeira imagem (segmento de 1080p) e o video saia
         // tocando com menos que o buffer minimo. Comeca pela qualidade que cabia na rede e
         // quem da o play e a espera de buffer (concluir_espera).
-        if (retomada && retomada.kbps > 0)
+        if (resume && resume.kbps > 0)
         {
-            try { this._dash.updateSettings({ streaming: { abr: { initialBitrate: { video: Math.max(200, Math.round(retomada.kbps * 0.7)) } } } }); }
+            try { this._dash.updateSettings({ streaming: { abr: { initialBitrate: { video: Math.max(200, Math.round(resume.kbps * 0.7)) } } } }); }
             catch {}
         }
-        const tocar_ja = !(retomada && this._quer_tocar);
-        this._dash.on(events.ERROR, (e) => this.dash_erro(e));
+        const play_now = !(resume && this._wants_play);
+        this._dash.on(events.ERROR, (e) => this.dash_error(e));
         // O dash.js dispara este evento tambem quando o download FALHA (com 'error'): so conta o que chegou.
-        this._dash.on(events.FRAGMENT_LOADING_COMPLETED, (e) => { if (!e || !e.error) this.segmento_chegou(); });
+        this._dash.on(events.FRAGMENT_LOADING_COMPLETED, (e) => { if (!e || !e.error) this.segment_arrived(); });
         // Bytes chegando no meio de um download: e o que separa "rede lenta" de "sem resposta".
         // O evento publico (FRAGMENT_LOADING_PROGRESS) nao dispara no dash.js 4.7 (medido: 0
         // eventos em 22 s de download lento); o 'loadingProgress' interno dispara.
-        this._dash.on(events.FRAGMENT_LOADING_PROGRESS, () => { this._rede_viva = Date.now(); });
-        this._dash.on('loadingProgress', () => { this._rede_viva = Date.now(); });
-        this._dash.on(events.FRAGMENT_LOADING_ABANDONED, (e) => this.dash_abandonou(e));
+        this._dash.on(events.FRAGMENT_LOADING_PROGRESS, () => { this._network_alive = Date.now(); });
+        this._dash.on('loadingProgress', () => { this._network_alive = Date.now(); });
+        this._dash.on(events.FRAGMENT_LOADING_ABANDONED, (e) => this.dash_abandoned(e));
         // A URL pode trazer uma ancora de MPD (#t=segundos): copia de arquivo cortado, em que o
         // comeco dos segmentos e o trecho que a origem esconde. O parametro anti-cache entra
         // antes da ancora, senao ela deixava de ser ancora.
-        const [mpd_base, mpd_ancora] = url.split('#');
-        const mpd_url = `${mpd_base}?v=${Date.now()}${mpd_ancora ? '#' + mpd_ancora : ''}`;
-        this._dash.initialize(this.video, mpd_url, tocar_ja, preserve > 0 ? preserve : undefined);
+        const [mpd_base, mpd_anchor] = url.split('#');
+        const mpd_url = `${mpd_base}?v=${Date.now()}${mpd_anchor ? '#' + mpd_anchor : ''}`;
+        this._dash.initialize(this.video, mpd_url, play_now, preserve > 0 ? preserve : undefined);
 
         this._dash.on(events.STREAM_INITIALIZED, () =>
         {
@@ -810,10 +816,9 @@ export class PlayerBiblioteca
         // e AAC numa faixa propria.
         const codecs = () =>
         {
-            const de = (tipo) => { try { const t = this._dash.getCurrentTrackFor(tipo); return t ? String(t.codec || '') : ''; } catch { return ''; } };
+            const de = (type) => { try { const t = this._dash.getCurrentTrackFor(type); return t ? String(t.codec || '') : ''; } catch { return ''; } };
             const v = de('video'), a = de('audio');
-            return [ /avc[13]/.test(v) ? 'H264' : /av01/.test(v) ? 'AV1' : /vp0?9/.test(v) ? 'VP9' : 'video',
-                     /mp4a/.test(a) ? 'AAC' : /opus/i.test(a) ? 'Opus' : 'sem áudio' ];
+            return this.codecs_label(v.replace(/^.*?codecs="?/i, '').replace(/"$/, ''), a.replace(/^.*?codecs="?/i, '').replace(/"$/, ''));
         };
         this._dash.on(events.QUALITY_CHANGE_RENDERED, (e) =>
         {
@@ -823,7 +828,7 @@ export class PlayerBiblioteca
             const info = list[e.newQuality];
             if (info)
             {
-                this.status_field.textContent = `Reproduzindo variante ${info.height}p (DASH, ${vlabel}).`;
+                this.status_field.textContent = `Playing variant ${info.height}p (DASH, ${vlabel}).`;
                 this.update_track_stats(info.width, info.height, info.bitrate);
             }
             // codec REAL de saida (so dispara quando o DASH renderiza de fato)
@@ -840,7 +845,7 @@ export class PlayerBiblioteca
         // "Auto" (adaptativo) como nos players tradicionais: o ABR do HLS escolhe.
         const auto = document.createElement('option');
         auto.value = 'auto';
-        auto.textContent = 'Auto (adaptativo)';
+        auto.textContent = 'Auto (adaptive)';
         this.resolution_select.append(auto);
 
         tracks.forEach((track, index) =>
@@ -884,16 +889,16 @@ export class PlayerBiblioteca
             if (this._dashActive && this._dash)
             {
                 this._dash.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: true } } } });
-                this.status_field.textContent = 'Qualidade automatica (DASH/ABR).';
+                this.status_field.textContent = 'Automatic quality (DASH/ABR).';
             }
             else if (this._hlsMaster && this.hls)
             {
                 this.hls.currentLevel = -1;
-                this.status_field.textContent = 'Qualidade automatica (adaptativa).';
+                this.status_field.textContent = 'Automatic quality (adaptive).';
             }
             else
             {
-                this.status_field.textContent = 'Auto (adaptativo) fica disponivel quando a fragmentacao terminar.';
+                this.status_field.textContent = 'Auto (adaptive) becomes available when the fragmentation finishes.';
             }
             const any_track = this.manifest?.tracks?.[0];
             if (any_track) this.render_progress(any_track); // contagem de fragmentos e igual entre variantes
@@ -925,7 +930,7 @@ export class PlayerBiblioteca
             };
             // Aplica agora; se a lista de bitrate ainda nao estava pronta, reaplica em 300ms.
             if (!pin()) setTimeout(pin, 300);
-            this.status_field.textContent = `Qualidade fixada em ${track.height}p (DASH, VP9).`;
+            this.status_field.textContent = `Quality fixed at ${track.height}p (DASH, VP9).`;
         }
         else if (this._hlsMaster && this.hls?.levels?.length)
         {
@@ -942,7 +947,7 @@ export class PlayerBiblioteca
             const t = this.video.currentTime, dur = this.video.duration || 0;
             const nt = (dur > 0 && t + 0.05 >= dur) ? Math.max(0, t - 0.05) : t + 0.05;
             try { this.video.currentTime = nt; } catch {}
-            this.status_field.textContent = `Qualidade fixada em ${track.height}p (HLS).`;
+            this.status_field.textContent = `Quality fixed at ${track.height}p (HLS).`;
         }
         else if (track.ready && track.playlist)
         {
@@ -955,7 +960,7 @@ export class PlayerBiblioteca
             // Ainda fragmentando esta pista: quando o track-done dela chegar, a troca
             // acontece sozinha (ver handler de 'track-done').
             this.status_field.textContent =
-                `${track.height}p ainda esta sendo fragmentada — assim que ficar pronta, a troca acontece automaticamente.`;
+                `${track.height}p is still being fragmented — as soon as it is ready, the switch happens automatically.`;
         }
 
         // FLUXO DO VIDEO acompanha a resolucao selecionada no combo.
@@ -982,7 +987,7 @@ export class PlayerBiblioteca
         this.set_uploading(true);
         this.convert_link.hidden = true;
         this.status_field.hidden = false;
-        this.status_field.textContent = `Convertendo para ${codec.toUpperCase()}… (pode demorar, VP9/AV1 sao lentos)`;
+        this.status_field.textContent = `Converting to ${codec.toUpperCase()}… (may take a while, VP9/AV1 are slow)`;
 
         const source = new EventSource(`/api/video/convert/${encodeURIComponent(folder)}/${encodeURIComponent(codec)}`);
         this.convert_source = source;
@@ -994,21 +999,21 @@ export class PlayerBiblioteca
 
             if (ev.type === 'start')
             {
-                this.status_field.textContent = `Convertendo para ${(ev.codec || codec).toUpperCase()} (.${ev.ext})…`;
+                this.status_field.textContent = `Converting to ${(ev.codec || codec).toUpperCase()} (.${ev.ext})…`;
             }
             else if (ev.type === 'done')
             {
-                this.status_field.textContent = `Conversao concluida: ${ev.file}`;
+                this.status_field.textContent = `Conversion finished: ${ev.file}`;
                 this.convert_link.hidden = false;
                 this.convert_link.href = ev.file;
-                this.convert_link.textContent = `Baixar ${(ev.codec || codec).toUpperCase()}`;
+                this.convert_link.textContent = `Download ${(ev.codec || codec).toUpperCase()}`;
                 this.set_uploading(false);
                 source.close();
                 this.convert_source = null;
             }
             else if (ev.type === 'cancelled')
             {
-                this.status_field.textContent = 'Fragmentacao interrompida. A saida NAO foi publicada.';
+                this.status_field.textContent = 'Fragmentation interrupted. The output was NOT published.';
                 this.set_uploading(false);
                 if (this.session_cancel_btn) this.session_cancel_btn.hidden = true;
                 source.close();
@@ -1017,7 +1022,7 @@ export class PlayerBiblioteca
             }
             else if (ev.type === 'error')
             {
-                this.status_field.textContent = `Falha na conversao: ${ev.message}`;
+                this.status_field.textContent = `Conversion failure: ${ev.message}`;
                 this.set_uploading(false);
                 source.close();
                 this.convert_source = null;
@@ -1028,7 +1033,7 @@ export class PlayerBiblioteca
         {
             if (this.convert_source)
             {
-                this.status_field.textContent = 'Conexao SSE perdida durante a conversao.';
+                this.status_field.textContent = 'SSE connection lost during conversion.';
                 this.set_uploading(false);
                 source.close();
                 this.convert_source = null;
@@ -1067,7 +1072,7 @@ export class PlayerBiblioteca
             this.hls.attachMedia(this.video);
         }
         this.status_field.hidden = false;
-        this.status_field.textContent = `Reproduzindo ${track.height}p (HLS).`;
+        this.status_field.textContent = `Playing ${track.height}p (HLS).`;
     }
 
     // Numero de fragmentos da pista (real quando ja fragmentada, estimado a partir da duracao).
@@ -1098,7 +1103,7 @@ export class PlayerBiblioteca
             this.progress_ticks.append(tick);
         }
 
-        this.fragment_counter.textContent = `${count} fragmentos`;
+        this.fragment_counter.textContent = `${count} fragments`;
         this.update_progress_fill();
     }
 
@@ -1126,7 +1131,7 @@ export class PlayerBiblioteca
 
         this.progress_tooltip.hidden = false;
         this.progress_tooltip.textContent =
-            `Fragmento ${index + 1}/${count} · ${this.format_time(start)}–${this.format_time(end)}`;
+            `Fragment ${index + 1}/${count} · ${this.format_time(start)}–${this.format_time(end)}`;
         this.progress_tooltip.style.left = `${ratio * 100}%`;
     }
 

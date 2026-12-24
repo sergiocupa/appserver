@@ -1,42 +1,43 @@
-<div class="painel" id="painel">
+<div class="panel" id="panel">
 
-    <div class="topo" id="topo" title="Saude do processo servidor">
+    <div class="top" id="top" title="Server process health">
         <span class="led" id="led"></span>
-        <span class="titulo">Servidor</span>
-        <span class="seta" id="seta">&#9650;</span>
+        <span class="title">Server</span>
+        <span class="arrow" id="arrow">&#9650;</span>
     </div>
 
-    <div class="corpo">
+    <div class="body">
 
-        <div class="linha">
-            <span class="rotulo">CPU</span>
-            <span class="barra"><span class="preenche" id="cpu-barra"></span></span>
-            <span class="valor" id="cpu-valor">--</span>
+        <div class="line">
+            <span class="label">CPU</span>
+            <span class="bar"><span class="fill" id="cpu-bar"></span></span>
+            <span class="value" id="cpu-value">--</span>
         </div>
 
-        <div class="linha">
-            <span class="rotulo">GPU</span>
-            <span class="barra"><span class="preenche" id="gpu-barra"></span></span>
-            <span class="valor" id="gpu-valor">--</span>
+        <div class="line">
+            <span class="label">GPU</span>
+            <span class="bar"><span class="fill" id="gpu-bar"></span></span>
+            <span class="value" id="gpu-value">--</span>
         </div>
 
-        <div class="linha">
-            <span class="rotulo">Mem</span>
-            <span class="barra"><span class="preenche" id="mem-barra"></span></span>
-            <span class="valor" id="mem-valor">--</span>
+        <div class="line">
+            <span class="label">Mem</span>
+            <span class="bar"><span class="fill" id="mem-bar"></span></span>
+            <span class="value" id="mem-value">--</span>
         </div>
 
-        <div class="detalhe">
-            <div>Blocos vivos: <b id="vivos">--</b> <span class="tend" id="tend"></span></div>
-            <div>Pool reservado: <b id="reservado">--</b></div>
-            <div id="gpu-video-linha">Engine de video: <b id="gpu-video">--</b></div>
+        <div class="detail">
+            <div>Live blocks: <b id="alive">--</b> <span class="tend" id="tend"></span></div>
+            <div>Reserved pool: <b id="reserved">--</b></div>
+            <div id="media-line">Media process: <b id="media">--</b></div>
+            <div id="gpu-video-line">Video engine: <b id="gpu-video">--</b></div>
         </div>
 
-        <div class="leak-motivo" id="leak-motivo"></div>
+        <div class="leak-reason" id="leak-reason"></div>
 
-        <div class="acoes">
-            <button id="btn-scan" title="Suspende as threads uma a uma para varrer alcancabilidade. Caro: use sob demanda.">Varrer vazamento</button>
-            <span class="aviso" id="scan-aviso"></span>
+        <div class="actionList">
+            <button id="btn-scan" title="Suspends the threads one by one to scan reachability. Expensive: use on demand.">Scan for leaks</button>
+            <span class="notice" id="scan-notice"></span>
         </div>
 
         <div class="log" id="log"></div>

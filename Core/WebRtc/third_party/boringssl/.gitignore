@@ -1,0 +1,5 @@
+# fonte baixada, pasta de build e bibliotecas: locais, refeitas pelos scripts
+# (build_windows.bat e build_linux.sh baixam o commit fixo, conferem o SHA-256 e compilam)
+_source/
+_build/
+lib/

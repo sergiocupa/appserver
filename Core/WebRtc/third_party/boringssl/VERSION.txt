@@ -1,0 +1,29 @@
+BoringSSL embutida no projeto WebRtc (so a criptografia: DTLS, AES, HMAC, SHA, certificado)
+==========================================================================================
+
+Commit fixo : d3bf4795ad5b79d646cddf2fec687da5b9b502db  (main de 2026-10-20)
+Origem      : https://codeload.github.com/google/boringssl/tar.gz/d3bf4795ad5b79d646cddf2fec687da5b9b502db
+SHA-256     : 692c43fec31bb3a638859bf447a25bdd62ab240ff7b2fdb4210af10e32c6119f  (arquivo .tar.gz baixado em 2026-10-20)
+Licenca     : Apache-2.0 (arquivo LICENSE nesta pasta)
+
+O GitHub nao garante que o .tar.gz gerado seja identico byte a byte para sempre. Se o
+SHA-256 deixar de conferir, os scripts param; nesse caso conferir o conteudo pelo commit
+(git) antes de aceitar um SHA-256 novo.
+
+Conteudo desta pasta
+  include/openssl/         cabecalhos publicos (copiados do commit acima)
+  lib/win-x64/Release/     crypto.lib, ssl.lib   (MSVC v145, /MD,  com assembly NASM)
+  lib/win-x64/Debug/       crypto.lib, ssl.lib   (MSVC v145, /MDd, otimizada, com assembly NASM)
+  lib/linux-x64/           libcrypto.a, libssl.a (gcc, -O2, PIC, com assembly, sem simbolos de depuracao)
+  lib/linux-arm64/         libcrypto.a, libssl.a (aarch64-linux-gnu-gcc, idem; detecta AES/PMULL/SHA do ARMv8 em tempo de execucao)
+  build_windows.bat      refaz lib/win-x64 (precisa do Visual Studio; usa o NASM de codecs/tools)
+  build_linux.sh         refaz lib/linux-x64 e lib/linux-arm64 (WSL/Linux com gcc, cmake, ninja e aarch64-linux-gnu-gcc)
+  teste/fumaca.c           prova minima por plataforma: handshake DTLS, perfil SRTP, chaves exportadas, SRTP GCM
+  _source/, _build/, lib/  fonte, build e bibliotecas locais, fora do git desde 10/11/2026 (ver
+                           .gitignore): num clone novo, rodar build_windows.bat (Windows) e
+                           build_linux.sh (Linux x64 e ARM64) antes de compilar o WebRtc; o
+                           teste/ferramentas/prepare_data.py acusa se faltarem
+
+Quem usa
+  So o codigo de WebRtc/crypto/ inclui <openssl/...>. Trocar de commit (ou de biblioteca)
+  mexe so nesta pasta e em WebRtc/crypto/.

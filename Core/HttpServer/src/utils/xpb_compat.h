@@ -1,10 +1,9 @@
 //  MIT License - Copyright(c) 2025 Sergio Paludo - github.com/sergiocupa
 //
-//  Compat local: funcoes que a suite 'utility' (removida como submodulo) fornecia e
-//  que o xplatbase/yason_compat ainda nao cobrem — vendorizadas aqui:
-//    - SHA1 (era shalib)           -> handshake WebSocket
-//    - string_base64_encode (era stringlib)
-//    - file_read_bin (era filelib) -> file_read_text/write_text vem do yason_compat;
+//  Compat local: funcoes que o xplatbase/yason_compat nao cobrem:
+//    - SHA1                        -> handshake WebSocket
+//    - string_base64_encode
+//    - file_read_bin               -> file_read_text/write_text vem do yason_compat;
 //                                     numeric_* e list/string vem do xplatbase.
 
 #ifndef XPB_COMPAT_H

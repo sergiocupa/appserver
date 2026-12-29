@@ -4,6 +4,3 @@
 [submodule "appserver/submodules/xplatbase"]
 	path = Libs/xplatbase
 	url = https://github.com/sergiocupa/xplatbase.git
-[submodule "appserver/submodules/utility"]
-	path = Libs/utility
-	url = https://github.com/sergiocupa/utility.git

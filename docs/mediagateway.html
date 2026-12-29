@@ -49,6 +49,7 @@ svg{display:block;max-width:100%;margin:14px 0}
 <a href="#gw">4. MediaGateway</a>
 <a class="sub" href="#gw-fontes">Fontes</a>
 <a class="sub" href="#gw-camera">Modo da câmera</a>
+<a class="sub" href="#gw-camera-share">Camera sharing</a>
 <a class="sub" href="#gw-perfil">Perfil e processamento</a>
 <a class="sub" href="#gw-saidas">Saídas</a>
 <a class="sub" href="#gw-escada">Escada e áudio</a>
@@ -205,6 +206,16 @@ cmake --build build/linux-x64</code></pre>
 <li><b>Formato:</b> H.264 perto do alvo (720p ou mais, 24 quadros/s ou mais); depois cru, codificado em H.264; depois outro codec com decoder; por último MJPEG.</li>
 </ol>
 <p>O que for pedido em <code>CameraParams</code> vence. Se o modo escolhido não abrir, a captura tenta o seguinte. Os modos são os que a câmera <i>anuncia</i>: com pouca luz, muitas entregam menos quadros do que anunciam.</p>
+<h3 id="gw-camera-share">One capture for each camera (<code>media/input/camera_share.h</code>)</h3>
+<p>A camera has a single owner, so <code>source_camera_open</code> opens the device once and every session of the process reads the same frames. Real time, direct RTC and live HLS get this without doing anything.</p>
+<table>
+<tr><th>Situation</th><th>What happens</th></tr>
+<tr><td>Another size is asked for while the camera is open</td><td>The new session gets the size already open; the log says <code>camera already open: sharing it with …</code></td></tr>
+<tr><td>A session is slower than the camera</td><td>It skips frames; the others do not notice</td></tr>
+<tr><td>Camera that delivers H.264 or H.265</td><td>Each session starts at the last key frame, with its SPS/PPS, even in the middle of a group</td></tr>
+<tr><td>The camera fails, or gives no frames for 2 s</td><td>Every session is told and opens it again; the first one replaces the capture and the others join it</td></tr>
+<tr><td>The last session leaves</td><td>The device is closed before <code>Close()</code> returns (it waits up to 3 s)</td></tr>
+</table>
 <h3 id="gw-perfil">Perfil e processamento (<code>gateway_run</code>)</h3>
 <p><code>media_profile_default()</code> (<code>media/process/gw_defaults.h</code>) devolve o perfil padrão: <b>MP4, H.264, AAC, até 1080p, quadros por segundo da fonte</b> e bitrate mediano. Um arquivo mantém o que já é: é copiado quando o MP4 aceita o codec dele, só é reduzido se passar de 1080p e nunca é ampliado. Um <code>MediaProfile</code> zerado continua significando "herda tudo da entrada".</p>
 <table>

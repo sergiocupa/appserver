@@ -137,6 +137,9 @@
     <ClCompile Include="test_live.c">
       <CompileAs>CompileAsC</CompileAs>
     </ClCompile>
+    <ClCompile Include="test_camera_share.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
     <ClCompile Include="test_aac.c">
       <CompileAs>CompileAsC</CompileAs>
     </ClCompile>

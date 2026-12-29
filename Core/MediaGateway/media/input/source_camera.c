@@ -17,6 +17,7 @@
 #include "media_source.h"
 #include "device_enum.h"
 #include "camera_select.h"
+#include "camera_share.h"
 #include "gw_base.h"
 #include <string.h>
 #include <stdio.h>
@@ -638,9 +639,9 @@ static CameraOpenFn g_test_open;
 static void*        g_test_user;
 void source_camera_set_test(CameraOpenFn fn, void* user) { g_test_open = fn; g_test_user = user; }
 
-MediaSource* source_camera_open(const CameraParams* p)
+// Opens the device itself, for camera_share: runs on the capture's thread, which reads and closes it.
+static MediaSource* device_open(const CameraParams* p)
 {
-    if (!p) return 0;
     if (g_test_open) return g_test_open(p, g_test_user);
 
     CamCtx* c = (CamCtx*)GW_CALLOC(1, sizeof(CamCtx));
@@ -671,3 +672,7 @@ MediaSource* source_camera_open(const CameraParams* p)
     s->Info = cam_info; s->Read = cam_read; s->IsLive = cam_islive; s->Close = cam_close;
     return s;
 }
+
+MediaSource* source_camera_open(const CameraParams* p) { return camera_share_open(p, device_open); }
+
+int source_camera_readers(const MediaSource* s) { return camera_share_readers(s); }

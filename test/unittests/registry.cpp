@@ -249,6 +249,16 @@ public:
     CASE(LiveRealCamera,              test_live_real_camera)
 };
 
+TEST_CLASS(Camera)
+{
+public:
+    CASE(OneCaptureForAll, test_camera_shared)
+    CASE(LateReader, test_camera_late_reader)
+    CASE(StartsAtKeyFrame, test_camera_key_frame)
+    CASE(ReplacedWhenItStops, test_camera_replaced)
+    CASE(OpenAndCloseInThreads, test_camera_threads)
+};
+
 TEST_CLASS(Live)
 {
 public:

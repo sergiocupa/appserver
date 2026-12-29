@@ -403,7 +403,7 @@ appserver_shutdown();</code></pre>
 <tr><td>t1</td><td>Arquivo, preparo DASH, reaproveitamento, cancelamento</td><td>17/17</td><td>17/17</td></tr>
 <tr><td>t2</td><td>Usuários, rede fechada, acesso público</td><td>28/28</td><td>28/28</td></tr>
 <tr><td>t3</td><td>Câmera do servidor e do navegador, gravação</td><td>9/9</td><td>9/9</td></tr>
-<tr><td>t4</td><td>Cliente nativo direto: arquivo, câmera, troca, reconexão</td><td>13/13</td><td>13/13</td></tr>
+<tr><td>t4</td><td>Direct native client: file, camera, changing between them, reconnection; since 30/12 also a detailed image on the CPU and two clients on one camera</td><td>18/18</td><td>18/18</td></tr>
 <tr><td>t5</td><td>Salas, espera e admissão</td><td>16/16</td><td>16/16</td></tr>
 <tr><td>t6</td><td>Stream por URL, quatro modos ao mesmo tempo</td><td>22/22</td><td>22/22</td></tr>
 <tr><td>t7</td><td>Biblioteca nativa sem navegador</td><td>6/6</td><td>6/6</td></tr>
@@ -452,6 +452,7 @@ appserver_shutdown();</code></pre>
 <tr><td>27</td><td>xplatbase</td><td><span class="s d">feito</span></td><td>No Release do Windows, o xplatbase não se inicializava sozinho, e todo programa precisava chamar <code>platform_init()</code>.</td><td>Corrigido em 28/12 na origem: o linker descartava o ponteiro de inicialização, que nada referenciava. Agora ele é mantido, e a própria DLL se inicializa ao carregar. O <code>appstart_server_create</code> e o <code>appstart_attach</code> também garantem isso antes de criar a primeira thread. Chamar <code>platform_init()</code> continua permitido e não faz nada na segunda vez.</td></tr>
 <tr><td>30</td><td>RTC direct</td><td><span class="s d">feito</span></td><td>Camera encoded on the CPU, with a detailed 1080p image: the video froze for about 5 s right after opening, or for good.</td><td>Fixed on 30/12. openh264 stopped compressing at QP 42, went over the bitrate asked, and the connection dropped the excess. Live (<code>MediaEncoderParams.Live</code>) it now goes up to QP 51; file conversion did not change. Same image: before, 8,505 packets lost and the video stopped; after, 30 fps and none lost. New tests: <code>Codecs.LiveRateH264</code> and the "detail" part of t4. Known limit: strong noise on the whole screen still freezes, because one key frame is over 400 KB.</td></tr>
 <tr><td>31</td><td>RTC direct</td><td><span class="s d">feito</span></td><td>The <code>Acceleration</code> option (<code>sw</code>/<code>hw</code>) did not apply to the camera of the direct RTC service.</td><td>Fixed on 30/12: the encoder was always the automatic one. Checked in t4 and with a physical camera.</td></tr>
+<tr><td>33</td><td>camera</td><td><span class="s d">feito</span></td><td>Two sessions on the same physical camera took it from each other: every 3 to 4 s one of them had no video.</td><td>Fixed on 30/12: one capture for each camera, shared by all the sessions of the media process (<a href="mediagateway.html#gw-camera-share"><code>camera_share.h</code></a>). USB camera on Windows: two native clients, and one native client with Chrome, both at the camera's own rate all the time. New tests: <code>Camera.*</code> (5) and checks 17 and 18 of t4; the simulated camera now has a single owner, like a real one. On Linux it was tested only with the simulated camera.</td></tr>
 </table>
 <div class="lib">
 <h2 id="http">Anexo: HttpServer (biblioteca)</h2>

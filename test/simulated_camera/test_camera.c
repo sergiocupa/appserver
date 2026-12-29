@@ -2,17 +2,20 @@
 //
 //  It announces modes on purpose: a 4K one at 5 fps (that must NOT be chosen), a small one and the
 //  one of the test -- 1280x720 at 30 fps, raw or already encoded in H.264 (a key frame every 2 s).
+//  Like a real one, it has a single owner: whoever opens it takes it from the one that had it.
 
 #include "test_camera.h"
 #include "camera_select.h"
 #include "media_codec.h"
 #include "gw_decode.h"
+#include "atomics.h"
 #include "../unittests/synthetic_source.h"
 #include "base/wrtc_time.h"
 #include <stdio.h>
 #include <string.h>
 
 static int g_h264, g_detail;
+static xatomic_int g_owner;       /* number of the last opening: the only one that gets frames */
 
 static void add(DevInfo* d, const char* label, int raw, int w, int h, double fps)
 {
@@ -34,7 +37,7 @@ static void describe(DevInfo* d)
 
 static int enumerate(DevList* out, void* user) { (void)user; memset(out, 0, sizeof(*out)); describe(&out->Items[0]); return out->Count = 1; }
 
-typedef struct { MediaSource* raw; MediaEncoder* enc; int w, h, fps; long long n; uint64_t t0; uint8_t* pk; int cap; } Cam;
+typedef struct { MediaSource* raw; MediaEncoder* enc; int w, h, fps; long long n; uint64_t t0; uint8_t* pk; int cap, turn; } Cam;
 
 /* Fine texture that zooms in and out in the middle of the image: the motion search finds little to reuse. */
 #define TEXTURE 1024
@@ -72,6 +75,7 @@ static int cam_read(MediaSource* s, GwPacket* pkt)
     Cam* c = (Cam*)s->Ctx;
     for (;;)
     {
+        if (atomic_get_inline(&g_owner) != c->turn) return -1;
         int r = c->raw->Read(c->raw, pkt);
         if (r != 1) return r;
         uint64_t when = c->t0 + (uint64_t)(c->n * 1000000 / c->fps), now = wrtc_now_us();
@@ -126,6 +130,7 @@ static MediaSource* open_cam(const CameraParams* p, void* user)
         c->enc = media_encoder_open(&e);
     }
     if (!c->raw || (!m[i].Raw && !c->enc)) { cam_close(s); return 0; }
+    c->turn = atomic_add_inline(&g_owner, 1) + 1;
     return s;
 }
 

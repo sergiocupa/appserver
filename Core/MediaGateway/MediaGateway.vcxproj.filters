@@ -51,6 +51,9 @@
     <ClCompile Include="media/input/camera_select.c">
       <Filter>media\input</Filter>
     </ClCompile>
+    <ClCompile Include="media/input/camera_share.c">
+      <Filter>media\input</Filter>
+    </ClCompile>
     <ClCompile Include="media/input/source_camera.c">
       <Filter>media\input</Filter>
     </ClCompile>
@@ -183,6 +186,9 @@
       <Filter>media\input</Filter>
     </ClInclude>
     <ClInclude Include="media/input/camera_select.h">
+      <Filter>media\input</Filter>
+    </ClInclude>
+    <ClInclude Include="media/input/camera_share.h">
       <Filter>media\input</Filter>
     </ClInclude>
     <ClInclude Include="media/input/device_enum.h">

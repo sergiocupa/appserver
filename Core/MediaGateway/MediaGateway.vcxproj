@@ -75,6 +75,8 @@
     <ClCompile Include="media/input/source_camera.c" />
     <ClCompile Include="media/input/camera_select.c" />
     <ClInclude Include="media/input/camera_select.h" />
+    <ClCompile Include="media/input/camera_share.c" />
+    <ClInclude Include="media/input/camera_share.h" />
     <ClCompile Include="media/input/demux_webm.c" />
     <!-- C4003: este arquivo define um FCC(a,b,c,d) proprio antes do mfapi.h, que usa FCC(ch4).
          Sem INITGUID o DEFINE_GUID do mfapi.h descarta esse argumento, entao nao muda nada no

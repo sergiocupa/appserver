@@ -57,6 +57,20 @@ if len(sys.argv) > 2 and sys.argv[2] == "detail":
     check("15 and no packet lost", lost == 0, f"{lost} lost")
     log_text = open(os.path.join(BIN, "appserver.log"), encoding="utf-8", errors="replace").read()
     check("16 the Acceleration option holds for the direct camera", "H.264 encoder openh264" in log_text and "encoder mf-hw" not in log_text)
+    # two clients on one camera, the second in the middle of the first: they used to take the camera from each
+    # other, each one without video for 3 to 4 s at a time (30/12/2026). The simulated one has a single owner too.
+    import threading
+    cmd, got = r.get("connect", {}).get("command", "x"), [{}, {}]
+    names = [os.path.join(BIN, f"two{i}.csv") for i in range(2)]
+    def viewer(i):
+        time.sleep(3 * i); got[i] = client(cmd, 12 - 3 * i, ["--series", names[i]])
+    both = [threading.Thread(target=viewer, args=(i,)) for i in range(2)]
+    for b in both: b.start()
+    for b in both: b.join()
+    series = [[int(l.split(",")[4]) for l in open(n, encoding="utf-8").read().splitlines()[1:]][1:-1] if os.path.isfile(n) else [] for n in names]
+    check("17 two clients on the same camera: both with video all the time", all(len(x) >= 6 and min(x) >= 10 for x in series), f"frames per second {series[0]} and {series[1]}")
+    log_text = open(os.path.join(BIN, "appserver.log"), encoding="utf-8", errors="replace").read()
+    check("18 and the camera was opened once for both", "sharing it with 1 other" in log_text and "camera without frames" not in log_text)
     sys.exit(0 if all(results) else 1)
 
 # --- file

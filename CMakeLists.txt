@@ -431,6 +431,7 @@ add_library(mediagateway STATIC
   Core/MediaGateway/media/input/device_enum.c
   Core/MediaGateway/media/input/source_camera.c
   Core/MediaGateway/media/input/camera_select.c
+  Core/MediaGateway/media/input/camera_share.c
   Core/MediaGateway/media/process/gw_decode.c
   Core/MediaGateway/media/process/gw_audio.c
   Core/MediaGateway/media/process/gw_opus.c
@@ -550,6 +551,7 @@ add_executable(unittests
   test/unittests/test_boundaries.c
   test/unittests/test_audio.c
   test/unittests/test_live.c
+  test/unittests/test_camera_share.c
   test/unittests/test_aac.c
   test/unittests/test_ladder.c
   test/unittests/test_defaults.c
@@ -819,6 +821,11 @@ foreach(case_name
     "Prepare.CrashLimit"
     "Prepare.ReadsFilesAndDevices"
     "Prepare.LiveStartsOver" "Prepare.EndedByRemoval"
+    "Camera.OneCaptureForAll"
+    "Camera.LateReader"
+    "Camera.StartsAtKeyFrame"
+    "Camera.ReplacedWhenItStops"
+    "Camera.OpenAndCloseInThreads"
     "Live.PlaylistAfterRestart"
     "Rtp.ContinuityAcrossRestart"
     "Hardware.HardwareEncoderH264"

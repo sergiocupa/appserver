@@ -382,7 +382,12 @@ static MediaSource* camera_open(SourceJob* s)
     c.Width = s->p.Width;
     c.Height = s->p.Height;
     c.Fps = s->p.Fps;
-    return source_camera_open(&c);
+    MediaSource* src = source_camera_open(&c);
+    int others = source_camera_readers(src) - 1, n = 0;
+    MediaStreamInfo v;
+    if (others > 0 && src->Info(src, &v, 1, &n) == 1)
+        app_log(APPLOG_INFO, "media", s->p.Tag, s->p.Device, "camera already open: sharing it with %d other session(s), %dx%d@%.0f", others, v.Width, v.Height, v.Fps);
+    return src;
 }
 
 static int camera_packet(SourceJob* s, GwPacket* k)
@@ -420,7 +425,7 @@ static int camera_image(SourceJob* s, GwImage* img)
 
 static int camera_reopen(SourceJob* s)
 {
-    reader_close(&s->a);                          /* first: the device has one owner at a time */
+    reader_close(&s->a);                          /* first: alone, this closes the device, and it has one owner at a time */
     return reader_take(s, &s->a, camera_open(s), 0);
 }
 

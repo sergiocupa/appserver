@@ -54,7 +54,12 @@ typedef struct CameraParams
 CameraParams;
 
 // Fonte de CAMERA / stream continuo (fase 2). A API ja congela AUTO/RAW/ENCODED.
+// One capture for each camera: a second opening of the same device reads the frames of the first,
+// in the size it already has (see camera_share.h).
 MediaSource* source_camera_open(const CameraParams* p);
+
+// How many are reading the camera of 's' now, 's' included.
+int source_camera_readers(const MediaSource* s);
 
 // For tests: replaces the capture (NULL = the real one). Install before serving.
 typedef MediaSource* (*CameraOpenFn)(const CameraParams* p, void* user);

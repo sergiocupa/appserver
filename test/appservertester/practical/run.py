@@ -22,6 +22,7 @@ folder in a temporary folder, with its own library and users file. The user's li
   t14_minimal   test/minimal_server: one call, every default; open and with login
   t15_disk      disk: temporary left by a crash, disk nearly full (hook), library size limit (2 server starts)
   t16_isolation the media process: crash, hang and exit provoked, server killed, sessions recovering, single-process mode
+  t18_memory    memory in the log: xplatbase instance, growth nobody announced, a module with its own copy
   T8.2 is t1 to t5 run again after the migration.
 
 --camera raw|h264 replaces the server's camera by a simulated one in every server (machines without a
@@ -361,6 +362,25 @@ def codecs_test(base, a):
     return out
 
 
+def memory_test(base, a):
+    """t18: short windows, and a module that is not a codec in the place of the VP9 one."""
+    srv = Server(base, "memory", a.bin, a.web, {"port": 1234})
+    linux = WSL["on"] or os.name != "nt"
+    intruder = os.path.join(os.path.dirname(WSL["exe"]) if WSL["on"] else a.bin, "libmod_duplicate.so" if linux else os.path.join("tests", "mod_duplicate.dll"))
+    place = None
+    for f in os.listdir(srv.bin):
+        if "codec_vp9" in f and f.endswith((".so", ".dll")) and f.endswith(".so") == linux:
+            place = os.path.join(srv.bin, f)
+            os.remove(place)
+    if not place or not os.path.isfile(intruder):
+        log(f"FAIL t18 needs the VP9 codec and {intruder}")
+        return {"t18": False}
+    srv.start(env={"APPSERVER_TEST_HOOKS": "1", "APPSERVER_TEST_WATCH_S": "6"})
+    ok = run("t18_memory.py", [intruder, place, os.path.join(a.media, "a.mp4")], env_for(srv), timeout=400)
+    srv.stop()
+    return {"t18": ok}
+
+
 def minimal_test(base, a):
     """test/minimal_server in an empty folder: it makes its own folders. Open, then with login."""
     srv = Server(base, "minimal", a.bin, a.web, {"port": 1238}, empty_web=True)
@@ -403,7 +423,7 @@ def main():
     ap.add_argument("--media", required=True, help="folder with a.mp4, b.mp4, c.mp4, bad.mp4 and vp9.webm (t17: a few seconds of VP9)")
     ap.add_argument("--bin", default=os.path.join(ROOT, "x64", "Release"))
     ap.add_argument("--web", default=os.path.join(ROOT, "test", "appservertester", "web"))
-    ap.add_argument("--only", default="t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17")
+    ap.add_argument("--only", default="t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18")
     ap.add_argument("--camera", default="", choices=["", "raw", "h264"], help="simulated camera in every server")
     ap.add_argument("--keep", action="store_true", help="keep the temporary folder")
     ap.add_argument("--part", default="", help="only this part of t16: others, sessions, recording, files, single")
@@ -486,6 +506,8 @@ def main():
             ok.update(isolation_test(base, a))
         if "t17" in only:
             ok.update(codecs_test(base, a))
+        if "t18" in only and not a.single:
+            ok.update(memory_test(base, a))
         if "t11" in only:
             ok["t11"] = stop_test(base, a)
     finally:

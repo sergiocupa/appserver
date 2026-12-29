@@ -368,6 +368,27 @@ In a room the server only forwards the video. Host on the left, viewer on the ri
 | `Core/codecs` | Codec modules and their third-party sources |
 | `test` | Example servers and tests |
 
+### Diagnostics
+
+Everything goes to `appserver.log`, next to the executable, including what happens in the media process:
+
+```
+2026-12-28 23:45:37.298 WARN  [memory] #149 memory keeps above where it was: +80233 blocks +24.0MB in the last 180s, with 0 session(s) open | mem live=80241 reserved=28.0MB
+```
+
+Time, level, module, `s=` session and `r=` resource when there are, `#` event number, message and, in warnings and errors, the memory pool.
+
+| To find out | Look at |
+|---|---|
+| What needs attention | `WARN` and `ERROR` lines. `APPSERVER_LOG_LEVEL=debug` shows more |
+| Why the media process failed | `incidents/<id>.json`: cause, stack and the sessions affected |
+| A memory leak | The `[memory]` warning and the scan after it, which says where the blocks were created (Windows). On by default, in both processes |
+| Two copies of Xplatbase in one process | `SECOND pool instance`: a module was not built with `XPLATBASE_USE_SHARED` |
+
+New code that keeps memory for a while should call `app_log_session_begin` and `app_log_session_end`
+(`appserver_log.h`), so that the log can say whose memory did not come back. Every module, message and limit is in
+[docs/appserver.html](docs/appserver.html#diag) (in Portuguese).
+
 ---
 
 ## Own libraries and dependencies

@@ -57,8 +57,14 @@ svg{display:block;max-width:100%;margin:14px 0}
 <a href="#montar">4. Montar um servidor</a>
 <a href="#exemplo">5. Servidor de exemplo</a>
 <a href="#env">6. Variáveis de ambiente</a>
-<a href="#testes">7. Build e testes</a>
-<a href="#pendencias">8. Pendências</a>
+<a href="#diag">7. Diagnóstico</a>
+<a class="sub" href="#diag-linha">Como ler uma linha</a>
+<a class="sub" href="#diag-mensagens">Mensagens que pedem ação</a>
+<a class="sub" href="#diag-memoria">Vazamento de memória</a>
+<a class="sub" href="#diag-instancia">Instância do pool</a>
+<a class="sub" href="#diag-codigo">Código novo</a>
+<a href="#testes">8. Build e testes</a>
+<a href="#pendencias">9. Pendências</a>
 <a href="#http">Anexo: HttpServer (biblioteca)</a>
 <a class="sub" href="#http-recursos">Recursos</a>
 <a class="sub" href="#http-config">Configuração e padrões</a>
@@ -70,7 +76,7 @@ svg{display:block;max-width:100%;margin:14px 0}
 </nav>
 <main>
 <h1>appserver</h1>
-<p class="lead">O servidor de vídeo do projeto: biblioteca de vídeos, preparo, câmera, WebRTC, salas, RTC direto para clientes nativos, usuários e IA, em módulos que quem hospeda liga com uma chamada. Documento de referência, 23/12/2026. Ele roda sobre o HttpServer, a biblioteca HTTP descrita no <a href="#http">anexo</a>; codecs, mídia e WebRTC estão em <a href="mediagateway.html">mediagateway.html</a>.</p>
+<p class="lead">O servidor de vídeo do projeto: biblioteca de vídeos, preparo, câmera, WebRTC, salas, RTC direto para clientes nativos, usuários e IA, em módulos que quem hospeda liga com uma chamada. Documento de referência, 29/12/2026. Ele roda sobre o HttpServer, a biblioteca HTTP descrita no <a href="#http">anexo</a>; codecs, mídia e WebRTC estão em <a href="mediagateway.html">mediagateway.html</a>.</p>
 <h2 id="visao">1. Visão geral</h2>
 <p>O <b>appserver</b> é a aplicação: um conjunto de módulos em C (<code>Core/appserver</code>) que transformam um servidor HTTP num servidor de vídeo. Quem hospeda escolhe os módulos, preenche as configurações e cria o servidor; um <code>appstart_attach</code> liga tudo com os padrões. O cliente diz <b>qual</b> fonte quer (arquivo, câmera, câmera do navegador, sala); o servidor decide <b>como</b> ela viaja (DASH, WebRTC, RTC direto) e responde sempre com o estado, a configuração que ficou valendo e o próximo passo.</p>
 <table>
@@ -221,7 +227,7 @@ msbuild appserver.sln /t:Build /p:Configuration=Release /p:Platform=x64 /m
 <tr><td>Salas, login, páginas</td><td>Não dependem dele: as salas só encaminham pacotes.</td></tr>
 </table>
 <p><b>Tempo de volta.</b> A primeira falha volta em cerca de 2 s; um travamento soma o prazo de detecção (<code>MediaStallMs</code>). Em falhas seguidas, a espera antes de cada reinício cresce de 0,5 s a 30 s, e volta ao começo depois de 5 min sem falha.</p>
-<p><b>Um processo só.</b> <code>MediaProcess = 0</code> roda o mesmo código dentro do servidor, útil para depurar ou para a varredura de vazamento, que só enxerga o servidor. Sem o executável ao lado, o servidor avisa no log e trabalha assim.</p>
+<p><b>Um processo só.</b> <code>MediaProcess = 0</code> roda o mesmo código dentro do servidor, útil para depurar ou para a varredura de vazamento sob demanda, que só enxerga o servidor (a automática roda nos dois). Sem o executável ao lado, o servidor avisa no log e trabalha assim.</p>
 <h4 id="app-codecs">Acrescentar e remover codecs com o servidor no ar</h4>
 <p><b>Padrão:</b> H.264, AAC e Opus são carregados ao iniciar, sem ninguém pedir, e de novo se o processo de mídia reiniciar (menos o que tiver sido removido). Se algum arquivo faltar, o servidor inicia do mesmo jeito e registra no log: aviso para o H.264, informação para o áudio. Os outros codecs entram no primeiro pedido.</p>
 <p><b>Acrescentar:</b> copie os arquivos do módulo para a pasta do executável. O próximo pedido que precisar dele o carrega, sem comando e sem reiniciar. Enquanto o arquivo não existir, o pedido termina em erro dizendo que o codec não está instalado.</p>
@@ -388,8 +394,9 @@ appserver_shutdown();</code></pre>
 <tr><td><code>APPSERVER_HEALTH_ALLOW_REMOTE=1</code></td><td>HttpServer</td><td>Saúde acessível de fora da máquina.</td></tr>
 <tr><td><code>APPSERVER_LOG_LEVEL</code></td><td>log</td><td><code>debug</code>, <code>info</code> (padrão), <code>warn</code>, <code>error</code>.</td></tr>
 <tr><td><code>APPSERVER_LOG_FILE</code></td><td>log</td><td>Caminho do log (padrão: ao lado do executável).</td></tr>
-<tr><td><code>APPSERVER_LOG_LEAK_SCAN=0</code></td><td>log</td><td>Desliga a varredura automática.</td></tr>
-<tr><td><code>APPSERVER_TEST_HOOKS=1</code></td><td>saúde</td><td>Liga as rotas de falha de teste.</td></tr>
+<tr><td><code>APPSERVER_LOG_LEAK_SCAN=0</code></td><td>log</td><td>Desliga a varredura automática; os avisos de memória continuam.</td></tr>
+<tr><td><code>APPSERVER_TEST_HOOKS=1</code></td><td>saúde</td><td>Liga as rotas de falha de teste. Com ela, <code>APPSERVER_TEST_WATCH_S=6</code> encurta para 6 s o minuto do vigia de memória.</td></tr>
+<tr><td><code>XPLATBASE_DUPLICATE_FATAL=0|1</code></td><td>xplatbase</td><td>Segunda instância no processo: 1 encerra, 0 avisa e continua. Padrão: encerra em Debug, continua em Release.</td></tr>
 <tr><td><code>APPSERVER_DEBUG_REACTOR</code></td><td>HttpServer</td><td>Diagnóstico do reator.</td></tr>
 <tr><td><code>TMPDIR</code></td><td>HttpServer (Linux)</td><td>Temporário quando <code>TempDir</code> não é dado.</td></tr>
 <tr><td><code>APPSERVERTESTER_WEB</code></td><td>exemplo</td><td>Troca a pasta web (os testes usam uma própria).</td></tr>
@@ -399,14 +406,102 @@ appserver_shutdown();</code></pre>
 <tr><td><code>MEDIA_LEAK_WATCH=1</code></td><td>exemplo</td><td>Varredura ao fim de cada sessão de preparo.</td></tr>
 </table>
 
-<h2 id="testes">7. Build e testes</h2>
+<h2 id="diag">7. Diagnóstico</h2>
+<p>Tudo o que o servidor tem a dizer está no <code>appserver.log</code>, ao lado do executável, inclusive o que acontece no processo de mídia. O que esta seção descreve já vem ligado; só as rotas <code>/api/health</code> precisam de <code>EnableHealthMonitor</code>.</p>
+<h3 id="diag-linha">Como ler uma linha</h3>
+<pre><code>2026-12-28 23:45:37.298 WARN  [direct] s=direct-4 r=camera:0 #812 camera stopped delivering | mem live=81234 reserved=48.0MB, since session start +201 blocks +0.0MB (12s)</code></pre>
+<table>
+<tr><th>Parte</th><th>Significado</th></tr>
+<tr><td><code>WARN</code></td><td>Nível. <code>DEBUG</code>: detalhe, desligado por padrão. <code>INFO</code>: andamento normal. <code>WARN</code>: algo falhou ou fugiu do esperado, mas o serviço seguiu ou se recuperou. <code>ERROR</code>: algo que alguém pediu foi perdido, ou há defeito a corrigir.</td></tr>
+<tr><td><code>[direct]</code></td><td>Módulo que escreveu (tabela abaixo).</td></tr>
+<tr><td><code>s=</code></td><td>Sessão: <code>rt-N</code> tempo real, <code>direct-N</code> RTC direto, <code>room-cN</code> conexão de sala, <code>prepare-N</code> preparo e <code>live-N</code> HLS ao vivo no processo de mídia; <code>-rec</code> no fim é a gravação daquela sessão. Procure por ela para ver a história inteira.</td></tr>
+<tr><td><code>r=</code></td><td>Recurso: a câmera, o arquivo, o encoder, a sala.</td></tr>
+<tr><td><code>#812</code></td><td>Número do evento. Outra linha, como o resultado de uma varredura, cita este número.</td></tr>
+<tr><td><code>[media pid=N]</code></td><td>A linha veio do processo de mídia. Os números de memória dela são daquele processo.</td></tr>
+<tr><td><code>mem live</code> / <code>reserved</code></td><td>Blocos vivos no pool do xplatbase / memória que o pool reservou do sistema. Só em WARN e ERROR.</td></tr>
+<tr><td><code>since session start</code></td><td>Quanto mudou desde o início da sessão. É do processo inteiro (<code>process-wide</code>): com outras sessões abertas, aponta, mas não prova.</td></tr>
+<tr><td><code>left: 0 thread(s), 0 connection(s), 0 device(s)</code></td><td>O que sobrou ao fechar a sessão. Diferente de zero vira WARN.</td></tr>
+</table>
+<h3 id="diag-modulos">Módulos</h3>
+<table>
+<tr><th>Módulo</th><th>Assunto</th></tr>
+<tr><td><code>server</code>, <code>http</code></td><td>Porta e pastas; cada pedido e resposta.</td></tr>
+<tr><td><code>start</code>, <code>stream</code>, <code>hls</code>, <code>prepare</code></td><td>Envio de arquivo, decisão do <code>/api/stream</code>, pasta da sessão, preparo.</td></tr>
+<tr><td><code>realtime</code>, <code>direct</code>, <code>rooms</code></td><td>WebRTC, RTC direto para cliente nativo, salas.</td></tr>
+<tr><td><code>media</code></td><td>Processo de mídia: início, queda, câmera, encoder, gravação, codecs.</td></tr>
+<tr><td><code>memory</code>, <code>log</code></td><td>Instância do xplatbase e crescimento da memória; varredura de vazamento.</td></tr>
+<tr><td><code>disk</code>, <code>users</code>, <code>ai</code></td><td>Espaço em disco, login, IA.</td></tr>
+<tr><td><code>test</code></td><td>Falha provocada de propósito (<code>APPSERVER_TEST_HOOKS=1</code>).</td></tr>
+</table>
+<h3 id="diag-mensagens">Mensagens que pedem ação</h3>
+<table>
+<tr><th>Mensagem</th><th>O que significa</th><th>O que fazer</th></tr>
+<tr><td><code>Failed to bind the server port</code></td><td>A porta está em uso.</td><td>Encerrar o outro programa ou trocar a porta.</td></tr>
+<tr><td><code>media process not found … without isolation</code></td><td>Falta o <code>appserver-media</code> ao lado do executável; tudo roda num processo só.</td><td>Copiar o executável.</td></tr>
+<tr><td><code>media process … starting again in N ms; incident &lt;id&gt;</code></td><td>O processo de mídia caiu ou travou.</td><td>Abrir <code>incidents/&lt;id&gt;.json</code>: <a href="#app-processos">Investigar uma falha</a>.</td></tr>
+<tr><td><code>stuck: no sign of life</code></td><td>Uma fonte travou sozinha, em geral no driver da câmera; ela é reaberta.</td><td>Se repetir, ver a câmera e o incidente.</td></tr>
+<tr><td><code>preparation given up</code> / <code>file refused</code></td><td>O arquivo derrubou o processo de mídia várias vezes.</td><td>Guardar o arquivo: ele reproduz o defeito.</td></tr>
+<tr><td><code>the encoder did not open … software</code></td><td>A placa de vídeo recusou; seguiu pela CPU.</td><td>Conferir driver e sessões abertas na placa.</td></tr>
+<tr><td><code>the default codec was not loaded</code></td><td>Falta o arquivo do módulo (INFO para áudio, WARN para H.264).</td><td>Copiar o módulo; ele entra no próximo pedido.</td></tr>
+<tr><td><code>MB free in … below the minimum</code></td><td>Disco quase cheio: envios, preparos e gravações são recusados.</td><td>Liberar espaço ou ajustar <code>MinFreeMB</code>.</td></tr>
+<tr><td><code>orphan session released</code></td><td>Uma página pediu a sessão e nunca conectou.</td><td>Nada, se for raro.</td></tr>
+<tr><td><code>memory keeps above where it was</code></td><td>O processo cresceu e não voltou, com ou sem sessão.</td><td>Ver a varredura logo abaixo (<code>created at</code>).</td></tr>
+<tr><td><code>memory did not come back</code></td><td>O mesmo, atribuído a uma sessão que já fechou.</td><td>Idem; <code>s=</code> diz qual foi.</td></tr>
+<tr><td><code>SECOND pool instance</code></td><td>Um módulo trouxe a própria cópia do xplatbase.</td><td>Recompilar o módulo com <code>XPLATBASE_USE_SHARED</code>. Ver abaixo.</td></tr>
+</table>
+<h3 id="diag-memoria">Vazamento de memória</h3>
+<p>Cada processo vigia a si mesmo, lendo contadores a cada poucos segundos, sem parar nada. O custo é uma thread quase sempre dormindo: em rodadas pareadas de 29/12, com e sem o vigia, vazão, tempo de resposta e CPU parada ficaram dentro da variação normal. Só a varredura, que é rara, pausa as threads uma a uma por um instante.</p>
+<table>
+<tr><th>O que é medido</th><th>Quando avisa</th></tr>
+<tr><td>O <b>piso</b> de cada minuto (o menor valor: trabalho sobe e desce, vazamento não volta)</td><td>Dois minutos seguidos acima do limite: WARN em <code>[memory]</code>. Vale para qualquer código, mesmo o que não escreve nada no log.</td></tr>
+<tr><td>Cada sessão, do início ao fim</td><td>Se fechou acima do limite, mede de novo 10 s depois; se não voltou, WARN com o nome dela.</td></tr>
+</table>
+<p><b>Limite:</b> 50.000 blocos ou 256 MB, mais o mesmo tanto para cada sessão aberta. Cada aviso pede <b>uma</b> varredura do <code>mem_leak_watch</code> (Windows, no máximo uma a cada 10 min), e o resultado sai no próprio log:</p>
+<pre><code>WARN  [memory] #149 memory keeps above where it was: +80233 blocks +24.0MB in the last 180s, with 0 session(s) open | mem live=80241 reserved=28.0MB
+WARN  [log] #156 scan for event #149: 2088960 bytes, 8160 block(s), up to 178000 ms old, created at minha_rota (minha_rota.c:177)</code></pre>
+<ul>
+<li><b>Suspeito não é condenado:</b> um bloco guardado só numa variável global ou numa thread que não foi criada com <code>thread_create</code> também aparece. Desconfie do que <b>cresce</b> de uma varredura para outra.</li>
+<li><b>Não aparece:</b> memória de <code>malloc</code> comum e, na varredura, blocos acima de 16 KB (eles contam no aviso).</li>
+<li><b>Detalhe completo:</b> <code>mem_leak_watch.log</code> (servidor) e <code>mem_leak_watch-media.log</code> (mídia), ao lado do executável. Colunas: <code>ts_ms</code> (ms desde que a máquina ligou), <code>level</code>, <code>kind</code> (<code>leak_candidate</code> suspeito, <code>scan_clean</code> nada achado, <code>near_memory_limit</code> 90% da memória da máquina), <code>span</code> (endereço), <code>size</code>, <code>used</code> (blocos), <code>age_ms</code> e <code>site</code> (a pilha de quem criou). Esses arquivos não giram: apague-os quando crescerem.</li>
+<li><b>Sob demanda:</b> <code>POST /api/health/leak-scan</code>, só para o servidor. <code>GET /api/health</code> traz também <code>leak.level</code>: 0 normal, 1 observar (piso subindo 200 blocos/min), 2 alarme (1.000 blocos/min).</li>
+</ul>
+<h3 id="diag-instancia">Instância do gerenciador de memória</h3>
+<p>Servidor e processo de mídia têm, cada um, <b>uma</b> instância do pool do xplatbase, anunciada ao iniciar:</p>
+<pre><code>INFO  [memory] #2 pool instance Xplatbase.dll+0xDD10 (0x7FFB935BDD10), pid 14920, single, from C:\app\Xplatbase.dll
+ERROR [memory] #301 [media pid=10416] SECOND pool instance codec_x_plugin.dll+0x50D3 (0x7FFB932350D3), pid 10416, from C:\app\codec_x_plugin.dll; the first is Xplatbase.dll+0xDD10 …</code></pre>
+<ul>
+<li><b>Duplicata é haver duas no mesmo <code>pid</code>.</b> Os dois processos mostrarem o mesmo endereço é normal: o Windows carrega a mesma DLL no mesmo lugar em todos.</li>
+<li><code>arquivo+deslocamento</code> se mantém na mesma compilação; o endereço entre parênteses muda. <code>unloaded</code>: o módulo já saiu, mas esteve no processo.</li>
+<li><b>Por que é grave:</b> memória criada numa e liberada na outra corrompe o heap, com queda em lugar sem relação. Em Release o servidor continua, e a varredura fica suspensa, porque ela travaria; em Debug o processo é encerrado na hora.</li>
+<li>Também em <code>GET /api/health</code> (<code>instances</code> e <code>media.poolInstances</code>) e no <code>.json</code> de cada incidente.</li>
+</ul>
+<h3 id="diag-queda">Se o próprio servidor cair</h3>
+<p>O xplatbase tenta gravar <code>crash.log</code>, com a pilha, na <b>pasta de trabalho</b> (não na do executável), e o processo termina com código 1. As últimas linhas do <code>appserver.log</code> não se perdem: cada uma é gravada na hora.</p>
+<h3 id="diag-codigo">Código novo: como entrar no log e no rastreio</h3>
+<pre><code>#include "appserver_log.h"
+
+app_log_session_begin("relatorio", id);                             // uma rota ou tarefa que guarda memória por um tempo
+...
+if (!abriu) app_log(APPLOG_WARN, "relatorio", id, arquivo, "could not open: %s", motivo);
+...
+AppLogBalance sobrou = { threads, conexoes, dispositivos, NULL };
+app_log_session_end("relatorio", id, &amp;sobrou);                      // depois de liberar tudo</code></pre>
+<ul>
+<li><b>Sessão:</b> sem ela o vazamento ainda é visto, mas sem dizer de quem é. Uma rota que responde e termina não precisa.</li>
+<li><b>Memória e threads pelo xplatbase</b> (<code>memop_alloc_raw</code>, <code>thread_create</code>): o que passa por fora não é visto.</li>
+<li><b>Módulo novo com código nativo:</b> compile com <code>XPLATBASE_USE_SHARED</code> e confira que o log segue com uma instância por processo.</li>
+<li><b>Nível:</b> WARN e ERROR são para ler; o que acontece em uso normal é INFO. Módulo ou mensagem nova que peça ação entra nas tabelas acima.</li>
+<li><b>Para provar:</b> os testes práticos <code>t8</code> e <code>t18</code> provocam vazamento e duplicata e conferem o log.</li>
+</ul>
+
+<h2 id="testes">8. Build e testes</h2>
 <table>
 <tr><th>Alvo</th><th>Como</th></tr>
 <tr><td>Windows</td><td><code>msbuild appserver.sln /t:Build /p:Configuration=Release /p:Platform=x64 /m</code>, depois de <code>Core\codecs\build-codecs.bat Release</code>. Não misture Debug e Release.</td></tr>
 <tr><td>Linux</td><td><code>cmake -S . -B build/linux-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release</code>; <code>-DAPP_SANITIZAR=ON</code> liga ASan/UBSan.</td></tr>
 <tr><td>Testes nativos</td><td><code>vstest.console x64/Release/tests/unittests.dll</code>; Linux: <code>ctest --test-dir build/linux-x64 --output-on-failure</code>.</td></tr>
 <tr><td>Testes práticos de ponta a ponta</td><td><code>python -u test/appservertester/practical/run.py --media &lt;pasta de mídia&gt; [--only t1,t6] [--camera raw|h264] [--single] [--part &lt;parte do t16&gt;] [--wsl &lt;appservertester do Linux&gt;]</code>. <code>--camera</code> usa a câmera simulada; <code>--single</code> roda tudo em um processo só. Usa a porta 1234: uma rodada por vez.</td></tr>
-<tr><td>Benchmark HTTP</td><td><code>httpbench --exe &lt;bench_server&gt; --web &lt;pasta&gt; --rodadas 5</code>; com dois <code>--exe</code>, compara versões em rodadas pareadas.</td></tr>
+<tr><td>Benchmark HTTP</td><td><code>httpbench --exe &lt;bench_server&gt; --web &lt;pasta&gt; --rounds 5</code>, com o <b>caminho completo</b> da pasta (com um relativo, os cenários de arquivo só dão erro); com dois <code>--exe</code>, compara versões em rodadas pareadas.</td></tr>
 </table>
 <table>
 <tr><th>Teste prático</th><th>Cobre</th><th>Windows (23/12)</th><th>Linux (23/12, pelo WSL)</th></tr>
@@ -431,7 +526,7 @@ appserver_shutdown();</code></pre>
 </table>
 <p>Os t1 a t15 passam igual nos dois modos, com o processo de mídia e com <code>--single</code>. Todos com a câmera simulada.</p>
 
-<h2 id="pendencias">8. Pendências</h2>
+<h2 id="pendencias">9. Pendências</h2>
 <table>
 <tr><th>#</th><th>Parte</th><th>Status</th><th>Pendência</th><th>Observação</th></tr>
 <tr><td>1</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Teste manual em outra máquina da rede: link da sala e cliente RTC com TLS.</td><td>Todos os testes rodaram em 127.0.0.1 ou na VM do WSL.</td></tr>
@@ -461,6 +556,8 @@ appserver_shutdown();</code></pre>
 <tr><td>25</td><td>gravação</td><td><span class="s d">feito</span></td><td>A gravação da câmera do navegador parava quando o Chrome mudava a resolução.</td><td>Corrigido em 24/12. A gravação continua em outro arquivo, sem perder quadro, e a página de demonstração pede ao Chrome que mantenha a resolução. Teste novo: <code>Recording.ResolutionChangesOneFile</code>; o t16 (gravação) agora troca a resolução de propósito, antes e depois das quedas.</td></tr>
 <tr><td>26</td><td>projeto</td><td><span class="s a">a fazer</span></td><td>O teste <code>Architecture.MediaLayers</code> falha.</td><td><code>appmedia.c</code> e <code>disk_guard.c</code> incluem <code>gw_path.h</code> direto. Decidir: aceitar esse cabeçalho, que só trata de caminhos de arquivo, ou levá-lo para fora do MediaGateway.</td></tr>
 <tr><td>27</td><td>xplatbase</td><td><span class="s d">feito</span></td><td>No Release do Windows, o xplatbase não se inicializava sozinho, e todo programa precisava chamar <code>platform_init()</code>.</td><td>Corrigido em 28/12 na origem: o linker descartava o ponteiro de inicialização, que nada referenciava. Agora ele é mantido, e a própria DLL se inicializa ao carregar. O <code>appstart_server_create</code> e o <code>appstart_attach</code> também garantem isso antes de criar a primeira thread. Chamar <code>platform_init()</code> continua permitido e não faz nada na segunda vez.</td></tr>
+<tr><td>28</td><td>xplatbase</td><td><span class="s a">a fazer</span></td><td>Varredura de vazamento no Linux, e de blocos acima de 16 KB no Windows.</td><td>Hoje o Linux avisa que a memória cresceu e em que sessão, mas não aponta a linha do código.</td></tr>
+<tr><td>29</td><td>xplatbase</td><td><span class="s a">a fazer</span></td><td>Girar o <code>mem_leak_watch.log</code> e gravar o <code>crash.log</code> ao lado do executável.</td><td>O primeiro cresce sem limite (um de teste chegou a 21 MB); o segundo cai na pasta de trabalho, que varia conforme quem inicia o programa.</td></tr>
 <tr><td>30</td><td>RTC direct</td><td><span class="s d">feito</span></td><td>Camera encoded on the CPU, with a detailed 1080p image: the video froze for about 5 s right after opening, or for good.</td><td>Fixed on 30/12. openh264 stopped compressing at QP 42, went over the bitrate asked, and the connection dropped the excess. Live (<code>MediaEncoderParams.Live</code>) it now goes up to QP 51; file conversion did not change. Same image: before, 8,505 packets lost and the video stopped; after, 30 fps and none lost. New tests: <code>Codecs.LiveRateH264</code> and the "detail" part of t4. Known limit: strong noise on the whole screen still freezes, because one key frame is over 400 KB.</td></tr>
 <tr><td>31</td><td>RTC direct</td><td><span class="s d">feito</span></td><td>The <code>Acceleration</code> option (<code>sw</code>/<code>hw</code>) did not apply to the camera of the direct RTC service.</td><td>Fixed on 30/12: the encoder was always the automatic one. Checked in t4 and with a physical camera.</td></tr>
 <tr><td>32</td><td>media process</td><td><span class="s a">a fazer</span></td><td>Opening many sessions together on the video card is slow.</td><td>29/12: 2 s with one, 4.6 s with 8 and 8 s with 16. Each direct RTC session through <code>/api/stream</code> opens the camera and the encoder twice.</td></tr>
@@ -546,18 +643,17 @@ appserver_shutdown();</code></pre>
 <h3 id="http-saude">Saúde e log</h3>
 <table>
 <tr><th>Rota</th><th>Uso</th></tr>
-<tr><td><code>GET /api/health</code></td><td>CPU, GPU, memória, blocos vivos, pool reservado, nível de vazamento, encoder em uso, e <code>disk</code>: espaço livre e total do disco das páginas e do temporário. O bloco <code>media</code> mostra o processo de mídia: estado, pid, memória, reinícios e o último incidente.</td></tr>
+<tr><td><code>GET /api/health</code></td><td>CPU, GPU, memória, blocos vivos, pool reservado, nível de vazamento, instâncias do xplatbase (<code>instances</code>), encoder em uso, e <code>disk</code>: espaço livre e total do disco das páginas e do temporário. O bloco <code>media</code> mostra o processo de mídia: estado, pid, memória, reinícios e o último incidente.</td></tr>
 <tr><td><code>GET /api/media/incidents</code></td><td>As 10 últimas falhas do processo de mídia, da mais nova para a mais antiga: causa, últimas linhas do log, pilha, sessões afetadas e se cada uma voltou. Como ler: <a href="#app-processos">Processo de mídia</a>. Atende só a própria máquina, como o health.</td></tr>
-<tr><td><code>GET /api/health/log[?level=warn]</code></td><td>Últimas linhas do log em memória, com contagem por nível.</td></tr>
-<tr><td><code>POST /api/health/leak-scan</code></td><td>Varredura de vazamento sob demanda (Windows; suspende threads).</td></tr>
-<tr><td><code>/api/health/fault/&lt;nome&gt;/&lt;s&gt;</code>, <code>/api/health/leak-test</code></td><td>Só com <code>APPSERVER_TEST_HOOKS=1</code>: liga uma falha de teste por N segundos (0 desliga) ou deixa memória alocada de propósito.</td></tr>
+<tr><td><code>GET /api/health/log[/debug|info|warn|error]</code></td><td>Últimas linhas do log em memória (até 300), do nível pedido para cima (padrão <code>info</code>), com contagem por nível.</td></tr>
+<tr><td><code>POST /api/health/leak-scan</code></td><td>Varredura de vazamento sob demanda (Windows; suspende as threads uma a uma). Recusada (<code>ran: false</code>) se houver mais de uma instância do xplatbase.</td></tr>
+<tr><td><code>/api/health/fault/&lt;nome&gt;/&lt;s&gt;</code>, <code>/api/health/leak-test</code></td><td>Só com <code>APPSERVER_TEST_HOOKS=1</code>: liga uma falha de teste por N segundos (0 desliga) ou deixa memória alocada de propósito (<code>/leak-test/&lt;blocos&gt;[/session|/plain]</code>).</td></tr>
 </table>
-<p>Cada linha do log: hora, nível, módulo, sessão, recurso, número do evento e mensagem, por exemplo:</p>
-<pre><code>2026-12-07 10:11:12.345 WARN  [direct] s=4 r=camera:0 #812 camera stopped delivering | mem live=81234 reserved=48.0MB, session +201 blocks +0.0MB</code></pre>
+<p>Como ler o log, as mensagens e o rastreio de memória: <a href="#diag">Diagnóstico</a>.</p>
 <ul>
 <li>Vai para <code>appserver.log</code> ao lado do executável (gira aos 8 MB, guarda 3 antigos), para o console e para a memória. Flush a cada linha.</li>
 <li>WARN e ERROR levam o retrato do pool de memória e a diferença desde o início da sessão.</li>
-<li>Diferença acima do limite agenda uma varredura do <code>mem_leak_watch</code> (Windows, no máximo uma a cada 10 min); o resultado aponta onde cada bloco suspeito foi criado.</li>
+<li>Memória acima do limite, numa sessão ou no processo, vira WARN e pede uma varredura do <code>mem_leak_watch</code> (Windows, no máximo uma a cada 10 min), que aponta onde os blocos suspeitos foram criados.</li>
 <li>Ao fechar cada sessão, o balanço (memória, threads, conexões, dispositivos) com aviso do que sobrou. Durações por relógio monotônico.</li>
 </ul>
 

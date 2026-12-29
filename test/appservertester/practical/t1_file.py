@@ -121,5 +121,5 @@ c2, s2 = jreq("GET", f"/api/session/get/{a}")
 check("7 rotas antigas respondem", c1 == 200 and c2 == 200 and s2.get("formats", {}).get("dash"), f"{c1} {c2}")
 
 ok = sum(1 for _, r in results if r)
-log(f"RESULTADO: {ok}/{len(results)}")
+log(f"RESULT: {ok}/{len(results)}")
 sys.exit(0 if ok == len(results) else 1)

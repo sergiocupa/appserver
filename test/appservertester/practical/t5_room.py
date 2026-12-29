@@ -116,5 +116,5 @@ c, r = http("POST", "/api/start/room", {"name": "depois"})
 check("16 encerrar libera a vaga", c == 200, r.get("state"))
 if c == 200: http("POST", f"/api/start/room/{r['id']}/end", {"token": r["organizer"]["token"]})
 
-log(f"RESULTADO: {sum(results)}/{len(results)}")
+log(f"RESULT: {sum(results)}/{len(results)}")
 sys.exit(0 if all(results) else 1)

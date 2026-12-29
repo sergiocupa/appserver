@@ -111,5 +111,5 @@ else:  # public
     c, _, _ = req(REMOTE, "POST", "/api/auth/login", {"name": "chefe", "password": "segredo1"})
     check("13 mesmo publico, admin so local", c == 403, str(c))
 
-log(f"RESULTADO {PHASE}: {sum(results)}/{len(results)}")
+log(f"RESULT {PHASE}: {sum(results)}/{len(results)}")
 sys.exit(0 if all(results) else 1)

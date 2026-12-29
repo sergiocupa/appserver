@@ -1,5 +1,5 @@
 """Shared helpers of the practical tests (T7 to T11): HTTP, checks, the result line, the native
-client and the headless Chrome. Each test prints one line per check and ends with RESULTADO n/m."""
+client and the headless Chrome. Each test prints one line per check and ends with RESULT n/m."""
 import json, os, re, subprocess, sys, time, urllib.request, urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,7 +21,7 @@ def check(name, cond, info=""):
 
 
 def finish():
-    log(f"RESULTADO: {sum(results)}/{len(results)}")
+    log(f"RESULT: {sum(results)}/{len(results)}")
     sys.exit(0 if results and all(results) else 1)
 
 

@@ -1,5 +1,5 @@
-"""Testes praticos da fase 3 (Conectar cliente RTC): coordenacao, nao protocolo.
-O cliente nativo (direct_client) conecta SO com o que /api/start/direct mostra."""
+"""Practical tests of the direct RTC client: coordination, not protocol.
+The native client (direct_client) connects ONLY with what /api/start/direct shows."""
 import json, os, shlex, subprocess, sys, time, urllib.request, urllib.error
 
 BIN = os.environ.get("PRACTICAL_BIN", ".")   # folder with direct_client(.exe); run.py sets it
@@ -21,7 +21,7 @@ def http(method, path, body=None, base=BASE):
         except Exception: return e.code, {}
 
 def client(cmd, seconds, extra=()):
-    """Roda a linha que o servidor mostrou (troca so o nome pelo caminho do exe)."""
+    """Runs the line the server showed (only the name is replaced by the path of the program)."""
     args = shlex.split(cmd)
     args[0] = os.path.join(BIN, "direct_client.exe" if os.name == "nt" else "direct_client")
     args += ["--duration", str(seconds), "--json", "--quiet", *extra]
@@ -33,34 +33,34 @@ def direct_sessions(): return http("GET", "/api/direct")[1].get("sessions", [])
 
 if len(sys.argv) > 2 and sys.argv[2] == "off":
     c, r = http("GET", "/api/start/direct")
-    check("10 servico desligado: estado inactive e como ligar", c == 503 and r.get("state") == "inactive" and r.get("next") == "enable", r.get("message"))
+    check("10 service off: state inactive and how to turn it on", c == 503 and r.get("state") == "inactive" and r.get("next") == "enable", r.get("message"))
     sys.exit(0 if all(results) else 1)
 if len(sys.argv) > 2 and sys.argv[2] == "empty":
     c, r = http("GET", "/api/start/direct")
-    check("11 sem video na biblioteca: no-source, servico de pe", c == 200 and r.get("state") == "no-source" and r.get("port"), f"{r.get('state')} / {r.get('message')}")
+    check("11 no video in the library: no-source, service up", c == 200 and r.get("state") == "no-source" and r.get("port"), f"{r.get('state')} / {r.get('message')}")
     c, r = http("POST", "/api/start/direct", {"source": "file"})
-    check("12 pedir arquivo sem video: recusa com o proximo passo", c == 404 and r.get("next") == "select-file", r.get("message"))
+    check("12 asking for a file without a video: refused, with the next step", c == 404 and r.get("next") == "select-file", r.get("message"))
     c, r = http("POST", "/api/start/direct", {"source": "camera"})
     o = client(r.get("connect", {}).get("command", "x"), 6) if r.get("state") == "ready" else {}
-    check("13 sem video, com camera: conecta e recebe", r.get("state") == "ready" and o.get("video", 0) > 30 and o.get("ok"), f"{o.get('video')} quadros, {o.get('reason')}")
+    check("13 no video, with a camera: connects and receives", r.get("state") == "ready" and o.get("video", 0) > 30 and o.get("ok"), f"{o.get('video')} frames, {o.get('reason')}")
     sys.exit(0 if all(results) else 1)
 
-# --- arquivo
+# --- file
 c, r = http("GET", "/api/start/direct")
-check("1 estado e como conectar", c == 200 and r.get("state") == "ready" and r.get("connect", {}).get("command"), f"{r.get('connect', {}).get('command')} · {r.get('addresses')}")
+check("1 state and how to connect", c == 200 and r.get("state") == "ready" and r.get("connect", {}).get("command"), f"{r.get('connect', {}).get('command')} · {r.get('addresses')}")
 cmd = r["connect"]["command"]
 video = r.get("video")
 o = client(cmd, 6)
-check("2 cliente nativo so com os dados mostrados recebe o video do arquivo", o.get("ok") and o.get("video", 0) > 60 and o.get("wrong_object") == 0, f"{o.get('video')} quadros, {o.get('reason')}")
+check("2 the native client, only with the data shown, receives the file's video", o.get("ok") and o.get("video", 0) > 60 and o.get("wrong_object") == 0, f"{o.get('video')} frames, {o.get('reason')}")
 
-c, r = http("POST", "/api/start/direct", {"source": "file", "video": "nao-existe"})
-check("3 video inexistente: recusa antes, fonte nao muda", c == 404 and r.get("state") == "not-found" and r.get("video") == video and r.get("source") == "file", r.get("message"))
-c, r = http("POST", "/api/start/direct", {"source": "camera", "device": "nao-existe"})
-check("4 camera inexistente: recusa antes, fonte nao muda", c == 404 and r.get("next") == "select-device" and r.get("source") == "file", r.get("message"))
+c, r = http("POST", "/api/start/direct", {"source": "file", "video": "missing"})
+check("3 missing video: refused beforehand, the source does not change", c == 404 and r.get("state") == "not-found" and r.get("video") == video and r.get("source") == "file", r.get("message"))
+c, r = http("POST", "/api/start/direct", {"source": "camera", "device": "missing"})
+check("4 missing camera: refused beforehand, the source does not change", c == 404 and r.get("next") == "select-device" and r.get("source") == "file", r.get("message"))
 
 # --- camera
 c, r = http("POST", "/api/start/direct", {"source": "camera"})
-check("5 escolher a camera do servidor", c == 200 and r.get("source") == "camera" and r.get("state") == "ready", f"{r.get('device', {}).get('name')}")
+check("5 choosing the server's camera", c == 200 and r.get("source") == "camera" and r.get("state") == "ready", f"{r.get('device', {}).get('name')}")
 import threading
 mid = {}
 def watch():
@@ -69,14 +69,14 @@ t = threading.Thread(target=watch); t.start()
 o = client(cmd, 9)
 t.join()
 cs = mid.get("s") or [{}]
-check("6 cliente recebe a camera (H.264 codificado na hora)", o.get("ok") and o.get("video", 0) > 60, f"{o.get('video')} quadros, {o.get('reason')}, {cs[0].get('width')}x{cs[0].get('height')}@{cs[0].get('fps')}")
-check("7 durante: a tela ve o cliente na camera", mid.get("cameraSessions") == 1, f"cameraSessions={mid.get('cameraSessions')}")
+check("6 the client receives the camera (H.264 encoded on the fly)", o.get("ok") and o.get("video", 0) > 60, f"{o.get('video')} frames, {o.get('reason')}, {cs[0].get('width')}x{cs[0].get('height')}@{cs[0].get('fps')}")
+check("7 meanwhile the page sees the client on the camera", mid.get("cameraSessions") == 1, f"cameraSessions={mid.get('cameraSessions')}")
 time.sleep(2)
 c, r = http("GET", "/api/start/direct")
-check("8 desconectar libera a camera", r.get("sessions") == 0 and r.get("cameraSessions") == 0, f"sessions={r.get('sessions')}")
+check("8 disconnecting releases the camera", r.get("sessions") == 0 and r.get("cameraSessions") == 0, f"sessions={r.get('sessions')}")
 o = client(cmd, 6)
-check("9 reconectar recebe de novo", o.get("ok") and o.get("video", 0) > 30, f"{o.get('video')} quadros")
-# a camera liberada abre por outro caminho (sessao WebRTC do navegador)
+check("9 connecting again receives again", o.get("ok") and o.get("video", 0) > 30, f"{o.get('video')} frames")
+# the released camera opens another way (the browser's WebRTC session)
 c, s = http("POST", "/api/start/camera", {})
 c2, ss = (0, {})
 if s.get("session"):
@@ -85,19 +85,19 @@ if s.get("session"):
         with urllib.request.urlopen(rq, timeout=60) as resp: c2, ss = resp.status, json.loads(resp.read())
     except urllib.error.HTTPError as e: c2 = e.code
     if ss.get("id"): http("POST", f"/api/realtime/close/{ss['id']}", {})
-check("9b depois do cliente RTC a camera abre de novo (sessao do navegador)", c2 == 200 and ss.get("width", 0) > 0, f"{c2} {ss.get('width')}x{ss.get('height')}")
+check("9b after the RTC client the camera opens again (browser session)", c2 == 200 and ss.get("width", 0) > 0, f"{c2} {ss.get('width')}x{ss.get('height')}")
 
-# troca dentro da sessao: arquivo -> camera e camera -> arquivo
+# changing inside the session: file -> camera and camera -> file
 http("POST", "/api/start/direct", {"source": "file", "video": video})
 o = client(cmd, 8, ["--send", "open camera"])
-check("9c 'open camera' num cliente do arquivo troca para a camera", o.get("ok") and o.get("reply", "").startswith("opened camera"), f"reply='{o.get('reply')}' {o.get('video')} quadros")
+check("9c 'open camera' on a client of the file changes to the camera", o.get("ok") and o.get("reply", "").startswith("opened camera"), f"reply='{o.get('reply')}' {o.get('video')} frames")
 http("POST", "/api/start/direct", {"source": "camera"})
 o = client(cmd, 8, ["--send", f"open {video}"])
-check("9d 'open <id>' num cliente da camera volta ao arquivo", o.get("ok") and o.get("reply") == f"opened {video}", f"reply='{o.get('reply')}' {o.get('video')} quadros")
+check("9d 'open <id>' on a client of the camera goes back to the file", o.get("ok") and o.get("reply") == f"opened {video}", f"reply='{o.get('reply')}' {o.get('video')} frames")
 time.sleep(2)
 c, r = http("GET", "/api/start/direct")
-check("9e no fim nada fica aberto", r.get("sessions") == 0 and r.get("cameraSessions") == 0)
+check("9e nothing is left open at the end", r.get("sessions") == 0 and r.get("cameraSessions") == 0)
 http("POST", "/api/start/direct", {"source": "file", "video": video})
 
-log(f"RESULTADO: {sum(results)}/{len(results)}")
+log(f"RESULT: {sum(results)}/{len(results)}")
 sys.exit(0 if all(results) else 1)

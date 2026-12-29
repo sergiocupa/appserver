@@ -92,5 +92,5 @@ with Browser(extras=["--use-fake-device-for-media-stream"], url=BASE + "/index.h
     check("8 com gravacao: a gravacao aparece na biblioteca", o.get("recording") and has_mp4, f"{new} source.mp4={has_mp4}")
     check("9 parar fecha a sessao", sessions() == 0, str(sessions()))
 
-log(f"RESULTADO: {sum(results)}/{len(results)}")
+log(f"RESULT: {sum(results)}/{len(results)}")
 sys.exit(0 if all(results) else 1)

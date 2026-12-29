@@ -27,7 +27,7 @@ folder in a temporary folder, with its own library and users file. The user's li
 --camera raw|h264 replaces the server's camera by a simulated one in every server (machines without a
 camera, WSL). t12 and t13 choose theirs.
 
-Exit 0 when every selected test passes. Each test prints one line per check and a RESULTADO line.
+Exit 0 when every selected test passes. Each test prints one line per check and a RESULT line.
 """
 import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
@@ -226,7 +226,7 @@ def stop_test(base, a):
     results.append(st.get("state") != "preparing" or bool(st.get("progress")))
     log(f"{'OK  ' if results[-1] else 'FAIL'} 3 the interrupted preparation is not left 'preparing' without a job ({st.get('state')})")
     srv.stop()
-    log(f"RESULTADO: {sum(results)}/{len(results)}")
+    log(f"RESULT: {sum(results)}/{len(results)}")
     return all(results)
 
 
@@ -325,7 +325,7 @@ def isolation_test(base, a):
     log(f"{'OK  ' if results[1] else 'FAIL'} 2 the port is free: the server starts again at once")
     srv.stop()
     out["t16 killed"] = all(results)
-    log(f"RESULTADO: {sum(results)}/{len(results)}")
+    log(f"RESULT: {sum(results)}/{len(results)}")
     # another server: the wait before each restart grows with the failures, and the first ones are what a session sees
     sessions()
     recording()

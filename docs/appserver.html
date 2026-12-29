@@ -274,6 +274,16 @@ msbuild appserver.sln /t:Build /p:Configuration=Release /p:Platform=x64 /m
 <tr><td><code>/api/direct</code></td><td>Estado da sessão direta.</td></tr>
 </table>
 <p>Recuperação: um vigia por recurso (câmera, encoder, sessão) reabre a câmera travada (desiste após 6 tentativas e avisa), troca o encoder de hardware pelo de software, pede quadro-chave e reconecta, e libera órfãos (câmera sem sessão, conexão sem cliente). Os estados <code>recovering</code> e <code>failed</code> aparecem na API e no StreamPlayer.</p>
+<h4>Quantas sessões ao vivo cabem</h4>
+<p>Medido em 29/12/2026 num Xeon E5-2640 v3 (8 núcleos) com uma GTX 750: câmera simulada em 1080p a 30, imagem detalhada, uma codificação por sessão, clientes nativos na mesma máquina. Rodadas de 13 a 24 s, sem rede real.</p>
+<table>
+<tr><th>Sessões</th><th>Automático (placa, e CPU no que ela recusar)</th><th>Só CPU</th></tr>
+<tr><td>8</td><td>30 quadros/s, 14% da máquina</td><td>30 quadros/s, 41%</td></tr>
+<tr><td>10</td><td>não medido</td><td>30 quadros/s, 59%</td></tr>
+<tr><td>12</td><td>30 quadros/s, 33%</td><td>29 quadros/s, 88%</td></tr>
+<tr><td>16</td><td>30 quadros/s, 71%</td><td>25 quadros/s, 100%</td></tr>
+</table>
+<p>A placa aceitou 8 sessões; as outras foram para a CPU. A primeira imagem leva 2 s com uma sessão na placa e 8 s com 16 abertas juntas; pela CPU, até 0,5 s. As rodadas só de CPU começaram com a conexão em 12 Mb/s, para não cair na pendência 30, corrigida depois.</p>
 <h3 id="app-users">Usuários — <code>appserver_users.h</code></h3>
 <table>
 <tr><th>AppUsersConfig</th><th>Padrão</th><th>Significado</th></tr>
@@ -452,6 +462,7 @@ appserver_shutdown();</code></pre>
 <tr><td>27</td><td>xplatbase</td><td><span class="s d">feito</span></td><td>No Release do Windows, o xplatbase não se inicializava sozinho, e todo programa precisava chamar <code>platform_init()</code>.</td><td>Corrigido em 28/12 na origem: o linker descartava o ponteiro de inicialização, que nada referenciava. Agora ele é mantido, e a própria DLL se inicializa ao carregar. O <code>appstart_server_create</code> e o <code>appstart_attach</code> também garantem isso antes de criar a primeira thread. Chamar <code>platform_init()</code> continua permitido e não faz nada na segunda vez.</td></tr>
 <tr><td>30</td><td>RTC direct</td><td><span class="s d">feito</span></td><td>Camera encoded on the CPU, with a detailed 1080p image: the video froze for about 5 s right after opening, or for good.</td><td>Fixed on 30/12. openh264 stopped compressing at QP 42, went over the bitrate asked, and the connection dropped the excess. Live (<code>MediaEncoderParams.Live</code>) it now goes up to QP 51; file conversion did not change. Same image: before, 8,505 packets lost and the video stopped; after, 30 fps and none lost. New tests: <code>Codecs.LiveRateH264</code> and the "detail" part of t4. Known limit: strong noise on the whole screen still freezes, because one key frame is over 400 KB.</td></tr>
 <tr><td>31</td><td>RTC direct</td><td><span class="s d">feito</span></td><td>The <code>Acceleration</code> option (<code>sw</code>/<code>hw</code>) did not apply to the camera of the direct RTC service.</td><td>Fixed on 30/12: the encoder was always the automatic one. Checked in t4 and with a physical camera.</td></tr>
+<tr><td>32</td><td>media process</td><td><span class="s a">a fazer</span></td><td>Opening many sessions together on the video card is slow.</td><td>29/12: 2 s with one, 4.6 s with 8 and 8 s with 16. Each direct RTC session through <code>/api/stream</code> opens the camera and the encoder twice.</td></tr>
 <tr><td>33</td><td>camera</td><td><span class="s d">feito</span></td><td>Two sessions on the same physical camera took it from each other: every 3 to 4 s one of them had no video.</td><td>Fixed on 30/12: one capture for each camera, shared by all the sessions of the media process (<a href="mediagateway.html#gw-camera-share"><code>camera_share.h</code></a>). USB camera on Windows: two native clients, and one native client with Chrome, both at the camera's own rate all the time. New tests: <code>Camera.*</code> (5) and checks 17 and 18 of t4; the simulated camera now has a single owner, like a real one. On Linux it was tested only with the simulated camera.</td></tr>
 </table>
 <div class="lib">

@@ -58,6 +58,8 @@ def live(v):
 webm = upload(WEBM)[1]["id"]
 r = live(webm)
 check("2b a live session that needs it is refused with the same reason", not r.get("ok") and "not installed" in r.get("error", ""), r.get("error"))
+# the upload prepares the video by itself and needs VP9 too: let it give up before the file is there
+wait(lambda: http("GET", f"/api/start/state/{webm}")[1].get("state") != "preparing", 30, 0.1)
 for f in FILES: shutil.copy2(os.path.join(STORE, f), HERE)
 c = codecs()
 check("3 copied to the folder, it is there with no command", c.get("vp9", {}).get("state") == "available", str(c.get("vp9")))

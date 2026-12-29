@@ -752,6 +752,7 @@ foreach(case_name
     "Codecs.RequestedKeyframeH264Hw"
     "Codecs.RateChangeH264"
     "Codecs.RateChangeH264Hw"
+    "Codecs.LiveRateH264"
     "Codecs.OpenCloseHwInThreadsH264"
     "Codecs.RequestedKeyframeH265Hw"
     "RealtimeVideo.ContractsSessionAndDirections"

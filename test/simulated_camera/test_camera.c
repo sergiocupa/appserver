@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static int g_h264;
+static int g_h264, g_detail;
 
 static void add(DevInfo* d, const char* label, int raw, int w, int h, double fps)
 {
@@ -28,12 +28,33 @@ static void describe(DevInfo* d)
     snprintf(d->Id, sizeof(d->Id), "test-camera"); snprintf(d->Name, sizeof(d->Name), "Simulated camera"); snprintf(d->Kind, sizeof(d->Kind), "camera");
     add(d, "YUY2", 1, 3840, 2160, 5);
     add(d, "NV12", 1, 640, 480, 30);
-    if (g_h264) add(d, "H264", 0, 1280, 720, 30); else add(d, "I420", 1, 1280, 720, 30);
+    if (g_detail) add(d, "I420", 1, 1920, 1080, 30);
+    else if (g_h264) add(d, "H264", 0, 1280, 720, 30); else add(d, "I420", 1, 1280, 720, 30);
 }
 
 static int enumerate(DevList* out, void* user) { (void)user; memset(out, 0, sizeof(*out)); describe(&out->Items[0]); return out->Count = 1; }
 
 typedef struct { MediaSource* raw; MediaEncoder* enc; int w, h, fps; long long n; uint64_t t0; uint8_t* pk; int cap; } Cam;
+
+/* Fine texture that zooms in and out in the middle of the image: the motion search finds little to reuse. */
+#define TEXTURE 1024
+#define DETAIL_LEVELS 150      /* contrast of the texture */
+static void draw_detail(uint8_t* y, int w, int h, long long n)
+{
+    static uint8_t texture[TEXTURE * TEXTURE];
+    static volatile int ready;
+    if (!ready)
+    {
+        for (uint32_t i = 0; i < TEXTURE * TEXTURE; i++) { uint32_t s = i * 2654435761u; s ^= s >> 15; s *= 2246822519u; s ^= s >> 13; texture[i] = (uint8_t)(s % DETAIL_LEVELS); }
+        ready = 1;                                            /* the same values, whoever writes them */
+    }
+    int t = (int)(n % 120), zoom = 52000 + 400 * (t < 60 ? t : 120 - t), from = w * 35 / 100, to = w * 65 / 100;
+    for (int j = 0; j < h; j++)
+    {
+        const uint8_t* line = texture + (size_t)(((j * (long long)zoom) >> 16) % TEXTURE) * TEXTURE;
+        for (int i = from; i < to; i++) y[(size_t)j * w + i] = (uint8_t)(70 + line[((i * (long long)zoom) >> 16) % TEXTURE]);
+    }
+}
 
 static int cam_info(MediaSource* s, MediaStreamInfo* out, int max, int* count)
 {
@@ -56,6 +77,7 @@ static int cam_read(MediaSource* s, GwPacket* pkt)
         uint64_t when = c->t0 + (uint64_t)(c->n * 1000000 / c->fps), now = wrtc_now_us();
         if (now < when) wrtc_sleep_ms((uint32_t)((when - now) / 1000 + 1));
         else if (now > when + 500000) c->t0 = now - (uint64_t)(c->n * 1000000 / c->fps);   // nobody was reading: no burst
+        if (g_detail) draw_detail(pkt->Data, c->w, c->h, c->n);
         if (!c->enc) { c->n++; return 1; }
 
         MediaFrame f; MediaPacket p;
@@ -111,8 +133,9 @@ int test_camera_install(const char* kind)
 {
     if (!kind || !kind[0]) return 0;
     g_h264 = !strcmp(kind, "h264");
+    g_detail = !strcmp(kind, "detail");
     device_enum_set_test(enumerate, 0);
     source_camera_set_test(open_cam, 0);
-    printf("[test] simulated camera: %s 1280x720 at 30 fps\n", g_h264 ? "H.264" : "raw"); fflush(stdout);
+    printf("[test] simulated camera: %s at 30 fps\n", g_detail ? "raw 1920x1080, detailed" : g_h264 ? "H.264 1280x720" : "raw 1280x720"); fflush(stdout);
     return 1;
 }

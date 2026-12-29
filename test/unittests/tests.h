@@ -183,6 +183,7 @@ void test_requested_keyframe_h264_hw(TestResult* r);
 void test_requested_keyframe_h265_hw(TestResult* r);
 void test_rate_change_h264(TestResult* r);
 void test_rate_change_h264_hw(TestResult* r);
+void test_live_rate_h264(TestResult* r);
 void test_open_close_hw_in_threads_h264(TestResult* r);
 void test_encodes_opus(TestResult* r);
 

@@ -45,6 +45,20 @@ if len(sys.argv) > 2 and sys.argv[2] == "empty":
     check("13 no video, with a camera: connects and receives", r.get("state") == "ready" and o.get("video", 0) > 30 and o.get("ok"), f"{o.get('video')} frames, {o.get('reason')}")
     sys.exit(0 if all(results) else 1)
 
+if len(sys.argv) > 2 and sys.argv[2] == "detail":
+    # a camera image that only fits in the rate at the lowest quality, on the software encoder: the encoder used to go
+    # over the rate, the connection dropped what did not fit and the video froze seconds after opening (29/12/2026)
+    c, r = http("POST", "/api/start/direct", {"source": "camera"})
+    csv = os.path.join(BIN, "detail.csv")
+    o = client(r.get("connect", {}).get("command", "x"), 12, ["--series", csv]) if r.get("state") == "ready" else {}
+    rows = [l.split(",") for l in open(csv, encoding="utf-8").read().splitlines()[1:]] if os.path.isfile(csv) else []
+    fps, lost = [int(x[4]) for x in rows][1:-1], int(rows[-1][16]) if rows else -1
+    check("14 detailed camera on the CPU: no second without video", len(fps) >= 8 and min(fps) >= 10, f"frames per second {fps}")
+    check("15 and no packet lost", lost == 0, f"{lost} lost")
+    log_text = open(os.path.join(BIN, "appserver.log"), encoding="utf-8", errors="replace").read()
+    check("16 the Acceleration option holds for the direct camera", "H.264 encoder openh264" in log_text and "encoder mf-hw" not in log_text)
+    sys.exit(0 if all(results) else 1)
+
 # --- file
 c, r = http("GET", "/api/start/direct")
 check("1 state and how to connect", c == 200 and r.get("state") == "ready" and r.get("connect", {}).get("command"), f"{r.get('connect', {}).get('command')} · {r.get('addresses')}")

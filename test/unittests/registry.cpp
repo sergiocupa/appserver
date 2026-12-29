@@ -283,6 +283,7 @@ public:
     CASE(RequestedKeyframeH265Hw, test_requested_keyframe_h265_hw)
     CASE(RateChangeH264,         test_rate_change_h264)
     CASE(RateChangeH264Hw,       test_rate_change_h264_hw)
+    CASE(LiveRateH264,           test_live_rate_h264)
     CASE(OpenCloseHwInThreadsH264, test_open_close_hw_in_threads_h264)
     CASE(EncodesOpus,              test_encodes_opus)
 };

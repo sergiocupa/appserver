@@ -541,6 +541,7 @@ static MediaEncoder* open_encoder(SourceJob* s, uint32_t bps)
     p.GopFrames = s->fps * (s->p.KeyframeSeconds > 0 ? s->p.KeyframeSeconds : 10);
     p.Threads = 1;                                /* one slice: fewer NALs per frame, less delay */
     p.Accel = s->software ? MEDIA_ACCEL_SOFTWARE : s->p.Accel;
+    p.Live = 1;                                   /* it goes out on a connection: the bitrate has to hold */
     return media_encoder_open(&p);
 }
 

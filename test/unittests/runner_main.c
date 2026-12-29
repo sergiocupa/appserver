@@ -214,6 +214,7 @@ static const Caso CASES[] = {
     { "Codecs.RequestedKeyframeH265Hw",                          test_requested_keyframe_h265_hw },
     { "Codecs.RateChangeH264",                                 test_rate_change_h264 },
     { "Codecs.RateChangeH264Hw",                               test_rate_change_h264_hw },
+    { "Codecs.LiveRateH264",                                   test_live_rate_h264 },
     { "Codecs.OpenCloseHwInThreadsH264",                        test_open_close_hw_in_threads_h264 },
     { "Codecs.EncodesOpus",                                       test_encodes_opus },
     { "GatewayMatrix.AlternateCodec",                              test_alternate_codec },

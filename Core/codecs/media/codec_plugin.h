@@ -29,7 +29,8 @@ extern "C" {
 // 2: MediaEncoder ganhou Extra/FrameSamples/DelaySamples e MediaEncoderParams, AudioProfile
 // (encoder de AAC, RELEASE.html item 2.2.3). Plugin compilado com o layout antigo e recusado.
 // 3: MediaEncoder ganhou SetBitrate e MediaEncoderParams, GopFrames (video ao vivo, fase 8.4).
-#define CODEC_PLUGIN_ABI 3
+// 4: MediaEncoderParams has Live (the live encoder keeps the bitrate).
+#define CODEC_PLUGIN_ABI 4
 
 // Onde o backend roda. As mesmas mascaras do enc_select.h, repetidas aqui para o descritor
 // nao depender dele (quem implementa codec nao precisa saber da cascata de selecao).

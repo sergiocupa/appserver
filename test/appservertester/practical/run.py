@@ -9,7 +9,7 @@ folder in a temporary folder, with its own library and users file. The user's li
 
   t1_file    Open file (DASH)            t2_users   user control (3 server starts)
   t3_camera  Use camera (headless Chrome with a fake camera; needs a camera on the server)
-  t4_direct  RTC direct (native direct_client; 2 extra instances: service off and empty library)
+  t4_direct  RTC direct (native direct_client; 3 extra instances: service off, empty library and a detailed camera)
   t5_room    Create room (two headless Chrome)
   t6_stream  stream by URL: the decision, StreamPlayer, four modes together, old routes (T7.1, T7.3, T8.1, T8.3)
   t7_native  native client by URL (stream_play: stream_client_open) (T8.4)
@@ -448,6 +448,10 @@ def main():
                 ok["t4 off"] = run("t4_direct.py", [env_for(off)["PRACTICAL_BASE"], "off"], env_for(off))
                 ok["t4 empty"] = run("t4_direct.py", [env_for(empty)["PRACTICAL_BASE"], "empty"], env_for(empty))
                 off.stop(); empty.stop()
+                detail = Server(base, "direct-detail", a.bin, a.web, {"port": 1235, "directPort": 5441}, empty_web=True)
+                detail.start(env={"APPSERVERTESTER_CAMERA": "detail", "REALTIME_VIDEO_ACCELERATION": "sw"})
+                ok["t4 detail"] = run("t4_direct.py", [env_for(detail)["PRACTICAL_BASE"], "detail"], env_for(detail))
+                detail.stop()
         new = only & {"t6", "t7", "t10"}
         if new:
             srv = Server(base, "stream", a.bin, a.web, {"port": 1234})

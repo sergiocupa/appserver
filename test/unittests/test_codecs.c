@@ -482,6 +482,53 @@ static void switch_of_rate(TestResult* r, MediaCodec codec, int accel)
     T_ASSERT(r, !error[0], "%s ('%s'): %s", name, backend, error);
 }
 
+// ---- rate kept on a hard image ------------------------------------------------
+// Live, what goes over the rate is dropped by the connection and the picture freezes. The same
+// image, new at every frame, at a low rate: the live encoder stays near the target by lowering the
+// quality, and gives every frame; the one for files goes over it (it keeps a floor for the quality).
+
+#define HARD_FRAMES 90
+#define HARD_BPS    600000
+
+static double hard_rate(int live, int* frames)
+{
+    MediaEncoderParams p;
+    MediaPacket pk;
+    static unsigned char y[LARG * HEIGHT], u[LARG * HEIGHT / 4], v[LARG * HEIGHT / 4];
+    long long bytes = 0;
+    memset(&p, 0, sizeof(p));
+    p.Codec = MEDIA_CODEC_H264; p.Width = LARG; p.Height = HEIGHT; p.Fps = 30; p.BitrateBps = HARD_BPS;
+    p.Accel = MEDIA_ACCEL_SOFTWARE; p.GopFrames = 300; p.Threads = 1; p.Live = live;
+    MediaEncoder* enc = media_encoder_open(&p);
+    *frames = 0;
+    if (!enc) return -1;
+    memset(u, 110, sizeof(u)); memset(v, 140, sizeof(v));
+    unsigned int r = 2463534242u;
+    for (int n = 0; n < HARD_FRAMES; n++)
+    {
+        MediaFrame fr;
+        for (int i = 0; i < LARG * HEIGHT; i++) { r ^= r << 13; r ^= r >> 17; r ^= r << 5; y[i] = (unsigned char)(60 + (r % 100)); }
+        memset(&fr, 0, sizeof(fr));
+        fr.Kind = MEDIA_KIND_VIDEO; fr.Width = LARG; fr.Height = HEIGHT; fr.Pts = n;
+        fr.Y = y; fr.StrideY = LARG; fr.U = u; fr.StrideU = LARG / 2; fr.V = v; fr.StrideV = LARG / 2;
+        if (enc->SendFrame(enc, &fr) < 0) break;
+        while (enc->ReceivePacket(enc, &pk) == 1) { (*frames)++; if (n >= 30) bytes += pk.Size; }   // the first second settles
+    }
+    enc->Close(enc);
+    return (double)bytes * 8 * 30 / (HARD_FRAMES - 30);
+}
+
+void test_live_rate_h264(TestResult* r)
+{
+    int n_live, n_file;
+    t_start(r);
+    double live = hard_rate(1, &n_live), file = hard_rate(0, &n_file);
+    if (live < 0 || file < 0) T_SKIP(r, "no software H.264 encoder");
+    T_ASSERT(r, file > 1.5 * HARD_BPS, "the image is too easy: without Live it took %.0f kbit/s for a target of %d", file / 1000, HARD_BPS / 1000);
+    T_ASSERT(r, live < 1.2 * HARD_BPS, "live took %.0f kbit/s for a target of %d (without Live, %.0f)", live / 1000, HARD_BPS / 1000, file / 1000);
+    T_ASSERT(r, n_live == HARD_FRAMES && n_file == HARD_FRAMES, "%d and %d frames came out of %d", n_live, n_file, HARD_FRAMES);
+}
+
 void test_rate_change_h264(TestResult* r)    { switch_of_rate(r, MEDIA_CODEC_H264, MEDIA_ACCEL_SOFTWARE); }
 void test_rate_change_h264_hw(TestResult* r) { switch_of_rate(r, MEDIA_CODEC_H264, MEDIA_ACCEL_HARDWARE); }
 

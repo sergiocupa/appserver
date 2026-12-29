@@ -162,6 +162,7 @@ cmake --build build/linux-x64</code></pre>
 <tr><td><code>Codec, Width, Height, Fps</code></td><td>obrigatórios para vídeo</td></tr>
 <tr><td><code>BitrateBps</code></td><td>estimado pela resolução</td></tr>
 <tr><td><code>GopFrames</code></td><td>2 s de quadros (casa com segmentos HLS/DASH); ao vivo o quadro-chave vem por pedido (PLI)</td></tr>
+<tr><td><code>Live</code></td><td>0 = file: the quality has a floor and the bitrate may go over the target. Live sessions use 1: the bitrate holds and the quality gives way (H.264 on the CPU)</td></tr>
 <tr><td><code>SpeedPreset</code></td><td>0 = o mais rápido; cada codec interpreta</td></tr>
 <tr><td><code>Threads</code></td><td>padrão do codec</td></tr>
 <tr><td><code>Accel</code></td><td><code>MEDIA_ACCEL_AUTO</code></td></tr>

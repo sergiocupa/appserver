@@ -138,6 +138,10 @@ MediaEncoder* h264_encoder_open(const MediaEncoderParams* p)
     // conversao (25 fps de entrada saiam como 22,9). Aqui o conteudo tem que sair
     // inteiro -- o bitrate que ceda.
     param.bEnableFrameSkip = false;
+    // Without explicit limits OpenH264 stops at QP 42, and a detailed 1080p image then comes out at
+    // twice the target. Live, the connection drops what does not fit and the picture freezes: let
+    // the quality go down instead. Files keep the limit (the bitrate gives way, as above).
+    if (p->Live) { param.iMinQp = 12; param.iMaxQp = 51; }
     param.fMaxFrameRate  = (float)(p->Fps > 0 ? p->Fps : 30);
     // IDR periodico (GOP ~2s): sem isso o OpenH264 emite so 1 IDR no inicio -> o corte de
     // segmento HLS/DASH (que so corta em keyframe apos seg_ms) nunca dispara -> 1 segmento

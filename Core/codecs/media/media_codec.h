@@ -90,6 +90,10 @@ typedef struct
     // Video: quadros entre IDRs periodicos. 0 = padrao do codec (2 s, que casa com segmentos
     // HLS/DASH). Ao vivo (WebRTC) o IDR vem por pedido (PLI), e um GOP longo poupa banda.
     int GopFrames;
+
+    // Live video over a connection: 1 = keep the bitrate even on very detailed images, at the cost
+    // of quality. 0 = file: the quality has a floor and the bitrate may go over the target.
+    int Live;
 } MediaEncoderParams;
 
 // ---- Encoder: interface (vtable) que CADA codec implementa -----------------

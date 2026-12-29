@@ -108,13 +108,11 @@ svg{display:block;max-width:100%;margin:14px 0}
 <h2 id="inicio">2. Início rápido</h2>
 <p>O menor servidor, com tudo no padrão:</p>
 <pre><code>#include "appserver_start.h"
-#include "xplatbase.h"
 
-platform_init();
 AppServerInfo* server = appstart_server_create(NULL, NULL);   // http://&lt;máquina&gt;:8080
 /* ... */
 appstart_server_stop(server, 30000);</code></pre>
-<p>Já sobe com login, preparo e stream de arquivo, câmera do servidor, salas e RTC direto, sem escrever nenhuma rota. O programa completo é <code>test/minimal_server/minimal_server.c</code>; ajuste fino e controllers próprios estão em <a href="#montar">Montar um servidor</a>.</p>
+<p>Nenhuma inicialização é necessária antes disso: a base (memória e threads) sobe sozinha. O servidor já vem com login, preparo e stream de arquivo, câmera do servidor, salas e RTC direto, sem escrever nenhuma rota. O programa completo é <code>test/minimal_server/minimal_server.c</code>; ajuste fino e controllers próprios estão em <a href="#montar">Montar um servidor</a>.</p>
 <p>Para ver tudo numa página pronta, use o servidor de exemplo.</p>
 <p>Compile (detalhes em <a href="#testes">Build e testes</a>) e rode o servidor de exemplo:</p>
 <pre><code>Core\codecs\build-codecs.bat Release
@@ -427,7 +425,7 @@ appserver_shutdown();</code></pre>
 <tr><th>#</th><th>Parte</th><th>Status</th><th>Pendência</th><th>Observação</th></tr>
 <tr><td>1</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Teste manual em outra máquina da rede: link da sala e cliente RTC com TLS.</td><td>Todos os testes rodaram em 127.0.0.1 ou na VM do WSL.</td></tr>
 <tr><td>2</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Liberar antes a câmera quando o navegador morre ou a rede cai.</td><td>Medido em 14/12: recarregar a página libera em 0,3 s; matar o navegador leva 27 s, até o consentimento ICE expirar. Proposta (16/12, cerca de 1 h): encerrar a sessão de câmera após uns 10 s sem nada do outro lado, com o tempo configurável, para não derrubar quem tem uma queda curta de rede.</td></tr>
-<tr><td>3</td><td>projeto</td><td><span class="s c">com você</span></td><td>Commit do trabalho desde 18/10.</td><td>Nada foi commitado.</td></tr>
+<tr><td>3</td><td>projeto</td><td><span class="s d">feito</span></td><td>Commit do trabalho desde 18/10.</td><td>24/12: 22 commits por funcionalidade. Enviados na <code>main</code> em 28/12.</td></tr>
 <tr><td>4</td><td>projeto</td><td><span class="s c">adiado</span></td><td>Integração contínua.</td><td>Adiada por você.</td></tr>
 <tr><td>5</td><td>projeto</td><td><span class="s c">decisão sua</span></td><td>Nome da licença.</td><td></td></tr>
 <tr><td>6</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Ao vivo com rede limitada: subida e recuo da taxa.</td><td>Em 22/12, <code>realtime84.py --round bandwidth</code> falhou com 640x360: a taxa ficou em 736 kbit/s antes do limite de 700, e não voltou a subir com clareza depois. O mesmo ocorre com o código anterior à fase 3. Taxa inicial (2/3 do padrão do tamanho aberto) e máxima (1,5 vez) testadas; a subida e o recuo, não. Proposta (16/12, 1 a 2 h): servidor no WSL com <code>tc netem</code> (banda, perda, atraso) e um teste que mede a subida e o recuo; sem mexer no servidor, salvo se aparecer defeito.</td></tr>
@@ -435,7 +433,7 @@ appserver_shutdown();</code></pre>
 <tr><td>8</td><td>HttpServer</td><td><span class="s a">a fazer</span></td><td><code>Transfer-Encoding: chunked</code> e CORS por origem.</td><td>Hoje: 501 e CORS fixo. Estimativa (16/12): CORS por origem cerca de 1 h (lista na configuração, cabeçalho, OPTIONS); chunked 2 a 3 h (parser incremental, corpo em memória e em disco, limites, testes).</td></tr>
 <tr><td>9</td><td>HttpServer</td><td><span class="s c">fora do escopo</span></td><td>TLS no HTTP, autenticação de produção, Apple/Safari.</td><td>Use proxy reverso para TLS.</td></tr>
 <tr><td>10</td><td>appserver</td><td><span class="s a">a fazer</span></td><td>Vários servidores HTTP com bibliotecas de mídia independentes no mesmo processo.</td><td>A raiz das sessões e alguns padrões ainda são do processo. Estimativa (16/12): dias. O estado é global em mídia, tempo real, salas, RTC direto, usuários, guarda de disco e na sessão padrão do fragmenter; pede um plano próprio antes.</td></tr>
-<tr><td>11</td><td>projeto</td><td><span class="s a">a fazer</span></td><td>Incluir no commit a versão nova do submódulo <code>Libs/xplatbase</code> (<code>407c820</code> ou mais nova) e tirar as duas entradas órfãs de <code>streammanager/submodules</code>.</td><td>O índice aponta para <code>fd4db2a</code>: um clone novo não liga (faltam <code>atomic_get_relaxed_inline</code> e <code>atomic_set_relaxed_inline</code>). As entradas órfãs fazem <code>git submodule status</code> falhar. Minutos: <code>git add Libs/xplatbase</code> e <code>git rm --cached</code> nas duas entradas, junto com o commit (mexe no índice: só com você).</td></tr>
+<tr><td>11</td><td>projeto</td><td><span class="s d">feito</span></td><td>Incluir no commit a versão nova do submódulo <code>Libs/xplatbase</code> e tirar as entradas órfãs de <code>streammanager/submodules</code>.</td><td>24/12, junto com os commits.</td></tr>
 <tr><td>12</td><td>HttpServer</td><td><span class="s d">feito</span></td><td>Apagar, ao iniciar, os temporários de upload deixados por uma queda.</td><td>15/12: só os de processos que já não existem. Testes <code>Disk.OrphanTemporariesRemoved</code> e t15.</td></tr>
 <tr><td>13</td><td>appserver</td><td><span class="s d">feito</span></td><td>Controle de espaço em disco.</td><td>15/12: <code>MinFreeMB</code>, <code>LibraryMaxMB</code>, <code>/api/media/disk</code> e o disco no <code>/api/health</code>. Disco cheio de verdade não foi testado: o teste usa o gancho <code>disk-full</code>.</td></tr>
 <tr><td>14</td><td>processo de mídia</td><td><span class="s a">a fazer</span></td><td>Provocar as falhas com câmera real e em sessões de horas.</td><td>Até 23/12 só com a câmera simulada e em rodadas curtas. Aparelho ARM64: ver a pendência 1 do <a href="mediagateway.html#pendencias">mediagateway.html</a>.</td></tr>
@@ -451,6 +449,7 @@ appserver_shutdown();</code></pre>
 <tr><td>24</td><td>processo de mídia</td><td><span class="s d">feito</span></td><td>O servidor caía (0xC0000005) se fosse encerrado durante uma listagem de câmeras.</td><td>Corrigido em 23/12: <code>media_link_destroy</code> só libera as tarefas depois de parar o supervisor e os trabalhos, que ainda entregavam mensagens a elas. Antes, 11 quedas em 11 tentativas no Windows; depois, nenhuma em 26. Teste novo: <code>MediaLink.CloseWhileListing</code>, no Windows e no Linux.</td></tr>
 <tr><td>25</td><td>gravação</td><td><span class="s d">feito</span></td><td>A gravação da câmera do navegador parava quando o Chrome mudava a resolução.</td><td>Corrigido em 24/12. A gravação continua em outro arquivo, sem perder quadro, e a página de demonstração pede ao Chrome que mantenha a resolução. Teste novo: <code>Recording.ResolutionChangesOneFile</code>; o t16 (gravação) agora troca a resolução de propósito, antes e depois das quedas.</td></tr>
 <tr><td>26</td><td>projeto</td><td><span class="s a">a fazer</span></td><td>O teste <code>Architecture.MediaLayers</code> falha.</td><td><code>appmedia.c</code> e <code>disk_guard.c</code> incluem <code>gw_path.h</code> direto. Decidir: aceitar esse cabeçalho, que só trata de caminhos de arquivo, ou levá-lo para fora do MediaGateway.</td></tr>
+<tr><td>27</td><td>xplatbase</td><td><span class="s d">feito</span></td><td>No Release do Windows, o xplatbase não se inicializava sozinho, e todo programa precisava chamar <code>platform_init()</code>.</td><td>Corrigido em 28/12 na origem: o linker descartava o ponteiro de inicialização, que nada referenciava. Agora ele é mantido, e a própria DLL se inicializa ao carregar. O <code>appstart_server_create</code> e o <code>appstart_attach</code> também garantem isso antes de criar a primeira thread. Chamar <code>platform_init()</code> continua permitido e não faz nada na segunda vez.</td></tr>
 </table>
 <div class="lib">
 <h2 id="http">Anexo: HttpServer (biblioteca)</h2>
@@ -560,7 +559,6 @@ static Element* rota_ping(Message* m)
 
 int main(void)
 {
-    platform_init();
     FunctionBindList* bind = bind_list_create();
     app_add_receiver(bind, "ping", rota_ping, true);     // GET /api/ping
 

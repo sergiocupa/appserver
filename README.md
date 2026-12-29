@@ -25,7 +25,6 @@ broadcast rooms.
 The whole server, with every default (port 8080):
 
 ```c
-platform_init();
 AppServerInfo* server = appstart_server_create(NULL, NULL);
 /* ... http://127.0.0.1:8080 ... */
 appstart_server_stop(server, 30000);
@@ -35,7 +34,6 @@ With your settings and your own route:
 
 ```c
 #include "appserver_start.h"
-#include "xplatbase.h"
 #include <stdio.h>
 
 static Element* hello(Message* message)
@@ -46,8 +44,6 @@ static Element* hello(Message* message)
 
 int main(void)
 {
-    platform_init();
-
     AppStartConfig cfg = appstart_config_default();
     cfg.Server.Port = 9000;
     cfg.Server.EnableHealthMonitor = true;          // GET /api/health, from this machine only
@@ -382,7 +378,6 @@ Libraries by the same author, included as Git submodules in `Libs`:
 |---|---|
 | [xplatbase](https://github.com/sergiocupa/xplatbase) | The base of everything: memory, threads, task pool and the differences between Windows and Linux |
 | [yason](https://github.com/sergiocupa/yason) | Reads and writes JSON: requests, answers and configuration |
-| [utility](https://github.com/sergiocupa/utility) | General helpers. Kept as a submodule, but not linked by the current build |
 
 ```mermaid
 flowchart TD

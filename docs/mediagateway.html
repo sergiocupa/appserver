@@ -93,7 +93,7 @@ svg{display:block;max-width:100%;margin:14px 0}
 <text x="280" y="306" fill="#d29922" text-anchor="middle" font-weight="600">codecs (módulos: .dll no Windows, libcodec_*.so no Linux)</text>
 <text x="280" y="324" fill="#8b949e" text-anchor="middle">H.264 · H.265 · VP9 · AV1 · VP8 (decode) · Opus · AAC · libyuv · hardware MF/DXVA</text>
 <rect x="570" y="284" width="330" height="54" rx="8" fill="#161b22" stroke="#8b949e"/>
-<text x="735" y="306" fill="#e6edf3" text-anchor="middle" font-weight="600">Libs: xplatbase · yason · utility</text>
+<text x="735" y="306" fill="#e6edf3" text-anchor="middle" font-weight="600">Libs: xplatbase · yason</text>
 <text x="735" y="324" fill="#8b949e" text-anchor="middle">memória, threads, timers, JSON</text>
 <line x1="280" y1="72" x2="280" y2="102" stroke="#8b949e" marker-end="url(#ar)"/>
 <line x1="735" y1="72" x2="735" y2="102" stroke="#8b949e" marker-end="url(#ar)"/>
@@ -107,7 +107,7 @@ svg{display:block;max-width:100%;margin:14px 0}
 <tr><td>codecs</td><td><code>Core/codecs</code></td><td>Encoders e decoders de vídeo e áudio, seleção de backend (hardware, SIMD, threads), conversão e escala de imagem.</td></tr>
 <tr><td>MediaGateway</td><td><code>Core/MediaGateway</code></td><td>Fontes, decode/escala/encode, tempo e áudio, empacotamento HLS/DASH/MP4/ao vivo, sessões de preparo com cancelamento e publicação.</td></tr>
 <tr><td>WebRtc</td><td><code>Core/WebRtc</code></td><td>WebRTC completo do lado do servidor (ICE, DTLS, SRTP, SCTP, RTP/RTCP, controle de banda) e o RTC direto, um protocolo próprio mais simples para aplicações nativas.</td></tr>
-<tr><td>Bibliotecas de base</td><td><code>Libs/</code></td><td>xplatbase (memória em pool, threads, atômicos, timers, varredura de vazamento), yason (JSON), utility.</td></tr>
+<tr><td>Bibliotecas de base</td><td><code>Libs/</code></td><td>xplatbase (memória em pool, threads, atômicos, timers, varredura de vazamento), yason (JSON).</td></tr>
 </table>
 <p><b>Onde roda.</b> No appserver, o MediaGateway e os codecs de vídeo trabalham num processo próprio, o <code>appserver-media</code>, e o WebRtc fica no servidor, para a conexão sobreviver a uma falha de codec. As bibliotecas não sabem disso: quem as usa direto as chama no próprio processo, como nos <a href="#exemplos">exemplos</a>. Ver <a href="appserver.html#app-processos">Processo de mídia</a>.</p>
 
@@ -340,7 +340,6 @@ static void on_event(void* user, const FragRun* run, const GwEvent* ev)
 
 int main(void)
 {
-    platform_init();                          // xplatbase: memória e threads
     frag_session_init("biblioteca");          // raiz das sessões (criada se faltar)
     char id[64];
     frag_session_create("meu video", id, sizeof id);

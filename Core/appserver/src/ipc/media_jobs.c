@@ -15,6 +15,7 @@ struct MediaJobs
     xmutex_t      lock;
     MediaJob*     first;
     int           mute;             /* test hook: openings go without an answer */
+    int           balance;
 };
 
 MediaJobs* media_jobs_create(MediaJobsSend send, void* user)
@@ -29,8 +30,11 @@ MediaJobs* media_jobs_create(MediaJobsSend send, void* user)
 
 static void job_free(MediaJob* k)
 {
+    char name[sizeof k->name];
+    memcpy(name, k->name, sizeof name);
     thread_join(&k->thr);
     k->release(k);
+    if (name[0]) app_log_session_end("media", name, NULL);      /* after the release: what is left, stayed */
 }
 
 /* Takes out the streams whose thread ended. */
@@ -48,6 +52,19 @@ static void reap(MediaJobs* j)
     }
     thread_mutex_unlock_inline(&j->lock);
     while (over) { MediaJob* k = over; over = k->next; job_free(k); }
+}
+
+void media_jobs_balance(MediaJobs* j) { if (j) j->balance = 1; }
+
+/* The name the lines of the stream already have (s=); the task has no session here, only its number. */
+static void job_name(char* out, size_t cap, int type, uint32_t stream, const uint8_t* data)
+{
+    char tag[24] = "";
+    if (type == LINK_SOURCE_OPEN) snprintf(tag, sizeof tag, "%.*s", (int)sizeof tag - 1, ((const MediaSourceParams*)data)->Tag);
+    if (type == LINK_SINK_OPEN) snprintf(tag, sizeof tag, "%.*s", (int)sizeof tag - 1, ((const MediaSinkParams*)data)->Tag);
+    if (type == LINK_SOURCE_OPEN && tag[0]) snprintf(out, cap, "%s", tag);
+    else if (type == LINK_SINK_OPEN && tag[0]) snprintf(out, cap, "%s-rec", tag);
+    else snprintf(out, cap, "%s-%u", type == LINK_PREPARE ? "prepare" : type == LINK_LIVE ? "live" : "stream", stream & 0x7FFFFFFFu);      /* the high bit: tasks */
 }
 
 static void open_failed(MediaJobs* j, uint32_t stream, const char* why)
@@ -87,6 +104,13 @@ int media_jobs_handle(MediaJobs* j, int type, uint32_t stream, const uint8_t* da
     {
         reap(j);
         if (j->mute && !task) return 1;
+        char name[48] = "";
+        if (j->balance && (!task || type == LINK_PREPARE || type == LINK_LIVE) &&
+            (type != LINK_SOURCE_OPEN || n == sizeof(MediaSourceParams)) && (type != LINK_SINK_OPEN || n == sizeof(MediaSinkParams)))
+        {
+            job_name(name, sizeof name, type, stream, data);
+            app_log_session_begin("media", name);
+        }
         MediaJob* k = task ? media_task_job_start(stream, type, data, n, j->send, j->user) : NULL;
         if (type == LINK_SOURCE_OPEN && n == sizeof(MediaSourceParams))
         {
@@ -100,6 +124,7 @@ int media_jobs_handle(MediaJobs* j, int type, uint32_t stream, const uint8_t* da
             memcpy(&p, data, sizeof p);
             k = media_sink_job_start(stream, &p, j->send, j->user);
         }
+        if (!k && name[0]) app_log_session_end("media", name, NULL);
         if (!k && task)
         {
             MediaTaskEnd e;
@@ -109,6 +134,7 @@ int media_jobs_handle(MediaJobs* j, int type, uint32_t stream, const uint8_t* da
             return 1;
         }
         if (!k) { open_failed(j, stream, "no memory or no thread for the stream"); return 1; }
+        memcpy(k->name, name, sizeof name);
         thread_mutex_lock_inline(&j->lock);
         k->next = j->first;
         j->first = k;

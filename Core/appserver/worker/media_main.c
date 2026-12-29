@@ -18,6 +18,8 @@
 #include "../src/ipc/media_dump.h"
 #include "../../../test/simulated_camera/test_camera.h"
 #include "appserver_log.h"
+#include "appserver_memory.h"
+#include "mem_leak_watch.h"
 #include "codec_plugin.h"
 #include "xplatbase.h"
 #include "atomics.h"
@@ -58,6 +60,7 @@ static void fault(const char* name)
     app_log(APPLOG_WARN, "test", NULL, name, "failure provoked (test hook)");
     if (!strcmp(name, "stall") || !strcmp(name, "stall-all")) { media_jobs_stall(g_jobs, name[5] != 0); return; }
     if (!strcmp(name, "nest")) { atomic_set_inline(&g_nest, 1); return; }
+    if (!strcmp(name, "leak")) { for (int i = 0; i < 80000; i++) { volatile char* p = (char*)memop_alloc_raw(256); if (p) p[0] = 1; } return; }
     if (!strcmp(name, "hang")) for (;;) xsleep_ms(1000);       /* this thread answers the pings: no more answers */
     /* the line above has to arrive; the writing is another thread's */
     ipc_flush(g_ch, 500);
@@ -72,12 +75,14 @@ static void on_message(void* user, int type, uint32_t session, const uint8_t* da
     {
     case MEDIA_MSG_PING:
     {
-        MediaPong p = { 0, 0, 0 };
+        MediaPong p;
+        memset(&p, 0, sizeof p);
         if (size == sizeof p.Number) memcpy(&p.Number, data, sizeof p.Number);
         MemPoolStats st;
         memop_get_stats(&st);
         p.LiveBlocks = (int64_t)(st.alloc_count - st.free_count);
         p.ReservedBytes = st.os_reserved_bytes;
+        p.Instances = app_memory_instances(NULL, 0);
         ipc_send(g_ch, MEDIA_MSG_PONG, 0, &p, sizeof p);
         break;
     }
@@ -97,6 +102,19 @@ static int jobs_send(void* user, int type, uint32_t stream, const void* head, ui
 {
     (void)user;
     return ipc_send_parts(g_ch, type, stream, head, head_n, data, n, pending_max);
+}
+
+/* The scans of this process go to a file of their own: the server's is in the same folder. */
+static void own_leak_log(void)
+{
+#ifdef _WIN32
+    char path[1024];
+    DWORD n = GetModuleFileNameA(NULL, path, (DWORD)sizeof path - 40);
+    char* slash = n && n < sizeof path - 40 ? strrchr(path, '\\') : NULL;
+    if (!slash) return;
+    strcpy(slash + 1, "mem_leak_watch-media.log");
+    mem_leak_watch_set_log_path(path);
+#endif
 }
 
 static void on_closed(void* user) { (void)user; atomic_set_inline(&g_stop, 1); }
@@ -151,29 +169,38 @@ int main(int argc, char** argv)
     signal(SIGSEGV, SIG_DFL);
     signal(SIGABRT, SIG_DFL);
     media_dump_install(incidents);
+    own_leak_log();
 
     /* a ping that arrives before g_ch is set goes without an answer; the next one gets it */
     g_ch = ipc_open(h, on_message, on_closed, NULL);
     if (!g_ch) return 3;
     app_log_set_sink(log_sink, NULL);
-    MediaHello hello = { MEDIA_IPC_VERSION, my_pid() };
+    MediaHello hello;
+    memset(&hello, 0, sizeof hello);
+    hello.Version = MEDIA_IPC_VERSION;
+    hello.Pid = my_pid();
+    app_memory_instances(hello.Pool, sizeof hello.Pool);
     ipc_send(g_ch, MEDIA_MSG_HELLO, 0, &hello, sizeof hello);
 
     test_camera_install(getenv("APPSERVERTESTER_CAMERA"));      /* simulated camera of the tests; nothing without the variable */
     g_jobs = media_jobs_create(jobs_send, NULL);    /* before READY: no work arrives until then */
     if (!g_jobs) return 4;
+    media_jobs_balance(g_jobs);
     ipc_send(g_ch, MEDIA_MSG_READY, 0, NULL, 0);
     app_log(APPLOG_INFO, "media", NULL, NULL, "ready");
+    app_log_memory_watch();
 
     MediaSupervisor* nested = NULL;
-    while (!atomic_get_inline(&g_stop))
+    for (int i = 0; !atomic_get_inline(&g_stop); i++)
     {
         xsleep_ms(50);
+        if (i % 10 == 0) media_jobs_count(g_jobs);      /* frees the ones that ended, and tells their balance */
         if (atomic_get_inline(&g_nest) && !nested) nested = nest();
     }
     media_supervisor_destroy(nested);
     media_jobs_destroy(g_jobs);                     /* publishes the recordings */
     app_log(APPLOG_INFO, "media", NULL, NULL, "leaving");
+    app_memory_stop();
     ipc_flush(g_ch, 500);
     app_log_set_sink(NULL, NULL);
     ipc_close(g_ch);

@@ -91,6 +91,7 @@ static int health_part(void* user, char* out, size_t cap)
         yb_int(root, "rssBytes", (long long)f.RssBytes);
         yb_int(root, "poolLiveBlocks", f.LiveBlocks);
         yb_int(root, "poolReservedBytes", (long long)f.ReservedBytes);
+        if (f.Pool[0]) { yb_str(root, "poolInstance", f.Pool); yb_int(root, "poolInstances", f.Instances); }
         yb_int(root, "starts", f.Generation);
         yb_int(root, "failures", f.Failures);
         yb_int(root, "hangs", f.Hangs);

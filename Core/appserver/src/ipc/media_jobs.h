@@ -31,6 +31,9 @@ MediaJobs* media_jobs_create(MediaJobsSend send, void* user);
 /* A message of the server. 1 = known type. */
 int  media_jobs_handle(MediaJobs* j, int type, uint32_t stream, const uint8_t* data, uint32_t n);
 int  media_jobs_count(MediaJobs* j);
+/* Each source, recording, preparation and live stream gets the memory balance of a session in the log
+ * (app_log_session_begin). For the media process: in a single process the server's sessions already have it. */
+void media_jobs_balance(MediaJobs* j);
 /* Test hook: the newest source stops for good, as if stuck in a driver. openings: and the ones that
  * are to be opened from here on do not answer. */
 void media_jobs_stall(MediaJobs* j, int openings);

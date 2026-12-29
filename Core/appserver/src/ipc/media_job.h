@@ -21,6 +21,7 @@ struct MediaJob
     MediaJobsSend send;
     void*         user;
     Thread*       thr;
+    char          name[48];             /* its balance in the log (media_jobs_balance); "" = none */
     int           source;               /* 1 = source, 0 = sink */
     xatomic_int   stall;                /* test hook: the thread stops where it is, for good */
     xatomic_int   done;                 /* the thread is about to end: nothing else will be sent */

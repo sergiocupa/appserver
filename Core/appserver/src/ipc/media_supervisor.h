@@ -22,7 +22,7 @@
 extern "C" {
 #endif
 
-#define MEDIA_IPC_VERSION 9              /* both sides come from the same build; checked in HELLO */
+#define MEDIA_IPC_VERSION 10             /* both sides come from the same build; checked in HELLO */
 
 /* Messages of the supervisor itself. The media link uses numbers from MEDIA_MSG_LINK on. */
 typedef enum MediaMsg
@@ -38,8 +38,8 @@ typedef enum MediaMsg
     MEDIA_MSG_LINK = 100
 } MediaMsg;
 
-typedef struct MediaHello { uint32_t Version, Pid; } MediaHello;
-typedef struct MediaPong  { uint64_t Number; int64_t LiveBlocks; uint64_t ReservedBytes; } MediaPong;
+typedef struct MediaHello { uint32_t Version, Pid; char Pool[160]; /* address of its xplatbase instance (appserver_memory.h) */ } MediaHello;
+typedef struct MediaPong  { uint64_t Number; int64_t LiveBlocks; uint64_t ReservedBytes; int32_t Instances, Spare; } MediaPong;
 
 typedef enum MediaProcState
 {
@@ -82,6 +82,8 @@ typedef struct MediaSupervisorInfo
     char      LastCause[160];     /* "" = never fell */
     int64_t   LiveBlocks;         /* xplatbase pool of the process, from the last answer */
     uint64_t  ReservedBytes;
+    char      Pool[160];          /* its xplatbase instance ("" = not known yet), and how many it has: 1 is right */
+    int       Instances;
     uint64_t  RssBytes;           /* memory of the process, from the system */
     double    UpSeconds;          /* since it got ready; 0 = it is not */
 } MediaSupervisorInfo;

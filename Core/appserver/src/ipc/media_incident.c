@@ -45,6 +45,8 @@ typedef struct Incident
     long     pid;
     int      start, failure, wait_ms, dump, text;
     double   up_s;
+    char     pool[160];
+    int      instances;
     uint64_t began;
     int      alone;             /* one session: the process went on */
     int      n, more;           /* affected; and how many did not fit */
@@ -213,6 +215,8 @@ static StringX* render(const Incident* x)
     yb_int(r, "pid", x->pid);
     yb_int(r, "start", x->start);
     yb_num(r, "upSeconds", x->up_s, 1);
+    str(r, "poolInstance", x->pool);
+    if (x->pool[0]) yb_int(r, "poolInstances", x->instances);
     if (!x->alone)
     {
         yb_int(r, "failure", x->failure);
@@ -330,6 +334,8 @@ void media_incident_begin(MediaIncidents* m, const MediaIncidentCause* c, char i
     x->alone = !strcmp(c->Kind, "session");
     x->s.RestartMs = x->alone ? 0 : -1;
     x->pid = c->Pid; x->start = c->Start; x->failure = c->Failure; x->wait_ms = c->WaitMs; x->up_s = c->UpSeconds;
+    snprintf(x->pool, sizeof x->pool, "%s", c->Pool ? c->Pool : "");
+    x->instances = c->Instances;
     x->began = wrtc_now_us();
     if (m->dir[0])
     {

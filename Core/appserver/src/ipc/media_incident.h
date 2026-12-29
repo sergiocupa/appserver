@@ -43,6 +43,8 @@ typedef struct MediaIncidentCause
     long        Pid;
     int         Start, Failure, WaitMs;     /* which start of the process; how many failures so far; wait before the next */
     double      UpSeconds;
+    const char* Pool;               /* its xplatbase instance (NULL = not known), and how many it had */
+    int         Instances;
 } MediaIncidentCause;
 
 typedef struct MediaIncidentSummary

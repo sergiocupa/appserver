@@ -50,7 +50,7 @@ typedef struct Proc
     long   pid;
 } Proc;
 
-#define FAULTS_ALL 7                    /* test hooks: see FAULTS */
+#define FAULTS_ALL 8                    /* test hooks: see FAULTS */
 
 struct MediaSupervisor
 {
@@ -301,7 +301,9 @@ static void on_log(MediaSupervisor* s, const uint8_t* d, uint32_t n)
     long pid = s->info.Pid;
     thread_mutex_unlock_inline(&s->lock);
     media_incidents_line(s->cfg.Incidents, d[0], part[0], part[1], part[3]);
-    app_log((AppLogLevel)d[0], part[0], part[1][0] ? part[1] : NULL, part[2][0] ? part[2] : NULL, "[media pid=%ld] %s", pid, part[3]);
+    char text[1100];
+    snprintf(text, sizeof text, "[media pid=%ld] %s", pid, part[3]);
+    app_log_relay((AppLogLevel)d[0], part[0], part[1][0] ? part[1] : NULL, part[2][0] ? part[2] : NULL, text);
 }
 
 static void on_message(void* user, int type, uint32_t session, const uint8_t* d, uint32_t n)
@@ -311,12 +313,16 @@ static void on_message(void* user, int type, uint32_t session, const uint8_t* d,
     {
     case MEDIA_MSG_HELLO:
     {
-        MediaHello h = { 0, 0 };
+        MediaHello h;
+        memset(&h, 0, sizeof h);
         if (n == sizeof h) memcpy(&h, d, sizeof h);
         thread_mutex_lock_inline(&s->lock);
         s->hello = 1;
         s->last_pong = now_ms();
         s->bad_version = h.Version != MEDIA_IPC_VERSION;
+        h.Pool[sizeof h.Pool - 1] = '\0';
+        memcpy(s->info.Pool, h.Pool, sizeof h.Pool);
+        s->info.Instances = h.Pool[0] != '\0';
         thread_mutex_unlock_inline(&s->lock);
         break;
     }
@@ -334,6 +340,7 @@ static void on_message(void* user, int type, uint32_t session, const uint8_t* d,
         s->last_pong = now_ms();
         s->info.LiveBlocks = p.LiveBlocks;
         s->info.ReservedBytes = p.ReservedBytes;
+        s->info.Instances = p.Instances;
         thread_mutex_unlock_inline(&s->lock);
         break;
     }
@@ -373,8 +380,8 @@ static IpcChannel* take_channel(MediaSupervisor* s)
 
 /* The test hooks of POST /api/health/fault/<name>/<s>. The first FAULTS_ONCE happen once; the others
  * last, and the process is told when they begin and when they are over. */
-#define FAULTS_ONCE 4
-static const char* const FAULTS[FAULTS_ALL] = { "media-crash", "media-hang", "media-exit", "media-stall", "camera-stall", "encoder-fail", "devices-hang" };
+#define FAULTS_ONCE 5
+static const char* const FAULTS[FAULTS_ALL] = { "media-crash", "media-hang", "media-exit", "media-stall", "media-leak", "camera-stall", "encoder-fail", "devices-hang" };
 static void forward_faults(MediaSupervisor* s)
 {
     if (!s->cfg.TestHooks || !app_test_hooks()) return;
@@ -523,13 +530,15 @@ static xthread_result_t WINAPI supervisor_loop(void* arg)
         s->info.Hangs += hang;
         s->info.BackoffMs = wait;
         snprintf(s->info.LastCause, sizeof s->info.LastCause, "%s", cause);
-        int failures = s->info.Failures, generation = s->info.Generation;
+        int failures = s->info.Failures, generation = s->info.Generation, instances = s->info.Instances;
+        char pool[sizeof s->info.Pool];
+        memcpy(pool, s->info.Pool, sizeof pool);
         thread_mutex_unlock_inline(&s->lock);
         /* one that does not even start would fill the folder with the same incident and push out the others */
         char id[32] = "";
         if (was_up || !never)
         {
-            MediaIncidentCause c = { hang ? "hang" : !strncmp(cause, "crashed", 7) ? "crash" : "exit", cause, pid, generation, failures, wait, (double)lived / 1000.0 };
+            MediaIncidentCause c = { hang ? "hang" : !strncmp(cause, "crashed", 7) ? "crash" : "exit", cause, pid, generation, failures, wait, (double)lived / 1000.0, pool, instances };
             media_incident_begin(s->cfg.Incidents, &c, id);
         }
         never = !was_up;

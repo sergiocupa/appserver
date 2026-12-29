@@ -412,7 +412,7 @@ static void on_tick(void* user)
         media_supervisor_info(l->proc, &f);
         media_supervisor_dump(l->proc);
         snprintf(text, sizeof text, "session %s gave no sign of life for %.1f s", stuck->sp.Tag, quiet_s);
-        MediaIncidentCause c = { "session", text, f.Pid, f.Generation, f.Failures, 0, f.UpSeconds };
+        MediaIncidentCause c = { "session", text, f.Pid, f.Generation, f.Failures, 0, f.UpSeconds, f.Pool, f.Instances };
         media_incident_begin(l->incidents, &c, incident);
         affected(l, stuck);
         if (incident[0]) app_log(APPLOG_ERROR, "media", stuck->sp.Tag, NULL, "incident %s: %s\n", incident, text);

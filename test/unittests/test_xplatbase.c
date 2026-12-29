@@ -7,6 +7,9 @@
 #include "tests.h"
 #include "xplatbase.h"
 #include "memory_pool.h"
+#include "appserver_log.h"
+#include "appserver_memory.h"
+#include <stdio.h>
 #include "thread_pool.h"
 #include "atomics.h"
 #include <string.h>
@@ -189,3 +192,71 @@ void test_checks_the_mem_leak_watch_report(TestResult* r)
     }
 }
 
+// ---- what the log says about memory by itself (appserver_memory.h) ------------------------------
+
+void test_growth_warns_only_when_the_floor_stays_up(TestResult* r)
+{
+    AppGrowth g;
+    AppMemoryUse d = { 0, 0 };
+    const int64_t MB = 1 << 20;
+    int i;
+    t_start(r);
+
+#define WIN(b, y, open) app_growth_window(&g, (AppMemoryUse){ (b), (y) }, (open), &d)
+    memset(&g, 0, sizeof g);
+    T_ASSERT(r, !WIN(1000, 10 * MB, 0), "the first window is the reference");
+    T_ASSERT(r, !WIN(90000, 10 * MB, 0) && !WIN(1200, 10 * MB, 0) && !WIN(90000, 10 * MB, 0), "a peak of one window is work, not growth");
+    T_ASSERT(r, WIN(90000, 10 * MB, 0) && d.Blocks == 89000, "two in a row have to warn: grew %lld", (long long)d.Blocks);
+    T_ASSERT(r, !WIN(90000, 10 * MB, 0) && !WIN(90000, 10 * MB, 0), "warned already: the reference moved up");
+
+    /* slow: 5,000 blocks a window, never back */
+    memset(&g, 0, sizeof g);
+    for (i = 0; i < 30 && !WIN(1000 + 5000ll * i, 10 * MB, 0); i++) {}
+    T_ASSERT(r, i >= 10 && i <= 13, "a slow growth warned at window %d", i);
+
+    /* large blocks: few of them, but bytes */
+    memset(&g, 0, sizeof g);
+    WIN(1000, 10 * MB, 0);
+    T_ASSERT(r, !WIN(1010, 300 * MB, 0) && WIN(1010, 300 * MB, 0) && d.Bytes == 290 * MB, "290 MB in 10 blocks: %lld", (long long)d.Bytes);
+
+    /* open sessions keep memory: the limit goes up with them, and comes back when they end */
+    memset(&g, 0, sizeof g);
+    WIN(1000, 10 * MB, 0);
+    T_ASSERT(r, !WIN(90000, 400 * MB, 2) && !WIN(90000, 400 * MB, 2), "within what two sessions may use");
+    T_ASSERT(r, !WIN(90000, 400 * MB, 0) && WIN(90000, 400 * MB, 0), "the sessions ended and the memory stayed");
+#undef WIN
+}
+
+static char g_line[1400];
+static void line_sink(void* user, AppLogLevel level, const char* module, const char* session, const char* resource, const char* text)
+{
+    (void)user; (void)resource;
+    snprintf(g_line, sizeof g_line, "%d [%s] s=%s %s", (int)level, module, session ? session : "", text);
+}
+
+/* The lines of the media process: its own memory goes with them, and the end of a session has a balance. */
+void test_lines_of_a_sink_carry_the_memory(TestResult* r)
+{
+    void* p[64];
+    int i, open;
+    t_start(r);
+
+    app_log_set_sink(line_sink, NULL);
+    open = app_log_sessions();
+    app_log_session_begin("media", "sink-test");
+    int opened = app_log_sessions() - open;
+    for (i = 0; i < 64; i++) p[i] = memop_alloc_raw(512);
+    app_log(APPLOG_WARN, "media", "sink-test", NULL, "something\n");
+    char warned[sizeof g_line]; memcpy(warned, g_line, sizeof warned);
+    app_log(APPLOG_INFO, "media", "sink-test", NULL, "fine");
+    char fine[sizeof g_line]; memcpy(fine, g_line, sizeof fine);
+    app_log_session_end("media", "sink-test", NULL);
+    char ended[sizeof g_line]; memcpy(ended, g_line, sizeof ended);
+    for (i = 0; i < 64; i++) memop_free_raw(p[i]);
+    app_log_set_sink(NULL, NULL);
+
+    T_ASSERT(r, opened == 1 && app_log_sessions() == open, "sessions open: %d more, %d at the end", opened, app_log_sessions() - open);
+    T_ASSERT(r, strstr(warned, "something | mem live=") && strstr(warned, "since session start +"), "warning: %s", warned);
+    T_ASSERT(r, !strstr(fine, "mem live="), "an INFO line needs no numbers: %s", fine);
+    T_ASSERT(r, strstr(ended, "session closed after") && strstr(ended, "memory +") && !strstr(ended, "above the limit"), "end: %s", ended);
+}

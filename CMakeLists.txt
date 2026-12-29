@@ -161,6 +161,7 @@ add_library(httpserver STATIC
   Core/HttpServer/src/utils/callback_binder.c
   Core/HttpServer/src/utils/health_monitor.c
   Core/HttpServer/src/utils/app_log.c
+  Core/HttpServer/src/utils/app_memory.c
   Core/HttpServer/src/utils/app_disk.c
   Core/HttpServer/src/utils/mem_leak_verifier.c
   Core/HttpServer/src/utils/message_assembler.c
@@ -864,6 +865,9 @@ foreach(case_name
     "InstanceAcrossModules.SharedModuleSameThreads"
     "InstanceAcrossModules.ModuleUsesTheSameTaskPool"
     "InstanceAcrossModules.DuplicateIsReported"
+    "InstanceAcrossModules.HostSeesTheSecondInstance"
+    "MemoryLog.GrowthWarnsOnlyWhenTheFloorStaysUp"
+    "MemoryLog.LinesOfASinkCarryTheMemory"
     "InstanceAcrossModules.LoadUnloadCycle")
   add_test(NAME ${case_name} COMMAND unittests ${case_name})
   set_tests_properties(${case_name} PROPERTIES SKIP_RETURN_CODE 77)   # pulado aparece como Skipped, nao Passed

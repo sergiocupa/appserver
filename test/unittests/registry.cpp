@@ -268,6 +268,13 @@ public:
     CASE(PlaylistAfterRestart, test_live_playlist_after_restart)
 };
 
+TEST_CLASS(MemoryLog)
+{
+public:
+    CASE(GrowthWarnsOnlyWhenTheFloorStaysUp, test_growth_warns_only_when_the_floor_stays_up)
+    CASE(LinesOfASinkCarryTheMemory,         test_lines_of_a_sink_carry_the_memory)
+};
+
 TEST_CLASS(InstanceAcrossModules)
 {
 public:
@@ -275,6 +282,7 @@ public:
     CASE(SharedModuleSameThreads,    test_shared_module_same_threads)
     CASE(ModuleUsesTheSameTaskPool,         test_module_uses_the_same_task_pool)
     CASE(DuplicateIsReported,                test_duplicate_is_reported)
+    CASE(HostSeesTheSecondInstance,          test_host_sees_the_second_instance)
     CASE(LoadUnloadCycle,              test_load_unload_cycle)
 };
 

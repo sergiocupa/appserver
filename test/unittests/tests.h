@@ -165,6 +165,9 @@ void test_decodes_what_the_encoder_produced(TestResult* r);
 void test_shared_module_uses_the_same_pool(TestResult* r);
 void test_shared_module_same_threads(TestResult* r);
 void test_duplicate_is_reported(TestResult* r);
+void test_host_sees_the_second_instance(TestResult* r);
+void test_growth_warns_only_when_the_floor_stays_up(TestResult* r);
+void test_lines_of_a_sink_carry_the_memory(TestResult* r);
 
 void test_load_unload_cycle(TestResult* r);
 

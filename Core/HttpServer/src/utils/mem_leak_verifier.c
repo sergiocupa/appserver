@@ -329,16 +329,14 @@ boolean mem_leak_verify_report_text(const char* tsv_text, MemLeakReport* out_rep
 }
 
 #ifdef _WIN32
-static boolean resolve_log_path(char* out, int out_size)
+static long log_size(void)
 {
-    DWORD n = GetModuleFileNameA(NULL, out, (DWORD)out_size);
-    if (n == 0 || n >= (DWORD)out_size) return false;
-    char* slash = strrchr(out, '\\');
-    if (!slash) return false;
-    slash[1] = '\0';
-    if ((int)strlen(out) + 20 >= out_size) return false;
-    snprintf(out + strlen(out), (size_t)out_size - strlen(out), "%s", "mem_leak_watch.log");
-    return true;
+    FILE* f = _fsopen(mem_leak_watch_log_path(), "rb", _SH_DENYNO);
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fclose(f);
+    return n > 0 ? n : 0;
 }
 #endif
 
@@ -347,17 +345,10 @@ boolean mem_leak_verify_scan_now(MemLeakReport* out_report, MemLeakItem* out_ite
     if (!out_report) return false;
 
 #ifdef _WIN32
+    long before = log_size();       /* the file keeps the older scans: they are not the result of this one */
     mem_leak_watch_scan_now();
 
-    char path[MAX_PATH * 2];
-    if (!resolve_log_path(path, sizeof(path)))
-    {
-        memset(out_report, 0, sizeof(*out_report));
-        snprintf(out_report->Summary, sizeof(out_report->Summary), "Failed to resolve the memory log path");
-        return false;
-    }
-
-    FILE* f = _fsopen(path, "rb", _SH_DENYNO);
+    FILE* f = _fsopen(mem_leak_watch_log_path(), "rb", _SH_DENYNO);
     if (!f)
     {
         memset(out_report, 0, sizeof(*out_report));
@@ -369,8 +360,10 @@ boolean mem_leak_verify_scan_now(MemLeakReport* out_report, MemLeakItem* out_ite
 
     fseek(f, 0, SEEK_END);
     long file_size = ftell(f);
-    long wanted = 16384; /* Le os ultimos 16KB */
-    long from_pos = file_size > wanted ? file_size - wanted : 0;
+    long wanted = 65536;
+    long from_pos = before < file_size ? before : file_size;
+    boolean cut = file_size - from_pos > wanted;
+    if (cut) from_pos = file_size - wanted;
     fseek(f, from_pos, SEEK_SET);
 
     char* buffer = (char*)malloc((size_t)(file_size - from_pos) + 1);
@@ -385,7 +378,7 @@ boolean mem_leak_verify_scan_now(MemLeakReport* out_report, MemLeakItem* out_ite
     buffer[n_read] = '\0';
 
     /* Se pegou fatia no meio, corta ate o inicio da primeira linha inteira */
-    if (from_pos > 0)
+    if (cut)
     {
         char* q = strchr(buffer, '\n');
         if (q && *(q + 1))

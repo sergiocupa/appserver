@@ -15,21 +15,17 @@
 //  fluxo de eventos. SSE nesta casa e para job longo com progresso (ver video_controller);
 //  usar aqui seria segurar uma conexao por aba aberta para transmitir um snapshot.
 //
-//  AVISO 1 -- leak-scan e PERIGOSO num processo com xplatbase duplicado.
+//  AVISO 1 -- leak-scan NAO roda com xplatbase duplicado no processo (app_memory_instances > 1).
 //  Medido: num processo limpo a varredura volta em ~0,4 s e o servidor segue atendendo,
-//  inclusive com consultas concorrentes. Mas quando o appservertester carrega
-//  codec_h264_plugin.dll, entra junto a Xplatbase.dll e o detector do proprio xplatbase
-//  acusa "SEGUNDA INSTANCIA NO MESMO PROCESSO" -- duas copias, cada uma com seu pool e seu
-//  registro de threads. Nesse estado a varredura TRAVOU o servidor (sem resposta em 20 s).
-//  Faz sentido: ela suspende as threads registradas e percorre os spans do pool, e com
-//  dois registros ela suspende thread de uma copia enquanto le o pool da outra.
-//  Enquanto a duplicacao existir, a varredura fica atras de confirmacao no painel.
+//  inclusive com consultas concorrentes. Com duas copias ela TRAVOU o servidor (sem resposta em
+//  20 s): suspende as threads registradas numa copia enquanto le o pool da outra.
 //
 //  AVISO 2: a rota nao tem autenticacao. Por isso, por padrao, so atende a propria maquina
 //  (ver origin_allowed); Config.HealthAllowRemote (ou APPSERVER_HEALTH_ALLOW_REMOTE=1) libera o acesso remoto. Ela expoe contadores internos do processo
 //  (memoria, CPU, caminho do log de vazamento). Antes de expor este servidor fora de uma
 //  rede de confianca, ela precisa entrar no mesmo controle das demais rotas de api.
 
+#include "appserver_memory.h"
 #include "../include/appserver.h"
 #include "server_type.h"
 #include "utils/health_monitor.h"
@@ -173,11 +169,14 @@ Element* appserver_health_route(Message* message)
         if (strcmp(action_name, "fault") == 0) app_fault_set(a, b && b[0] ? atoi(b) : 10);
         else
         {
-            /* blocks allocated and forgotten on purpose, inside a session, then a warning in it */
+            /* blocks allocated and forgotten on purpose: inside a session, then a warning in it; "session":
+             * without the warning; "plain": without the session either, as a route that says nothing */
             int n = atoi(a) > 0 ? atoi(a) : 60000;
-            app_log_session_begin("test", "leak-test");
+            int plain = strcmp(b, "plain") == 0, session = strcmp(b, "session") == 0;
+            if (!plain) app_log_session_begin("test", "leak-test");
             for (int i = 0; i < n; i++) { volatile char* p = (char*)memop_alloc_raw(256); if (p) p[0] = 1; }
-            app_log(APPLOG_WARN, "test", "leak-test", NULL, "%d blocks of 256 bytes were left allocated on purpose", n);
+            if (session) app_log_session_end("test", "leak-test", NULL);
+            else if (!plain) app_log(APPLOG_WARN, "test", "leak-test", NULL, "%d blocks of 256 bytes were left allocated on purpose", n);
         }
         const char* ok = "{\"ok\":true}";
         respond_json(message, HTTP_STATUS_OK, ok, (int)strlen(ok));
@@ -216,6 +215,12 @@ Element* appserver_health_route(Message* message)
     /* ---- varredura de vazamento, sob demanda ---- */
     if (strcmp(action_name, "leak-scan") == 0)
     {
+        if (app_memory_instances(0, 0) > 1)
+        {
+            const char* e = "{\"ran\":false,\"clean\":false,\"summary\":\"not scanned: this process has more than one xplatbase instance (see instances in /api/health)\",\"bytes\":0,\"log\":\"\"}";
+            respond_json(message, HTTP_STATUS_OK, e, (int)strlen(e));
+            return 0;
+        }
         // Alocados POR REQUISICAO. Eram 'static': duas varreduras simultaneas escreviam no
         // mesmo buffer e uma devolvia o texto da outra (ou texto pela metade).
         enum { ESC_MAX = LEAK_TAIL_BYTES * 6 + 8, JSON_MAX = LEAK_TAIL_BYTES * 6 + 256 };
@@ -266,8 +271,9 @@ Element* appserver_health_route(Message* message)
     /* ---- amostra ---- */
     {
         HealthSample h;
-        char json[4096], part[2600] = "";
+        char json[8192], part[2600] = "", instances[2600] = "";
         part_json(part, sizeof(part));
+        if (!app_memory_instances_json(instances, sizeof(instances))) snprintf(instances, sizeof(instances), "null");
 
         /* the volumes of the pages (and, by default, the video library) and of the upload temporaries; -1 = unknown */
         int64 web_free = -1, web_total = -1, temp_free = -1, temp_total = -1;
@@ -296,6 +302,7 @@ Element* appserver_health_route(Message* message)
               "\"gpu\":{\"available\":%s,\"percent\":%.1f,\"videoPercent\":%.1f,\"memoryBytes\":%llu},"
               "\"leak\":{\"level\":%d,\"floorDelta\":%lld,\"floorPerMin\":%lld,\"windowSec\":%d},"
               "\"leakWatch\":{\"available\":%s},"
+              "\"instances\":%s,"
               "\"disk\":{\"web\":{\"freeBytes\":%lld,\"totalBytes\":%lld},\"temp\":{\"freeBytes\":%lld,\"totalBytes\":%lld}}%s"
             "}",
             h.CpuPercent, h.CpuCores,
@@ -309,7 +316,7 @@ Element* appserver_health_route(Message* message)
             h.GpuAvailable ? "true" : "false", h.GpuPercent, h.GpuEncodePercent,
             (unsigned long long)h.GpuMemoryBytes,
             h.LeakLevel, (long long)h.LeakFloorDelta, (long long)h.LeakFloorPerMin, h.LeakWindowSec,
-            h.LeakWatchAvailable ? "true" : "false",
+            h.LeakWatchAvailable ? "true" : "false", instances,
             (long long)web_free, (long long)web_total, (long long)temp_free, (long long)temp_total, part);
 
         respond_json(message, HTTP_STATUS_OK, json, len);

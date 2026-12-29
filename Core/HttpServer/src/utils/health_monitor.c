@@ -557,31 +557,6 @@ boolean health_monitor_sample(HealthSample* out)
     return true;
 }
 
-/* Caminho do mem_leak_watch.log.
- *
- * O xplatbase grava AO LADO DO EXECUTAVEL (mlw_default_log_path monta a partir do
- * GetModuleFileName), nao no diretorio de trabalho. Abrir "mem_leak_watch.log" pelo
- * caminho relativo achava nada quando o processo roda com o cwd em outro lugar -- que e
- * justamente o caso do appservertester, cujo cwd e test/appservertester enquanto o exe
- * esta em x64/Debug. O painel entao dizia "a varredura nao produziu log" com a varredura
- * tendo funcionado e escrito 166 linhas. */
-static int leak_log_path(char* out, int out_size)
-{
-#ifdef _WIN32
-    DWORD n = GetModuleFileNameA(NULL, out, (DWORD)out_size);
-    if (n == 0 || n >= (DWORD)out_size) return 0;
-    char* slash = strrchr(out, '\\');
-    if (!slash) return 0;
-    slash[1] = 0;
-    if ((int)strlen(out) + 20 >= out_size) return 0;
-    snprintf(out + strlen(out), (size_t)out_size - strlen(out), "%s", "mem_leak_watch.log");
-    return 1;
-#else
-    (void)out; (void)out_size;
-    return 0;
-#endif
-}
-
 int health_monitor_leak_scan(char* out, int out_size)
 {
     if (!out || out_size <= 1) return 0;
@@ -593,17 +568,14 @@ int health_monitor_leak_scan(char* out, int out_size)
     /* O mem_leak_watch so escreve em arquivo; nao ha API para ler o ultimo resultado.
      * Entao lemos o FIM do log, que e onde a varredura recem-disparada acabou de cair. */
     {
-        char  path[MAX_PATH * 2];
         FILE* f;
         long  data_size, wanted, from_pos;
         size_t n_read;
 
-        if (!leak_log_path(path, (int)sizeof(path))) return 0;
-
         /* _fsopen com _SH_DENYNO, e nao fopen_s: no MSVC o fopen_s abre em modo EXCLUSIVO,
          * e o mem_leak_watch mantem o proprio log aberto para append o tempo todo. O fonte
          * do xplatbase ja alerta para essa mesma pegadinha. */
-        f = _fsopen(path, "rb", _SH_DENYNO);
+        f = _fsopen(mem_leak_watch_log_path(), "rb", _SH_DENYNO);
         if (!f) return 0;
 
         fseek(f, 0, SEEK_END);

@@ -136,6 +136,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\utils\app_log.c" />
+    <ClCompile Include="src\utils\app_memory.c" />
     <ClCompile Include="src\utils\app_disk.c" />
   </ItemGroup>
 </Project>

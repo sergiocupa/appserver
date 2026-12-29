@@ -29,6 +29,7 @@
     <ClInclude Include="src\http\http_ws.h" />
     <ClInclude Include="src\server_type.h" />
     <ClInclude Include="src\utils\health_monitor.h" />
+    <ClInclude Include="include\appserver_memory.h" />
     <ClInclude Include="src\utils\mem_leak_verifier.h" />
     <ClInclude Include="src\utils\activity_binder.h" />
     <ClInclude Include="src\utils\callback_binder.h" />
@@ -51,6 +52,7 @@
     <ClCompile Include="src\health_controller.c" />
     <ClCompile Include="src\utils\health_monitor.c" />
     <ClCompile Include="src\utils\app_log.c" />
+    <ClCompile Include="src\utils\app_memory.c" />
     <ClCompile Include="src\utils\app_disk.c" />
     <ClCompile Include="src\utils\mem_leak_verifier.c" />
     <ClCompile Include="src\server_type.c" />

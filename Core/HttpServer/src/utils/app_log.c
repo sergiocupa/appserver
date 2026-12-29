@@ -10,7 +10,7 @@
 #include "xplatbase.h"
 #include "memory_pool.h"
 #include "thread_handler.h"
-#include "mem_leak_verifier.h"
+#include "appserver_memory.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,15 +28,13 @@
 #define RING_LINES      512
 #define LINE_MAX        1024
 #define SESSIONS_MAX    256
-#define SCAN_BLOCKS     50000          /* session change that triggers a scan (live blocks) */
-#define SCAN_BYTES      (256ull << 20) /* ... or reserved memory */
-#define SCAN_GAP_S      600            /* at most one automatic scan each 10 min */
 
 typedef struct Base
 {
     int          used;
     char         name[48], module[24];
     MemPoolStats mem;
+    AppMemoryUse use;
     time_t       at;          /* monotonic seconds (mono_s): the wall clock can jump (WSL, NTP) */
 } Base;
 
@@ -54,14 +52,7 @@ static struct
     unsigned char ring_level[RING_LINES];
     int          ring_next, ring_count;
     Base         base[SESSIONS_MAX];
-    /* automatic scan */
-    int          scan_on;
-    volatile int scan_pending, scan_stop;
-    uint64_t     scan_event;
-    char         scan_session[48];
-    time_t       scan_last;
-    uint64_t     scans;
-    Thread*      scan_thread;
+    int          scan_on;     /* automatic scan (app_memory) */
     AppLogSink   sink;        /* set once, before any other thread logs */
     void*        sink_user;
 } L;
@@ -80,15 +71,6 @@ static void now_text(char* out, size_t cap)
     struct tm tm;
     localtime_r(&tv.tv_sec, &tm);
     snprintf(out, cap, "%04d-%02d-%02d %02d:%02d:%02d.%03d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (int)(tv.tv_usec / 1000));
-#endif
-}
-
-static void sleep_ms(int ms)
-{
-#ifdef _WIN32
-    Sleep((DWORD)ms);
-#else
-    usleep((useconds_t)ms * 1000);
 #endif
 }
 
@@ -166,7 +148,10 @@ void app_log_init(const char* path)
     thread_mutex_unlock_inline(&L.lock);
     app_log(APPLOG_INFO, "log", NULL, NULL, "log at %s (level %s, automatic leak scan %s)", L.f ? L.path : "(console only)",
             LEVEL_TEXT[L.min], L.scan_on ? "on" : "off");
+    app_memory_start(L.scan_on);
 }
+
+void app_log_memory_watch(void) { ensure(); app_memory_start(L.scan_on); }
 
 void app_log_set_sink(AppLogSink sink, void* user) { ensure(); L.sink_user = user; L.sink = sink; }
 void app_log_set_level(AppLogLevel min) { ensure(); L.min = min; }
@@ -179,8 +164,6 @@ static Base* base_find(const char* module, const char* session)
         if (L.base[i].used && !strcmp(L.base[i].name, session) && (!module || !strcmp(L.base[i].module, module))) return &L.base[i];
     return NULL;
 }
-
-static void schedule_scan(uint64_t ev, const char* session);
 
 /* seconds of a monotonic clock: durations (session balance, faults) must not follow wall-clock jumps */
 static time_t mono_s(void)
@@ -196,42 +179,44 @@ static time_t mono_s(void)
 
 static double mb(long long b) { return (double)b / (1024.0 * 1024.0); }
 
-uint64_t app_logv(AppLogLevel level, const char* module, const char* session, const char* resource, const char* fmt, va_list ap)
+/* With the lock: the memory of a WARN/ERROR line. 1 = the session is above the limit. */
+static int portrait(char* mem, size_t cap, const char* module, const char* session)
 {
-    ensure();
-    if ((int)level < 0 || level > APPLOG_ERROR) level = APPLOG_ERROR;
-    char msg[700];
-    vsnprintf(msg, sizeof msg, fmt, ap);
-    size_t ml = strlen(msg);
-    while (ml && (msg[ml - 1] == '\n' || msg[ml - 1] == '\r')) msg[--ml] = 0;
+    MemPoolStats s;
+    memop_get_stats(&s);
+    long long live = (long long)(s.alloc_count - s.free_count);
+    int o = snprintf(mem, cap, " | mem live=%lld reserved=%.1fMB", live, mb((long long)s.os_reserved_bytes));
+    Base* b = base_find(module, session);
+    if (!b) b = base_find(NULL, session);
+    if (!b) return 0;
+    long long dl = live - (long long)(b->mem.alloc_count - b->mem.free_count);
+    long long dr = (long long)s.os_reserved_bytes - (long long)b->mem.os_reserved_bytes;
+    snprintf(mem + o, cap - (size_t)o, ", since session start %+lld blocks %+.1fMB (%llds)", dl, mb(dr), (long long)(mono_s() - b->at));
+    return app_memory_over(dl, dr, 0);
+}
 
-    if (L.sink)
-    {
-        if (level >= L.min) L.sink(L.sink_user, level, module, session, resource, msg);
-        return 0;
-    }
-
+/* msg without the end of line. own = 0: a line of another process, which brings its own numbers. */
+static uint64_t write_line(AppLogLevel level, const char* module, const char* session, const char* resource, const char* msg, int own)
+{
     char mem[200] = "";
     int want_scan = 0;
     thread_mutex_lock_inline(&L.lock);
+    if (L.sink)
+    {
+        char whole[LINE_MAX];
+        if (level >= APPLOG_WARN) want_scan = portrait(mem, sizeof mem, module, session);
+        thread_mutex_unlock_inline(&L.lock);
+        if (level >= L.min)
+        {
+            snprintf(whole, sizeof whole, "%s%s", msg, mem);
+            L.sink(L.sink_user, level, module, session, resource, whole);
+        }
+        if (want_scan) app_memory_scan(0, session);
+        return 0;
+    }
     uint64_t ev = ++L.seq;
     L.per_level[level]++;
-    if (level >= APPLOG_WARN)
-    {
-        MemPoolStats s;
-        memop_get_stats(&s);
-        long long live = (long long)(s.alloc_count - s.free_count);
-        int o = snprintf(mem, sizeof mem, " | mem live=%lld reserved=%.1fMB", live, mb((long long)s.os_reserved_bytes));
-        Base* b = base_find(module, session);
-        if (!b) b = base_find(NULL, session);
-        if (b)
-        {
-            long long dl = live - (long long)(b->mem.alloc_count - b->mem.free_count);
-            long long dr = (long long)s.os_reserved_bytes - (long long)b->mem.os_reserved_bytes;
-            snprintf(mem + o, sizeof mem - (size_t)o, ", since session start %+lld blocks %+.1fMB (%llds)", dl, mb(dr), (long long)(mono_s() - b->at));
-            want_scan = dl > SCAN_BLOCKS || dr > (long long)SCAN_BYTES;
-        }
-    }
+    if (level >= APPLOG_WARN && own) want_scan = portrait(mem, sizeof mem, module, session);
     char line[LINE_MAX], when[32];
     now_text(when, sizeof when);
     char who[160] = "";
@@ -262,8 +247,26 @@ uint64_t app_logv(AppLogLevel level, const char* module, const char* session, co
         fflush(con);
     }
     thread_mutex_unlock_inline(&L.lock);
-    if (want_scan) schedule_scan(ev, session);
+    if (want_scan) app_memory_scan(ev, session);
     return ev;
+}
+
+static AppLogLevel valid(AppLogLevel level) { return (int)level < 0 || level > APPLOG_ERROR ? APPLOG_ERROR : level; }
+
+uint64_t app_logv(AppLogLevel level, const char* module, const char* session, const char* resource, const char* fmt, va_list ap)
+{
+    ensure();
+    char msg[700];
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    size_t ml = strlen(msg);
+    while (ml && (msg[ml - 1] == '\n' || msg[ml - 1] == '\r')) msg[--ml] = 0;
+    return write_line(valid(level), module, session, resource, msg, 1);
+}
+
+uint64_t app_log_relay(AppLogLevel level, const char* module, const char* session, const char* resource, const char* text)
+{
+    ensure();
+    return write_line(valid(level), module, session, resource, text, 0);
 }
 
 uint64_t app_log(AppLogLevel level, const char* module, const char* session, const char* resource, const char* fmt, ...)
@@ -295,8 +298,19 @@ void app_log_session_begin(const char* module, const char* session)
     snprintf(b->name, sizeof b->name, "%s", session);
     snprintf(b->module, sizeof b->module, "%s", module ? module : "");
     memop_get_stats(&b->mem);
+    b->use = app_memory_use();
     b->at = mono_s();
     thread_mutex_unlock_inline(&L.lock);
+}
+
+int app_log_sessions(void)
+{
+    if (!L.ready) return 0;
+    int n = 0;
+    thread_mutex_lock_inline(&L.lock);
+    for (int i = 0; i < SESSIONS_MAX; i++) n += L.base[i].used;
+    thread_mutex_unlock_inline(&L.lock);
+    return n;
 }
 
 void app_log_session_end(const char* module, const char* session, const AppLogBalance* left)
@@ -314,90 +328,27 @@ void app_log_session_end(const char* module, const char* session, const AppLogBa
     AppLogBalance z = { 0, 0, 0, NULL };
     if (!left) left = &z;
     long long dl = 0, dr = 0, secs = 0;
+    int over = 0;
     if (has)
     {
+        AppMemoryUse now = app_memory_use();
+        over = app_memory_over(now.Blocks - copy.use.Blocks, now.Bytes - copy.use.Bytes, app_log_sessions());
         dl = (long long)(s.alloc_count - s.free_count) - (long long)(copy.mem.alloc_count - copy.mem.free_count);
         dr = (long long)s.os_reserved_bytes - (long long)copy.mem.os_reserved_bytes;
         secs = (long long)(mono_s() - copy.at);
     }
     int leftover = left->threads > 0 || left->connections > 0 || left->devices > 0;
     app_log(leftover ? APPLOG_WARN : APPLOG_INFO, module, session, NULL,
-            "session closed after %llds: memory %+lld blocks %+.1fMB (process-wide), left: %d thread(s), %d connection(s), %d device(s)%s%s",
-            secs, dl, mb(dr), left->threads, left->connections, left->devices, left->note ? "; " : "", left->note ? left->note : "");
-}
-
-/* ------------------------------------------------------------------ automatic scan */
-
-#ifdef _WIN32
-static DWORD WINAPI scan_worker(void* arg)
-#else
-static void* scan_worker(void* arg)
-#endif
-{
-    (void)arg;
-    while (!L.scan_stop)
-    {
-        sleep_ms(500);
-        if (!L.scan_pending) continue;
-        uint64_t ev;
-        char session[48];
-        thread_mutex_lock_inline(&L.lock);
-        ev = L.scan_event;
-        snprintf(session, sizeof session, "%s", L.scan_session);
-        L.scan_pending = 0;
-        L.scans++;
-        thread_mutex_unlock_inline(&L.lock);
-#ifdef _WIN32
-        MemLeakReport rep;
-        MemLeakItem items[8];
-        memset(&rep, 0, sizeof rep);
-        app_log(APPLOG_WARN, "log", session, NULL, "memory grew above the limit (event #%llu): scanning with mem_leak_watch", (unsigned long long)ev);
-        mem_leak_verify_scan_now(&rep, items, 8);
-        app_log(rep.IsClean ? APPLOG_INFO : APPLOG_WARN, "log", session, NULL, "scan for event #%llu: %s (%u suspect block(s) of the application, %llu bytes)",
-                (unsigned long long)ev, rep.Summary, rep.AppLeakCandidates, (unsigned long long)rep.AppLeakBytes);
-        int shown = 0;
-        for (int i = 0; i < 8 && i < (int)rep.TotalCandidates && shown < 5; i++)
-        {
-            if (items[i].IsInternalFalsePositive) continue;
-            app_log(APPLOG_WARN, "log", session, NULL, "scan #%llu: %llu bytes, %u block(s), %llu ms old, created at %s (%s:%d)",
-                    (unsigned long long)ev, (unsigned long long)items[i].Bytes, items[i].UsedBlocks, (unsigned long long)items[i].AgeMs,
-                    items[i].PrimaryFunc[0] ? items[i].PrimaryFunc : "?", items[i].PrimaryFile[0] ? items[i].PrimaryFile : "?", items[i].PrimaryLine);
-            shown++;
-        }
-#else
-        app_log(APPLOG_WARN, "log", session, NULL, "memory grew above the limit (event #%llu); mem_leak_watch exists only on Windows: no scan here",
-                (unsigned long long)ev);
-#endif
-    }
-    return 0;
-}
-
-static void schedule_scan(uint64_t ev, const char* session)
-{
-    if (!L.scan_on) return;
-    time_t now = time(NULL);
-    thread_mutex_lock_inline(&L.lock);
-    int go = !L.scan_pending && (L.scan_last == 0 || now - L.scan_last >= SCAN_GAP_S);
-    if (go)
-    {
-        L.scan_pending = 1;
-        L.scan_last = now;
-        L.scan_event = ev;
-        snprintf(L.scan_session, sizeof L.scan_session, "%s", session ? session : "");
-        if (!L.scan_thread)
-        {
-            int st = 0;
-            L.scan_stop = 0;
-            L.scan_thread = thread_create(scan_worker, NULL, &st);
-        }
-    }
-    thread_mutex_unlock_inline(&L.lock);
+            "session closed after %llds: memory %+lld blocks %+.1fMB (process-wide), left: %d thread(s), %d connection(s), %d device(s)%s%s%s",
+            secs, dl, mb(dr), left->threads, left->connections, left->devices, left->note ? "; " : "", left->note ? left->note : "",
+            over ? "; above the limit, measuring again in a moment" : "");
+    if (over) app_memory_recheck(module, session, copy.use);
 }
 
 void app_log_shutdown(void)
 {
     if (!L.ready) return;
-    if (L.scan_thread) { L.scan_stop = 1; thread_join(&L.scan_thread); L.scan_thread = NULL; }
+    app_memory_stop();
     thread_mutex_lock_inline(&L.lock);
     if (L.f) { fclose(L.f); L.f = NULL; }
     thread_mutex_unlock_inline(&L.lock);
@@ -482,6 +433,6 @@ void app_log_counters(uint64_t per_level[4], uint64_t* scans)
     ensure();
     thread_mutex_lock_inline(&L.lock);
     if (per_level) memcpy(per_level, L.per_level, sizeof L.per_level);
-    if (scans) *scans = L.scans;
+    if (scans) *scans = app_memory_scans();
     thread_mutex_unlock_inline(&L.lock);
 }

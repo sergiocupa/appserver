@@ -9,6 +9,7 @@
 
 #include "tests.h"
 #include "xplatbase.h"
+#include "appserver_memory.h"
 #include "memory_pool.h"
 #include "thread_handler.h"
 #include "thread_pool.h"
@@ -247,6 +248,45 @@ void test_duplicate_is_reported(TestResult* r)
     T_ASSERT(r, dup == 1,
              "the SECOND instance went unnoticed (the module reported coming from '%s')", first);
     T_ASSERT(r, first[0] != '\0', "the report did not say where the first instance came from");
+}
+
+// Only the SECOND copy learns about the duplicate from xplat_instance_check; the host, which is the
+// first, sees it in the list. That is where the server's warning in the log comes from (appserver_memory.h).
+void test_host_sees_the_second_instance(TestResult* r)
+{
+    XplatInstanceInfo all[16];
+    char text[200], self[200], json[4096];
+    Module m;
+    int before, after, i, mine = 0, his = -1;
+
+    t_start(r);
+    environment("XPLATBASE_DUPLICATE_FATAL", "0");
+
+    before = xplat_instance_list(all, 16);
+    T_ASSERT(r, before >= 1, "empty list");
+    for (i = 0; i < before && i < 16; i++) mine += all[i].Identity == xplat_instance_id();
+    T_ASSERT(r, mine == 1, "this copy is %d times in the list of %d", mine, before);
+
+    app_memory_instances(self, sizeof(self));
+    T_ASSERT(r, strstr(self, "+0x") && strstr(self, "(0x"), "address not readable: '%s'", self);
+
+    m = open_item(MOD_DUPLICATE);
+    T_ASSERT(r, m != 0, "could not load %s", MOD_DUPLICATE);
+    after = xplat_instance_list(all, 16);
+    for (i = 0; i < after && i < 16; i++) if (strstr(all[i].Module, "mod_duplicate")) his = i;
+    if (his >= 0) xplat_instance_text(&all[his], text, (int)sizeof(text));
+    app_memory_instances_json(json, sizeof(json));
+    close_item(m);
+
+    T_ASSERT(r, his > 0 && after >= 2, "the host does not see the second one: %d instance(s)", after);
+    T_ASSERT(r, strstr(text, "mod_duplicate") && strstr(text, "+0x"), "the second one: '%s'", text);
+    T_ASSERT(r, all[his].Identity != xplat_instance_id(), "the two have the same address");
+    T_ASSERT(r, strstr(json, "\"count\":") && strstr(json, "mod_duplicate"), "json: %.300s", json);
+    T_ASSERT(r, app_memory_instances_json(json, 60) == 0 && !json[0], "what does not fit has to come back empty");
+
+    // loaded again at the same place, it does not count twice
+    for (i = 0; i < 3; i++) { m = open_item(MOD_DUPLICATE); if (m) close_item(m); }
+    T_ASSERT(r, xplat_instance_list(0, 0) <= 16, "the list grew past its limit");
 }
 
 // ---- ciclo -------------------------------------------------------------------

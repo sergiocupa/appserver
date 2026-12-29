@@ -14,7 +14,6 @@
 //    POST /api/start/prepare/<id>    explicit action: prepares (or retries) the session
 //
 //  Shortest usage: the whole server, with every default --
-//      platform_init();
 //      AppServerInfo* server = appstart_server_create(NULL, NULL);
 //      ...                                        // http://<machine>:8080
 //      appstart_server_stop(server, 30000);

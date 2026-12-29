@@ -37,8 +37,6 @@ static Element* my_ai(Message* message)
 
 int main(int argc, char** argv)
 {
-    platform_init();
-
     // Only these lines are yours; with appstart_server_create(NULL, NULL) not even they are needed.
     AppStartConfig cfg = appstart_config_default();
     if (argc > 1) cfg.Server.Port = atoi(argv[1]);

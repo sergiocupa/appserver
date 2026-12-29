@@ -9,6 +9,7 @@
 #include "appserver_ai.h"
 #include "appserver_log.h"
 #include "gw_path.h"
+#include "xplatbase.h"
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32
@@ -66,6 +67,7 @@ AppStartConfig appstart_config_default(void)
 
 int appstart_attach(FunctionBindList* bind, const AppStartConfig* cfg, int* rtv_started)
 {
+    platform_init();   // before the first thread of the media and real-time parts; calling it again does nothing
     AppStartConfig c = cfg ? *cfg : appstart_config_default();
     if (!c.Realtime.LibraryPath || !c.Realtime.LibraryPath[0]) c.Realtime.LibraryPath = c.Media.LibraryPath;
     int media = appmedia_attach(bind, &c.Media);
@@ -89,6 +91,7 @@ int appstart_attach(FunctionBindList* bind, const AppStartConfig* cfg, int* rtv_
 
 AppServerInfo* appstart_server_create(const AppStartConfig* cfg, FunctionBindList* bind)
 {
+    platform_init();   // the host does not have to: the log, the users and the media part already need it
     AppStartConfig c = cfg ? *cfg : appstart_config_default();
     app_log_init(NULL);
     if (empty(c.Server.WebContentPath))

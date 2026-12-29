@@ -191,9 +191,9 @@ void appserver_init()
     if (ServerInitialized) return;
 
     // O servidor depende do xplatbase inicializado: pool de tarefas (reator), ganchos de
-    // thread do memory_pool. Nao da para contar com a auto-init: no Windows ela e um ponteiro
-    // na secao .CRT$XCU que o linker DESCARTA no Release (/OPT:REF), e o processo subia sem
-    // pool nenhum. platform_init e idempotente: quem ja chamou (appservertester) nao sente.
+    // thread do memory_pool. A auto-init depende de o executavel incluir o xplatbase.h, e este
+    // projeto a desliga (XPLATBASE_NO_AUTO_INIT); chamar aqui garante em qualquer programa.
+    // platform_init e idempotente: quem ja iniciou nao sente.
     platform_init();
 
     WsaInit();

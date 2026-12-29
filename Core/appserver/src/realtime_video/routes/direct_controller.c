@@ -103,6 +103,7 @@ static struct
     int                 use_camera;              /* default source of new sessions: 1 = camera */
     char                camera[400];             /* camera device ("" = the first) */
     unsigned            seq;                     /* session numbers for the log */
+    int                 accel;                   /* MediaAccel of the camera encoder */
     RtvVideoConfig      limits, tune;            /* the server's live settings, and what new camera sessions use */
 } G;
 
@@ -203,6 +204,7 @@ static MediaStream* feed_open(Feed* f, MediaOpened* o)
         p.KeyframeSeconds = f->tune.KeyframeSeconds > 0 ? f->tune.KeyframeSeconds : 2;
         p.ForwardH264 = f->tune.ForwardH264;
         p.NetworkBps = f->rate;
+        p.Accel = G.accel;
     }
     else
     {
@@ -564,7 +566,7 @@ static void drop_link(void)
     G.own_link = 0;
 }
 
-int rtv_direct_start(const char* library_root, int port, int tls, const char* video, const RtvVideoConfig* tuning)
+int rtv_direct_start(const char* library_root, int port, int tls, const char* video, const char* acceleration, const RtvVideoConfig* tuning)
 {
     if (G.ready) return 1;
     memset(&G, 0, sizeof G);
@@ -572,6 +574,8 @@ int rtv_direct_start(const char* library_root, int port, int tls, const char* vi
     snprintf(G.root, sizeof G.root, "%s", library_root ? library_root : ".");
     G.port = port > 0 ? port : 5440;
     G.tls = tls;
+    G.accel = acceleration && !strcmp(acceleration, "sw") ? MEDIA_ACCEL_SOFTWARE
+            : acceleration && !strcmp(acceleration, "hw") ? MEDIA_ACCEL_HARDWARE : MEDIA_ACCEL_AUTO;
     if (tuning) G.limits = G.tune = *tuning;
     if (video && video[0]) snprintf(G.video, sizeof G.video, "%s", video);
     else if (!first_video(G.video, sizeof G.video)) { G.video[0] = 0; app_log(APPLOG_INFO, "direct", NULL, NULL, "no video with source.mp4 in %s yet (camera or a later video)\n", G.root); }

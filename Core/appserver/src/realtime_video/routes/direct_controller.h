@@ -21,8 +21,8 @@ extern "C" {
 #endif
 
 /* Starts the direct session server. library_root = the library folder; video = default id (NULL or
- * empty = the first with source.mp4). 1 = ok. */
-int  rtv_direct_start(const char* library_root, int port, int tls, const char* video, const RtvVideoConfig* tuning);
+ * empty = the first with source.mp4); acceleration = "sw", "hw" or NULL, for the camera. 1 = ok. */
+int  rtv_direct_start(const char* library_root, int port, int tls, const char* video, const char* acceleration, const RtvVideoConfig* tuning);
 void rtv_direct_stop(void);
 Element* rtv_direct_route(Message* message);
 

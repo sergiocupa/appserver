@@ -32,7 +32,7 @@ int rtv_attach(FunctionBindList* bind, const RtvConfig* cfg)
     }
     if (c.EnableRooms && !g_on.rooms && rtv_rooms_start()) g_on.rooms = 1;
     if (c.EnableRealtime && !g_on.realtime && rtv_realtime_start(c.LibraryPath, c.Acceleration, &c.Video)) g_on.realtime = 1;
-    if (c.DirectPort > 0 && !g_on.direct && rtv_direct_start(c.LibraryPath, c.DirectPort, c.DirectTls, c.DirectVideo, &c.Video)) g_on.direct = 1;
+    if (c.DirectPort > 0 && !g_on.direct && rtv_direct_start(c.LibraryPath, c.DirectPort, c.DirectTls, c.DirectVideo, c.Acceleration, &c.Video)) g_on.direct = 1;
     started = g_on.rooms + g_on.realtime + g_on.direct;
     return started;
 }
